@@ -6,6 +6,5 @@
 
 Media:
 
-- [Demo GIF](demo.gif)
-- [Line pointer screenshot](screenshots/line-pointer.jpg)
-- [Tracker + Cursor screenshot](screenshots/tracker-cursor.jpg)
+- [App demo GIF](edgegesture-homepage-demo.gif)
+- [App demo preview](edgegesture-homepage-demo-preview.png)

@@ -8,6 +8,7 @@
 - Prevented deferred pointer clicks from firing after a new physical touch starts.
 - Preserved the original `ACTION_DOWN` when replaying a held native gesture stream.
 - Added regression tests and device validation steps for boot recovery and native gesture handoff.
+- Replaced the README demo with a compact recording of the current app UI and removed obsolete duplicate media references.
 
 ## 1.3.2 - 2026-06-24
 
