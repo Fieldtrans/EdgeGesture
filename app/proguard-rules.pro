@@ -20,6 +20,7 @@
 -keep class com.example.edgegesture.HookHealth { *; }
 -keep class com.example.edgegesture.InputInjectionGuard { *; }
 -keep class com.example.edgegesture.SavedConfigBroadcaster { *; }
+-keep class com.example.edgegesture.SavedConfigProvider { *; }
 -keep class com.example.edgegesture.ConfigBootReceiver { *; }
 -keep class com.example.edgegesture.AccessibilityPointerController { *; }
 -keep class com.example.edgegesture.EdgeAccessibilityService { *; }

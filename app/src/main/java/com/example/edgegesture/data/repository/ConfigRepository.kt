@@ -157,13 +157,13 @@ class ConfigRepository(private val context: Context) {
             // Save to normal storage
             prefs.edit().apply {
                 putCurrentConfig(this, state, savedAt)
-                apply()
+                check(commit()) { "Could not persist gesture settings" }
             }
 
             // Save to device protected storage
             devicePrefs.edit().apply {
                 putCurrentConfig(this, state, savedAt)
-                apply()
+                check(commit()) { "Could not persist boot gesture settings" }
             }
 
             // Broadcast config change

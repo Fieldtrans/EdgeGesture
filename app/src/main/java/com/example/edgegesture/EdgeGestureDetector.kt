@@ -52,6 +52,7 @@ class EdgeGestureDetector(
         var claimed: Boolean = false,
         var yielded: Boolean = false,
         var actionDispatched: Boolean = false,
+        var canceled: Boolean = false,
     )
 
     private data class PendingDoubleTap(
@@ -74,8 +75,13 @@ class EdgeGestureDetector(
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> handleDown(context, event)
             MotionEvent.ACTION_POINTER_DOWN -> {
-                reset()
-                Decision.REPLAY_HELD_THEN_FORWARD
+                if (session?.claimed == true) {
+                    session?.canceled = true
+                    Decision.CONSUME
+                } else {
+                    reset()
+                    Decision.REPLAY_HELD_THEN_FORWARD
+                }
             }
             MotionEvent.ACTION_MOVE -> handleMove(context, event)
             MotionEvent.ACTION_UP -> handleUp(context, event)
@@ -191,7 +197,7 @@ class EdgeGestureDetector(
     ): Decision {
         val current = session ?: return Decision.FORWARD
         session = null
-        if (current.claimed && !current.actionDispatched) {
+        if (current.claimed && !current.canceled && !current.actionDispatched) {
             callbacks.onGesture(
                 context = context,
                 edge = current.edge,
@@ -204,6 +210,7 @@ class EdgeGestureDetector(
             )
         }
         if (current.claimed) return Decision.CONSUME
+        if (current.yielded) return Decision.FORWARD
 
         return if (handleDoubleTapRecents(context, current, event)) {
             Decision.DROP_HELD_AND_CONSUME

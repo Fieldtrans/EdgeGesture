@@ -1,19 +1,24 @@
 package com.example.edgegesture
 
-import android.os.SystemClock
+import android.view.MotionEvent
 
 object InputInjectionGuard {
     private val ignoring = ThreadLocal.withInitial { false }
 
-    @Volatile private var ignoreUntil = 0L
+    private val injectedStreams = ArrayDeque<Long>()
 
-    fun isIgnoring(): Boolean {
-        return ignoring.get() == true || SystemClock.uptimeMillis() < ignoreUntil
+    @Synchronized
+    fun registerTap(downTime: Long) {
+        if (injectedStreams.size >= 16) injectedStreams.removeFirst()
+        injectedStreams.addLast(downTime)
     }
 
-    fun ignoreFor(durationMs: Long) {
-        ignoreUntil = maxOf(ignoreUntil, SystemClock.uptimeMillis() + durationMs)
+    @Synchronized
+    fun isInjected(event: MotionEvent): Boolean {
+        return event.deviceId == INJECTED_DEVICE_ID && injectedStreams.contains(event.downTime)
     }
+
+    const val INJECTED_DEVICE_ID = -1
 
     fun <T> runIgnoring(block: () -> T): T {
         val oldValue = ignoring.get()

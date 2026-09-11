@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.3 - 2026-09-11
+
+- Fixed LSPosed enhanced mode restoring default gestures after reboot by reading the saved configuration through an app-owned, direct-boot-aware provider.
+- Preserved the last valid runtime configuration when the app process is not ready yet, with retry on boot and unlock events.
+- Fixed injected pointer taps waiting synchronously on the input thread, which could make a following system back, home, or recents gesture hang.
+- Prevented deferred pointer clicks from firing after a new physical touch starts.
+- Preserved the original `ACTION_DOWN` when replaying a held native gesture stream.
+- Added regression tests and device validation steps for boot recovery and native gesture handoff.
+
 ## 1.3.2 - 2026-06-24
 
 - Refined the Material 3 settings layout, especially the overview and trigger pages.

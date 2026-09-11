@@ -29,7 +29,12 @@ import kotlin.math.sqrt
 
 object OneHandPointer {
     private var mainHandler: Handler? = null
-    private var session: Session? = null
+    @Volatile private var session: Session? = null
+    private val physicalStreamGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    fun onPhysicalDown() {
+        physicalStreamGeneration.incrementAndGet()
+    }
 
     private data class Session(
         val contextRef: java.lang.ref.WeakReference<Context>,
@@ -262,6 +267,7 @@ object OneHandPointer {
                 finish(context, current, click = true)
                 true
             }
+            MotionEvent.ACTION_POINTER_DOWN,
             MotionEvent.ACTION_CANCEL -> {
                 finish(context, current, click = false)
                 true
@@ -602,6 +608,7 @@ object OneHandPointer {
         dismissWithAnimation(current)
         session = null
 
+        val finishedGeneration = physicalStreamGeneration.get()
         if (shouldClick) {
             val notificationTap =
                 RuntimeGestureConfig.notificationShadeMode ==
@@ -610,12 +617,14 @@ object OneHandPointer {
             postToMain {
                 if (notificationTap) {
                     mainHandler?.postDelayed({
+                        if (physicalStreamGeneration.get() != finishedGeneration) return@postDelayed
                         val expanded = expandNotificationShade(context.applicationContext)
                         DebugLog.info("notification shade clicked by pointer expanded=$expanded")
                     }, TAP_AFTER_OVERLAY_DISMISS_MS)
                 } else {
                     ClickFeedbackOverlay(context, arrowTipX, arrowTipY, tapTouchArea, current.color).show()
                     mainHandler?.postDelayed({
+                        if (physicalStreamGeneration.get() != finishedGeneration) return@postDelayed
                         if (!current.notificationOnly || current.notificationShadeTriggered) {
                             injectTap(context.applicationContext, arrowTipX, arrowTipY, tapTouchArea)
                             DebugLog.info("tap requested at arrow tip $arrowTipX,$arrowTipY")
@@ -791,7 +800,7 @@ object OneHandPointer {
         val upEvent = createTapEvent(downTime, upTime, MotionEvent.ACTION_UP, x, y, touchArea)
 
         try {
-            InputInjectionGuard.ignoreFor(IGNORE_INJECTED_EVENTS_MS)
+            InputInjectionGuard.registerTap(downTime)
             InputInjectionGuard.runIgnoring {
                 val downInjected = injectInputEvent(context, downEvent)
                 val moveInjected = injectInputEvent(context, moveEvent)
@@ -843,7 +852,7 @@ object OneHandPointer {
             0,
             1f,
             1f,
-            1,
+            InputInjectionGuard.INJECTED_DEVICE_ID,
             0,
             InputDevice.SOURCE_TOUCHSCREEN,
             0,
@@ -877,7 +886,7 @@ object OneHandPointer {
                     InputEvent::class.java,
                     Int::class.javaPrimitiveType,
                 )
-            (injectMethod.invoke(inputManager, event, INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH) as? Boolean)
+            (injectMethod.invoke(inputManager, event, INJECT_INPUT_EVENT_MODE_ASYNC) as? Boolean)
                 ?: true
         } catch (t: Throwable) {
             DebugLog.info("tap InputManager inject failed: ${t.message}")
@@ -895,7 +904,7 @@ object OneHandPointer {
                     InputEvent::class.java,
                     Int::class.javaPrimitiveType,
                 )
-            (injectMethod.invoke(instance, event, INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH) as? Boolean)
+            (injectMethod.invoke(instance, event, INJECT_INPUT_EVENT_MODE_ASYNC) as? Boolean)
                 ?: true
         } catch (t: Throwable) {
             DebugLog.info("tap InputManagerGlobal inject failed: ${t.message}")
@@ -1713,8 +1722,7 @@ object OneHandPointer {
     private const val CLICK_FEEDBACK_DURATION_MS = 190L
     private const val TAP_MOVE_DELAY_MS = 28L
     private const val TAP_DURATION_MS = 90L
-    private const val IGNORE_INJECTED_EVENTS_MS = 260L
-    private const val INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2
+    private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
     private const val STARTUP_LINE_LENGTH_DP = 84f
     private const val STARTUP_INSET_DP = 24f
     private const val STARTUP_SAFE_MARGIN_FACTOR = 0.32f

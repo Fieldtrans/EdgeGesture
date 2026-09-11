@@ -64,6 +64,9 @@ data class SettingsState(
     val timeoutSeconds: Int
         get() = pointerTimeoutMs / 1000
 
+    /** Restore the recommended baseline values used by a fresh configuration. */
+    fun withRecommendedValues(): SettingsState = default()
+
     /**
      * Export settings to JSON string
      */

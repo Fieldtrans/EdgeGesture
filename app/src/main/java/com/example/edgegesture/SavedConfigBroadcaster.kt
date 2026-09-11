@@ -100,10 +100,10 @@ object SavedConfigBroadcaster {
         )
     }
 
-    private fun chooseConfigPrefs(context: Context): SharedPreferences {
+    internal fun chooseConfigPrefs(context: Context): SharedPreferences {
         val deviceContext = context.createDeviceProtectedStorageContext()
         val devicePrefs = deviceContext.getSharedPreferences(GestureConfig.PREFS_NAME, Context.MODE_PRIVATE)
-        val normalPrefs =
+        val normalPrefs: SharedPreferences? =
             runCatching {
                 context.getSharedPreferences(GestureConfig.PREFS_NAME, Context.MODE_PRIVATE)
             }.getOrNull()
