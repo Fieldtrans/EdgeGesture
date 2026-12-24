@@ -19,77 +19,77 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * EdgeGesture 应用主题
+ * EdgeGesture Material 3 Expressive theme.
+ * Uses Android 12+ dynamic wallpaper colors when available, with a harmonized sage/teal fallback.
  */
-
 private val LightColorScheme =
     lightColorScheme(
-        primary = Color(0xFF006D3F),
+        primary = Color(0xFF146C43),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFB8F5D3),
-        onPrimaryContainer = Color(0xFF002111),
-        secondary = Color(0xFF006A6A),
+        primaryContainer = Color(0xFFB5F0CE),
+        onPrimaryContainer = Color(0xFF002112),
+        secondary = Color(0xFF4A635D),
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFF6FF7F6),
-        onSecondaryContainer = Color(0xFF002020),
-        tertiary = Color(0xFF6750A4),
+        secondaryContainer = Color(0xFFCBE8E0),
+        onSecondaryContainer = Color(0xFF06201B),
+        tertiary = Color(0xFF3E6374),
         onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFEADDFF),
-        onTertiaryContainer = Color(0xFF21005D),
+        tertiaryContainer = Color(0xFFC2E8FC),
+        onTertiaryContainer = Color(0xFF001F2A),
         error = Color(0xFFBA1A1A),
         onError = Color.White,
         errorContainer = Color(0xFFFFDAD6),
         onErrorContainer = Color(0xFF410002),
-        background = Color(0xFFF7FAF7),
-        onBackground = Color(0xFF191C1A),
-        surface = Color(0xFFFCFDF8),
-        onSurface = Color(0xFF191C1A),
-        surfaceVariant = Color(0xFFDDE5DB),
-        onSurfaceVariant = Color(0xFF414942),
-        outline = Color(0xFF717971),
-        outlineVariant = Color(0xFFC1C9BF),
-        inverseSurface = Color(0xFF2E312E),
-        inverseOnSurface = Color(0xFFF0F1EC),
+        background = Color(0xFFF6FBF6),
+        onBackground = Color(0xFF171D19),
+        surface = Color(0xFFF6FBF6),
+        onSurface = Color(0xFF171D19),
+        surfaceVariant = Color(0xFFDCE5DD),
+        onSurfaceVariant = Color(0xFF404943),
+        outline = Color(0xFF707972),
+        outlineVariant = Color(0xFFC0C9C1),
+        inverseSurface = Color(0xFF2C322E),
+        inverseOnSurface = Color(0xFFEDF2EC),
         surfaceContainerLowest = Color(0xFFFFFFFF),
-        surfaceContainerLow = Color(0xFFF6F7F2),
-        surfaceContainer = Color(0xFFF0F1EC),
-        surfaceContainerHigh = Color(0xFFEBECE7),
-        surfaceContainerHighest = Color(0xFFE5E6E1),
+        surfaceContainerLow = Color(0xFFF0F5F0),
+        surfaceContainer = Color(0xFFEAEFEA),
+        surfaceContainerHigh = Color(0xFFE4E9E4),
+        surfaceContainerHighest = Color(0xFFDFE4DF),
     )
 
 private val DarkColorScheme =
     darkColorScheme(
-        primary = Color(0xFF64D692),
-        onPrimary = Color(0xFF003920),
-        primaryContainer = Color(0xFF00522F),
-        onPrimaryContainer = Color(0xFF80F3AB),
-        secondary = Color(0xFF4DD5D3),
-        onSecondary = Color(0xFF003737),
-        secondaryContainer = Color(0xFF004F4F),
-        onSecondaryContainer = Color(0xFF6FF7F6),
-        tertiary = Color(0xFFD0BCFF),
-        onTertiary = Color(0xFF381E72),
-        tertiaryContainer = Color(0xFF4F378B),
-        onTertiaryContainer = Color(0xFFEADDFF),
+        primary = Color(0xFF7DD8A4),
+        onPrimary = Color(0xFF003921),
+        primaryContainer = Color(0xFF005232),
+        onPrimaryContainer = Color(0xFF99F5BF),
+        secondary = Color(0xFFB0CCC4),
+        onSecondary = Color(0xFF1B352F),
+        secondaryContainer = Color(0xFF334B45),
+        onSecondaryContainer = Color(0xFFCBE8E0),
+        tertiary = Color(0xFFA6CCDF),
+        onTertiary = Color(0xFF093544),
+        tertiaryContainer = Color(0xFF254B5B),
+        onTertiaryContainer = Color(0xFFC2E8FC),
         error = Color(0xFFFFB4AB),
         onError = Color(0xFF690005),
         errorContainer = Color(0xFF93000A),
         onErrorContainer = Color(0xFFFFDAD6),
-        background = Color(0xFF191C1A),
-        onBackground = Color(0xFFE1E3DE),
-        surface = Color(0xFF111412),
-        onSurface = Color(0xFFE1E3DE),
-        surfaceVariant = Color(0xFF414942),
-        onSurfaceVariant = Color(0xFFC1C9BF),
-        outline = Color(0xFF8B938A),
-        outlineVariant = Color(0xFF414942),
-        inverseSurface = Color(0xFFE1E3DE),
-        inverseOnSurface = Color(0xFF191C1A),
-        surfaceContainerLowest = Color(0xFF0C0F0D),
-        surfaceContainerLow = Color(0xFF191C1A),
-        surfaceContainer = Color(0xFF1D201E),
-        surfaceContainerHigh = Color(0xFF272B28),
-        surfaceContainerHighest = Color(0xFF323633),
+        background = Color(0xFF0F1511),
+        onBackground = Color(0xFFDFE4DF),
+        surface = Color(0xFF0F1511),
+        onSurface = Color(0xFFDFE4DF),
+        surfaceVariant = Color(0xFF404943),
+        onSurfaceVariant = Color(0xFFC0C9C1),
+        outline = Color(0xFF8A938C),
+        outlineVariant = Color(0xFF404943),
+        inverseSurface = Color(0xFFDFE4DF),
+        inverseOnSurface = Color(0xFF2C322E),
+        surfaceContainerLowest = Color(0xFF0A0F0C),
+        surfaceContainerLow = Color(0xFF171D19),
+        surfaceContainer = Color(0xFF1B211D),
+        surfaceContainerHigh = Color(0xFF262B27),
+        surfaceContainerHighest = Color(0xFF313632),
     )
 
 private val AppTypography =
@@ -103,34 +103,36 @@ private val AppTypography =
             ),
         headlineLarge =
             TextStyle(
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 32.sp,
                 lineHeight = 40.sp,
+                letterSpacing = (-0.25).sp,
             ),
         headlineMedium =
             TextStyle(
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 28.sp,
                 lineHeight = 36.sp,
+                letterSpacing = (-0.2).sp,
             ),
         headlineSmall =
             TextStyle(
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 24.sp,
                 lineHeight = 32.sp,
             ),
         titleLarge =
             TextStyle(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 22.sp,
                 lineHeight = 28.sp,
             ),
         titleMedium =
             TextStyle(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
-                letterSpacing = 0.15.sp,
+                letterSpacing = 0.1.sp,
             ),
         titleSmall =
             TextStyle(
@@ -144,25 +146,25 @@ private val AppTypography =
                 fontWeight = FontWeight.Normal,
                 fontSize = 16.sp,
                 lineHeight = 24.sp,
-                letterSpacing = 0.5.sp,
+                letterSpacing = 0.15.sp,
             ),
         bodyMedium =
             TextStyle(
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
-                letterSpacing = 0.25.sp,
+                letterSpacing = 0.2.sp,
             ),
         bodySmall =
             TextStyle(
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
-                letterSpacing = 0.4.sp,
+                letterSpacing = 0.3.sp,
             ),
         labelLarge =
             TextStyle(
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 letterSpacing = 0.1.sp,
@@ -172,24 +174,24 @@ private val AppTypography =
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
-                letterSpacing = 0.5.sp,
+                letterSpacing = 0.4.sp,
             ),
         labelSmall =
             TextStyle(
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                letterSpacing = 0.5.sp,
+                letterSpacing = 0.4.sp,
             ),
     )
 
 private val AppShapes =
     Shapes(
         extraSmall = RoundedCornerShape(4.dp),
-        small = RoundedCornerShape(8.dp),
-        medium = RoundedCornerShape(16.dp),
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(20.dp),
         large = RoundedCornerShape(24.dp),
-        extraLarge = RoundedCornerShape(32.dp),
+        extraLarge = RoundedCornerShape(28.dp),
     )
 
 enum class AppColorScheme {

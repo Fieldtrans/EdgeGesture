@@ -1,5 +1,6 @@
 package com.example.edgegesture.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.example.edgegesture.GestureConfig
 import org.json.JSONObject
@@ -10,6 +11,7 @@ import org.json.JSONObject
  * This is an immutable data class that holds all configuration values
  * for the gesture system. Use copy() to create modified versions.
  */
+@Immutable
 data class SettingsState(
     val enabled: Boolean,
     val edgeWidthDp: Int,
@@ -229,15 +231,15 @@ data class SettingsState(
                     json.optInt("swipeDistanceDp", GestureConfig.DEFAULT_SWIPE_DISTANCE_DP)
                         .coerceIn(20, 200),
                 triggerRegionStartPercent =
-                    json.optInt(
-                        "triggerRegionStartPercent",
-                        GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
-                    ).coerceIn(0, 100),
+                    minOf(
+                        json.optInt("triggerRegionStartPercent", GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT).coerceIn(0, 100),
+                        json.optInt("triggerRegionEndPercent", GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT).coerceIn(0, 100),
+                    ),
                 triggerRegionEndPercent =
-                    json.optInt(
-                        "triggerRegionEndPercent",
-                        GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
-                    ).coerceIn(0, 100),
+                    maxOf(
+                        json.optInt("triggerRegionStartPercent", GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT).coerceIn(0, 100),
+                        json.optInt("triggerRegionEndPercent", GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT).coerceIn(0, 100),
+                    ),
                 swipeAngleDegrees =
                     json.optInt("swipeAngleDegrees", GestureConfig.DEFAULT_SWIPE_ANGLE_DEGREES)
                         .coerceIn(5, 85),
@@ -257,18 +259,30 @@ data class SettingsState(
                     json.optInt("notificationTopEdgeDp", GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP)
                         .coerceIn(GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP, GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP),
                 notificationHotspotStartPercent =
-                    json.optInt(
-                        "notificationHotspotStartPercent",
-                        GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
-                    ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                    minOf(
+                        json.optInt(
+                            "notificationHotspotStartPercent",
+                            GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
+                        ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                        json.optInt(
+                            "notificationHotspotEndPercent",
+                            GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
+                        ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                    ),
                 notificationHotspotEndPercent =
-                    json.optInt(
-                        "notificationHotspotEndPercent",
-                        GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
-                    ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                    maxOf(
+                        json.optInt(
+                            "notificationHotspotStartPercent",
+                            GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
+                        ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                        json.optInt(
+                            "notificationHotspotEndPercent",
+                            GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
+                        ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+                    ),
                 pointerRadiusDp =
                     json.optInt("pointerRadiusDp", GestureConfig.DEFAULT_POINTER_RADIUS_DP)
-                        .coerceIn(40, 300),
+                        .coerceIn(48, 320),
                 pointerControlAlpha =
                     json.optInt(
                         "pointerControlAlpha",
@@ -294,7 +308,7 @@ data class SettingsState(
                         "pointerMarginDp",
                         GestureConfig.DEFAULT_POINTER_MARGIN_DP,
                     )
-                        .coerceIn(0, 32),
+                        .coerceIn(0, 48),
                 pointerCancelDistanceDp =
                     json.optInt(
                         "pointerCancelDistanceDp",

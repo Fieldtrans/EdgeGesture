@@ -2,18 +2,32 @@ package com.example.edgegesture
 
 import android.content.Context
 import android.hardware.input.InputManager
-import android.os.Build
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import de.robv.android.xposed.XposedBridge
+import java.lang.reflect.Method
 
 object GestureActionDispatcher {
+    private val serviceManagerGetService: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching {
+            Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+        }.getOrNull()
+    }
+
+    private val statusBarStubAsInterface: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching {
+            Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
+                .getMethod("asInterface", android.os.IBinder::class.java)
+        }.getOrNull()
+    }
+
+    @Volatile private var cachedStatusBarMethod: Pair<Class<*>, Method?>? = null
+
+    @Volatile private var cachedInjectMethod: Method? = null
+
     fun perform(
         context: Context,
         edge: EdgeGestureDetector.Edge,
@@ -33,27 +47,15 @@ object GestureActionDispatcher {
         }
 
         when (action) {
-            GestureConfig.ACTION_RECENTS -> toggleRecents(context)
-            GestureConfig.ACTION_ONE_HAND_TAP -> OneHandPointer.start(context, x, y, x, y)
+            GestureConfig.ACTION_RECENTS -> {
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                toggleRecents(context)
+            }
+            GestureConfig.ACTION_ONE_HAND_TAP -> {
+                HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
+                OneHandPointer.start(context, x, y, x, y)
+            }
             else -> DebugLog.info("no action mapped")
-        }
-
-        if (action != GestureConfig.ACTION_NONE && RuntimeGestureConfig.hapticFeedbackEnabled) {
-            performHapticFeedback(context)
-        }
-    }
-
-    private fun performHapticFeedback(context: Context) {
-        try {
-            val vibrator =
-                if (Build.VERSION.SDK_INT >= 31) {
-                    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                }
-            vibrator.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE))
-        } catch (_: Throwable) {
         }
     }
 
@@ -76,17 +78,20 @@ object GestureActionDispatcher {
     ): Boolean {
         return try {
             val service =
-                Class.forName("android.os.ServiceManager")
-                    .getMethod("getService", String::class.java)
-                    .invoke(null, "statusbar")
+                serviceManagerGetService?.invoke(null, "statusbar")
                     ?: return false
-            val stubClass = Class.forName("com.android.internal.statusbar.IStatusBarService\$Stub")
             val serviceInterface =
-                stubClass.getMethod("asInterface", android.os.IBinder::class.java)
-                    .invoke(null, service)
-            val method =
-                serviceInterface.javaClass.methods.firstOrNull { it.name == methodName }
+                statusBarStubAsInterface?.invoke(null, service)
                     ?: return false
+            val cached = cachedStatusBarMethod
+            val method =
+                if (cached != null && cached.first === serviceInterface.javaClass && cached.second?.name == methodName) {
+                    cached.second
+                } else {
+                    serviceInterface.javaClass.methods.firstOrNull { it.name == methodName }.also {
+                        cachedStatusBarMethod = serviceInterface.javaClass to it
+                    }
+                } ?: return false
 
             InputInjectionGuard.runIgnoring {
                 method.invoke(serviceInterface)
@@ -106,11 +111,11 @@ object GestureActionDispatcher {
         try {
             val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
             val injectMethod =
-                inputManager.javaClass.getMethod(
+                cachedInjectMethod ?: inputManager.javaClass.getMethod(
                     "injectInputEvent",
                     InputEvent::class.java,
                     Int::class.javaPrimitiveType,
-                )
+                ).also { cachedInjectMethod = it }
             val now = SystemClock.uptimeMillis()
 
             listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { action ->

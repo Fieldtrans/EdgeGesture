@@ -1,12 +1,5 @@
 <resources>
     <string name="app_name">EdgeGesture</string>
     <string name="accessibility_service_label">EdgeGesture</string>
-    <string name="accessibility_service_description">Use edge gestures to trigger user-selected actions such as Back, Home, Recents, and Notifications.</string>
-    <string-array name="gesture_action_labels">
-        <item>No Action</item>
-        <item>Back</item>
-        <item>Home</item>
-        <item>Recents</item>
-        <item>Tap Screen</item>
-    </string-array>
+    <string name="accessibility_service_description">Use edge gestures for Back, Home, Recents, and Notifications, and power optional AutoX automation (finding buttons, dismissing popups, and verifying check-ins).</string>
 </resources>

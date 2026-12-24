@@ -2,15 +2,67 @@ package com.example.edgegesture
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
+import android.os.Process
+import com.example.edgegesture.automation.AutomationBridge
+import com.example.edgegesture.automation.AutomationStore
+import com.example.edgegesture.automation.AutomationTask
+import org.json.JSONObject
 
 /** Reads preferences as the app UID, including before the first unlock. */
 class SavedConfigProvider : ContentProvider() {
     override fun onCreate() = true
 
-    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+    override fun call(
+        method: String,
+        arg: String?,
+        extras: Bundle?,
+    ): Bundle? {
+        if (method.startsWith("auto_")) {
+            val uid = Binder.getCallingUid()
+            check(uid == Process.SYSTEM_UID || uid == Process.myUid()) { "Automation caller denied" }
+            val ctx = requireNotNull(context)
+            return Bundle().apply {
+                when (method) {
+                    "auto_engine" -> putBinder("engine", AutomationBridge.engine)
+                    "auto_connect" -> {
+                        check(uid == Process.SYSTEM_UID)
+                        AutomationBridge.engine = requireNotNull(extras?.getBinder("engine"))
+                        putString("json", AutomationStore.tasksJson(ctx))
+                    }
+                    "auto_read" -> putString("json", AutomationStore.tasksJson(ctx))
+                    "auto_record", "auto_log", "auto_claim" -> {
+                        check(uid == Process.SYSTEM_UID)
+                        val json = JSONObject(requireNotNull(extras?.getString("json")))
+                        when (method) {
+                            "auto_record" -> AutomationStore.record(ctx, AutomationTask.fromJson(json))
+                            "auto_log" -> AutomationStore.log(ctx, json.getString("id"), json.getString("name"), json.getString("message"))
+                            "auto_claim" ->
+                                putBoolean(
+                                    "claimed",
+                                    AutomationStore.claimDay(ctx, json.getString("id"), json.getString("day")),
+                                )
+                        }
+                    }
+                    else -> error("Unknown automation method")
+                }
+            }
+        }
+        if (method == METHOD_REPORT_STATUS) {
+            val uid = Binder.getCallingUid()
+            check(uid == Process.SYSTEM_UID || uid == Process.myUid()) { "Status caller denied" }
+            val ctx = requireNotNull(context)
+            val key = extras?.getString(EXTRA_STATUS_KEY) ?: return null
+            val value = extras.getLong(EXTRA_STATUS_VALUE, 0L)
+            val bootCount = extras.getInt(EXTRA_STATUS_BOOT_COUNT, -1)
+            val message = extras.getString(EXTRA_STATUS_MESSAGE, "") ?: ""
+            updateStatus(ctx, key, value, bootCount, message)
+            return Bundle()
+        }
         if (method != METHOD_READ) return null
         // ContentProvider.call does not enforce readPermission automatically.
         requireNotNull(context).enforceCallingOrSelfPermission(android.Manifest.permission.DUMP, "System config reader only")
@@ -27,14 +79,87 @@ class SavedConfigProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? = null
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun insert(
+        uri: Uri,
+        values: ContentValues?,
+    ): Uri? = null
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
 
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(
+        uri: Uri,
+        values: ContentValues?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+    ): Int = 0
+
+    data class StatusSnapshot(
+        val loadedAt: Long,
+        val startedAt: Long,
+        val bootCount: Int,
+        val message: String,
+        val hasData: Boolean,
+    )
 
     companion object {
         const val AUTHORITY = "com.example.edgegesture.savedconfig"
         const val METHOD_READ = "read"
+        const val METHOD_REPORT_STATUS = "report_status"
+        const val EXTRA_STATUS_KEY = "status_key"
+        const val EXTRA_STATUS_VALUE = "status_value"
+        const val EXTRA_STATUS_BOOT_COUNT = "status_boot_count"
+        const val EXTRA_STATUS_MESSAGE = "status_message"
+
+        @Volatile private var lastLoadedAt: Long = 0L
+
+        @Volatile private var lastStartedAt: Long = 0L
+
+        @Volatile private var lastBootCount: Int = -1
+
+        @Volatile private var lastMessage: String = ""
+
+        @Volatile private var hasInMemoryStatus: Boolean = false
+
+        fun readCachedStatus(): StatusSnapshot {
+            return StatusSnapshot(
+                loadedAt = lastLoadedAt,
+                startedAt = lastStartedAt,
+                bootCount = lastBootCount,
+                message = lastMessage,
+                hasData = hasInMemoryStatus,
+            )
+        }
+
+        internal fun updateStatus(
+            context: Context,
+            key: String,
+            value: Long,
+            bootCount: Int,
+            message: String,
+        ) {
+            when (key) {
+                GestureConfig.KEY_STATUS_LOADED_AT -> lastLoadedAt = value
+                GestureConfig.KEY_STATUS_STARTED_AT -> lastStartedAt = value
+            }
+            if (bootCount >= 0) {
+                lastBootCount = bootCount
+            }
+            lastMessage = message
+            hasInMemoryStatus = true
+
+            runCatching {
+                context.createDeviceProtectedStorageContext()
+                    .getSharedPreferences(GestureConfig.STATUS_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(key, value)
+                    .putInt(GestureConfig.KEY_STATUS_BOOT_COUNT, bootCount)
+                    .putString(GestureConfig.KEY_STATUS_LAST_MESSAGE, message)
+                    .commit()
+            }
+        }
     }
 }

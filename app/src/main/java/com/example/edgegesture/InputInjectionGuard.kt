@@ -13,9 +13,11 @@ object InputInjectionGuard {
         injectedStreams.addLast(downTime)
     }
 
-    @Synchronized
     fun isInjected(event: MotionEvent): Boolean {
-        return event.deviceId == INJECTED_DEVICE_ID && injectedStreams.contains(event.downTime)
+        if (event.deviceId != INJECTED_DEVICE_ID) return false
+        synchronized(this) {
+            return injectedStreams.contains(event.downTime)
+        }
     }
 
     const val INJECTED_DEVICE_ID = -1

@@ -3,8 +3,12 @@ package com.example.edgegesture
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,21 +17,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.screens.NewUserGuideDialog
 import com.example.edgegesture.ui.screens.SettingsScreen
 import com.example.edgegesture.ui.theme.EdgeGestureTheme
 import com.example.edgegesture.ui.utils.t
-import com.example.edgegesture.ui.viewmodel.HookStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val KEY_NEW_USER_GUIDE_SHOWN = "new_user_guide_shown"
+private const val SAVE_DEBOUNCE_MS = 150L
+private const val MAX_IMPORT_BYTES = 512 * 1024
 
-/**
- * TODO: 后续迁移到 SettingsViewModel + ConfigRepository 架构。
- * 当前 MainActivity 直接管理状态和 SharedPreferences，避免影响 hook 端配置同步。
- */
 class MainActivity : ComponentActivity() {
     private var latestState: SettingsState? = null
+    private var hookStatusState by mutableStateOf(HookStatus.default())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingSaveRunnable: Runnable? = null
+    private var pendingSaveState: SettingsState? = null
+    private var statusRefreshRunnable: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,8 +48,11 @@ class MainActivity : ComponentActivity() {
 
         val initialState = loadState()
         latestState = initialState
+        hookStatusState = readHookStatus()
         syncDeviceProtectedConfig(initialState)
-        sendBroadcast(buildConfigIntent(initialState))
+        val initialIntent = buildConfigIntent(initialState)
+        EdgeAccessibilityService.activeInstance()?.applyConfig(initialIntent)
+        sendBroadcast(initialIntent)
 
         setContent {
             var settings by remember { mutableStateOf(initialState) }
@@ -53,19 +67,20 @@ class MainActivity : ComponentActivity() {
                     onSettingsChange = { next ->
                         settings = next
                         latestState = next
-                        saveConfig(next)
+                        scheduleSaveConfig(next)
                     },
                     onExport = { uri ->
                         exportConfig(uri, settings)
                     },
                     onImport = { uri ->
-                        importConfig(uri)?.let { imported ->
+                        importConfigAsync(uri) { imported ->
                             settings = imported
-                            saveConfig(imported)
+                            latestState = imported
+                            flushSaveConfig(imported)
                             Toast.makeText(this, t("配置已导入", "Config imported"), Toast.LENGTH_SHORT).show()
                         }
                     },
-                    hookStatus = readHookStatus(),
+                    hookStatus = hookStatusState,
                     onShowGuide = { showGuide = true },
                 )
 
@@ -79,6 +94,36 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hookStatusState = readHookStatus()
+        val current = latestState
+        if (current != null && current.enabled && !hookStatusState.enhancedActive && hookStatusState.lsposedLoaded) {
+            sendBroadcast(buildConfigIntent(current))
+            statusRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+            val refreshRunnable =
+                Runnable {
+                    statusRefreshRunnable = null
+                    hookStatusState = readHookStatus()
+                }
+            statusRefreshRunnable = refreshRunnable
+            mainHandler.postDelayed(refreshRunnable, 450L)
+        }
+    }
+
+    override fun onPause() {
+        pendingSaveState?.let { flushSaveConfig(it) }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        pendingSaveRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSaveRunnable = null
+        statusRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+        statusRefreshRunnable = null
+        super.onDestroy()
     }
 
     private fun requestHighRefreshRate() {
@@ -251,6 +296,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun scheduleSaveConfig(state: SettingsState) {
+        pendingSaveState = state
+        pendingSaveRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable =
+            Runnable {
+                val target = pendingSaveState ?: return@Runnable
+                pendingSaveRunnable = null
+                pendingSaveState = null
+                saveConfig(target)
+            }
+        pendingSaveRunnable = runnable
+        mainHandler.postDelayed(runnable, SAVE_DEBOUNCE_MS)
+    }
+
+    private fun flushSaveConfig(state: SettingsState) {
+        pendingSaveRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSaveRunnable = null
+        pendingSaveState = null
+        saveConfig(state)
+    }
+
     private fun saveConfig(state: SettingsState) {
         latestState = state
 
@@ -266,7 +332,18 @@ class MainActivity : ComponentActivity() {
         putCurrentConfig(deviceEditor, state, savedAt)
         deviceEditor.apply()
 
-        sendBroadcast(buildConfigIntent(state))
+        val configIntent = buildConfigIntent(state)
+        EdgeAccessibilityService.activeInstance()?.applyConfig(configIntent)
+        sendBroadcast(configIntent)
+        hookStatusState = readHookStatus()
+        statusRefreshRunnable?.let { mainHandler.removeCallbacks(it) }
+        val refreshRunnable =
+            Runnable {
+                statusRefreshRunnable = null
+                hookStatusState = readHookStatus()
+            }
+        statusRefreshRunnable = refreshRunnable
+        mainHandler.postDelayed(refreshRunnable, 450L)
     }
 
     private fun buildConfigIntent(state: SettingsState): Intent {
@@ -311,29 +388,71 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun performUiHaptic(confirm: Boolean) {
+        if (latestState?.hapticFeedbackEnabled != true) return
+        val constant =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (confirm) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT
+            } else {
+                if (confirm) HapticFeedbackConstants.CONTEXT_CLICK else HapticFeedbackConstants.LONG_PRESS
+            }
+        window.decorView.performHapticFeedback(constant)
+    }
+
     private fun exportConfig(
         uri: Uri,
         state: SettingsState,
     ) {
-        try {
-            contentResolver.openOutputStream(uri)?.use { output ->
-                output.write(state.toJsonString().toByteArray(Charsets.UTF_8))
-            } ?: error("openOutputStream returned null")
-            Toast.makeText(this, t("配置已导出", "Config exported"), Toast.LENGTH_SHORT).show()
-        } catch (e: Throwable) {
-            Toast.makeText(this, t("导出失败: ${e.message}", "Export failed: ${e.message}"), Toast.LENGTH_LONG).show()
+        val payload = state.toJsonString().toByteArray(Charsets.UTF_8)
+        lifecycleScope.launch {
+            val result =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.use { output ->
+                            output.write(payload)
+                        } ?: error("openOutputStream returned null")
+                    }
+                }
+            result.onSuccess {
+                performUiHaptic(confirm = true)
+                Toast.makeText(this@MainActivity, t("配置已导出", "Config exported"), Toast.LENGTH_SHORT).show()
+            }.onFailure { e ->
+                performUiHaptic(confirm = false)
+                Toast.makeText(this@MainActivity, t("导出失败: ${e.message}", "Export failed: ${e.message}"), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
-    private fun importConfig(uri: Uri): SettingsState? {
-        return try {
-            val text =
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("openInputStream returned null")
-            SettingsState.fromJsonString(text)
-        } catch (e: Throwable) {
-            Toast.makeText(this, t("导入失败: ${e.message}", "Import failed: ${e.message}"), Toast.LENGTH_LONG).show()
-            null
+    private fun importConfigAsync(
+        uri: Uri,
+        onImported: (SettingsState) -> Unit,
+    ) {
+        lifecycleScope.launch {
+            val result =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes =
+                            contentResolver.openInputStream(uri)?.use { input ->
+                                val buffer = ByteArray(MAX_IMPORT_BYTES + 1)
+                                var total = 0
+                                while (total < buffer.size) {
+                                    val read = input.read(buffer, total, buffer.size - total)
+                                    if (read <= 0) break
+                                    total += read
+                                }
+                                require(total <= MAX_IMPORT_BYTES) { "Config file exceeds 512 KB limit" }
+                                buffer.copyOf(total)
+                            } ?: error("openInputStream returned null")
+                        SettingsState.fromJsonString(bytes.toString(Charsets.UTF_8))
+                    }
+                }
+            result.onSuccess {
+                performUiHaptic(confirm = true)
+                onImported(it)
+            }.onFailure { e ->
+                performUiHaptic(confirm = false)
+                Toast.makeText(this@MainActivity, t("导入失败: ${e.message}", "Import failed: ${e.message}"), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -426,9 +545,30 @@ class MainActivity : ComponentActivity() {
             } else {
                 normalPrefs
             }
-        val loadedAt = prefs.getLong(GestureConfig.KEY_STATUS_LOADED_AT, 0L)
-        val startedAt = prefs.getLong(GestureConfig.KEY_STATUS_STARTED_AT, 0L)
-        val message = prefs.getString(GestureConfig.KEY_STATUS_LAST_MESSAGE, "") ?: ""
+        val currentBootCount = DebugLog.currentBootCount(this)
+        val cached = SavedConfigProvider.readCachedStatus()
+        val useCached =
+            cached.hasData &&
+                (
+                    (cached.bootCount >= 0 && currentBootCount >= 0 && cached.bootCount == currentBootCount) ||
+                        ((cached.bootCount < 0 || currentBootCount < 0) && (cached.loadedAt > 0L || cached.startedAt > 0L))
+                )
+        val prefsLoadedAt = prefs.getLong(GestureConfig.KEY_STATUS_LOADED_AT, 0L)
+        val loadedAt = if (useCached) maxOf(cached.loadedAt, prefsLoadedAt) else prefsLoadedAt
+        val startedAt = if (useCached) cached.startedAt else prefs.getLong(GestureConfig.KEY_STATUS_STARTED_AT, 0L)
+        val savedBootCount =
+            if (useCached && cached.bootCount >= 0) {
+                cached.bootCount
+            } else {
+                prefs.getInt(GestureConfig.KEY_STATUS_BOOT_COUNT, -1)
+            }
+        val message =
+            if (useCached && cached.message.isNotBlank()) {
+                cached.message
+            } else {
+                prefs.getString(GestureConfig.KEY_STATUS_LAST_MESSAGE, "") ?: ""
+            }
+        val accessibilityActive = EdgeAccessibilityService.activeInstance() != null
         val gesturesEnabled =
             latestState?.enabled
                 ?: getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE)
@@ -436,11 +576,17 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
 
         fun isFreshBootStatus(value: Long): Boolean {
-            return value > 0L && value <= now
+            return DebugLog.isStatusFresh(
+                timestamp = value,
+                nowElapsedMs = now,
+                savedBootCount = savedBootCount,
+                currentBootCount = currentBootCount,
+            )
         }
 
         val inputFilterStarted = gesturesEnabled && isFreshBootStatus(startedAt)
         val systemServerLoaded = isFreshBootStatus(loadedAt)
+        val lsposedLoaded = inputFilterStarted || systemServerLoaded || moduleLoadedInApp
 
         return when {
             inputFilterStarted ->
@@ -448,24 +594,53 @@ class MainActivity : ComponentActivity() {
                     text = t("LSPosed 输入过滤器已启动 / $message", "LSPosed input filter started / $message"),
                     active = true,
                     enhancedActive = true,
+                    accessibilityActive = accessibilityActive,
+                    lsposedLoaded = true,
+                )
+            accessibilityActive ->
+                HookStatus(
+                    text = t("无障碍模式运行中", "Accessibility mode active"),
+                    active = true,
+                    enhancedActive = false,
+                    accessibilityActive = true,
+                    lsposedLoaded = lsposedLoaded,
                 )
             systemServerLoaded ->
                 HookStatus(
-                    text = t("system_server 已加载，等待输入过滤器", "system_server loaded, waiting for input filter"),
-                    active = true,
+                    text =
+                        if (!gesturesEnabled) {
+                            t("LSPosed 已就绪，打开上方总开关即可启用", "LSPosed ready; turn on the switch above")
+                        } else {
+                            t("system_server 已加载，等待输入过滤器", "system_server loaded, waiting for input filter")
+                        },
+                    active = false,
                     enhancedActive = false,
+                    accessibilityActive = false,
+                    lsposedLoaded = true,
                 )
             moduleLoadedInApp ->
                 HookStatus(
-                    text = t("LSPosed 模块已加载", "LSPosed module loaded"),
-                    active = true,
+                    text =
+                        t(
+                            "LSPosed 已加载，请在管理器勾选「系统框架」并重启",
+                            "LSPosed loaded; enable System Framework scope and reboot",
+                        ),
+                    active = false,
                     enhancedActive = false,
+                    accessibilityActive = false,
+                    lsposedLoaded = true,
                 )
             else ->
                 HookStatus(
-                    text = t("未检测到加载；在 LSPosed 启用后需要重启", "Module not detected; reboot after enabling it in LSPosed"),
+                    text =
+                        t(
+                            "请启用 LSPosed 模块（推荐）或开启无障碍服务",
+                            "Enable LSPosed module (recommended) or Accessibility service",
+                        ),
                     active = false,
                     enhancedActive = false,
+                    accessibilityActive = false,
+                    lsposedLoaded = false,
                 )
         }
     }

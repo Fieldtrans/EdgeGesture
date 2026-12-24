@@ -1,0 +1,616 @@
+package com.example.edgegesture.automation
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.example.edgegesture.DebugLog
+import com.example.edgegesture.DeviceState
+import com.example.edgegesture.EdgeAccessibilityService
+import com.example.edgegesture.OverlayMotion
+import com.example.edgegesture.compat.VersionCompat
+import java.time.Instant
+import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
+
+/**
+ * App-process AutoX automation runner backed by [EdgeAccessibilityService].
+ * Handles control-tree lookup, popup dismissal, humanized video-feed swipes,
+ * check-in text verification, jittered recorded touch playback, and daily alarms.
+ */
+object AccessibilityAutomationRunner {
+    private const val ALARM_ACTION = "com.example.edgegesture.action.AUTOX_ALARM"
+    private const val POLL_INTERVAL_MS = 350L
+    private const val SLEEP_SLICE_MS = 200L
+    private const val APP_LAUNCH_TIMEOUT_MS = 15_000L
+
+    private val workerThread by lazy { HandlerThread("AutoXRunner").apply { start() } }
+    private val workerHandler by lazy { Handler(workerThread.looper) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val running = AtomicBoolean(false)
+    private val interrupted = AtomicBoolean(false)
+    private val receiverRegistered = AtomicBoolean(false)
+
+    @Volatile var mode: String = "idle"
+        private set
+
+    @Volatile var message: String = "就绪"
+        private set
+
+    @Volatile var taskName: String = ""
+        private set
+
+    val isRunning: Boolean
+        get() = running.get()
+
+    @Volatile private var pillView: View? = null
+
+    @Volatile private var pillText: TextView? = null
+
+    @Volatile private var activeService: EdgeAccessibilityService? = null
+
+    private val alarmReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                val service = EdgeAccessibilityService.activeInstance() ?: return
+                workerHandler.post { checkDueScheduledTasks(service) }
+            }
+        }
+
+    fun registerService(service: EdgeAccessibilityService) {
+        if (receiverRegistered.compareAndSet(false, true)) {
+            runCatching {
+                VersionCompat.registerReceiverCompat(
+                    service,
+                    alarmReceiver,
+                    IntentFilter(ALARM_ACTION),
+                    exported = false,
+                )
+            }.onFailure {
+                receiverRegistered.set(false)
+                DebugLog.info("autox alarm receiver register failed: ${it.message}")
+            }
+        }
+        scheduleNextDailyAlarm(service)
+    }
+
+    fun unregisterService(service: EdgeAccessibilityService) {
+        stop("无障碍服务已断开")
+        if (receiverRegistered.compareAndSet(true, false)) {
+            runCatching { service.unregisterReceiver(alarmReceiver) }
+        }
+        runCatching {
+            val am = service.getSystemService(AlarmManager::class.java)
+            am?.cancel(alarmPendingIntent(service))
+        }
+    }
+
+    private fun alarmPendingIntent(context: Context): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            1002,
+            Intent(ALARM_ACTION).setPackage(context.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    fun scheduleNextDailyAlarm(service: EdgeAccessibilityService) {
+        workerHandler.post {
+            runCatching {
+                val am = service.getSystemService(AlarmManager::class.java) ?: return@post
+                val pi = alarmPendingIntent(service)
+                am.cancel(pi)
+                if (running.get()) return@post
+                val data = AutomationStore.read(service)
+                val lsposedActive = service.isEnhancedEngineActive()
+                val candidates =
+                    AutomationStore.tasks(data).filter {
+                        it.enabled && it.steps.isNotEmpty() && (!lsposedActive || it.requiresAccessibility)
+                    }
+                val now = Instant.now()
+                val zone = ZoneId.systemDefault()
+                val nextAt = candidates.minOfOrNull { it.nextTrigger(now, zone) } ?: return@post
+                runCatching {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pi)
+                }.onFailure {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pi)
+                }
+            }.onFailure {
+                DebugLog.info("autox alarm schedule failed: ${it.message}")
+            }
+        }
+    }
+
+    fun checkDueScheduledTasks(service: EdgeAccessibilityService) {
+        if (running.get()) return
+        runCatching {
+            val data = AutomationStore.read(service)
+            val lsposedActive = service.isEnhancedEngineActive()
+            val now = Instant.now()
+            val zone = ZoneId.systemDefault()
+            val due =
+                AutomationStore.tasks(data).firstOrNull {
+                    it.due(now, zone) && (!lsposedActive || it.requiresAccessibility)
+                }
+            if (due == null) {
+                scheduleNextDailyAlarm(service)
+                return
+            }
+            if (!DeviceState.canRunGestures(service)) {
+                val am = service.getSystemService(AlarmManager::class.java)
+                am?.setAndAllowWhileIdle(AlarmManager.RTC, System.currentTimeMillis() + 60_000L, alarmPendingIntent(service))
+                return
+            }
+            val today = now.atZone(zone).toLocalDate().toString()
+            if (AutomationStore.claimDay(service, due.id, today)) {
+                start(service, due, scheduled = true)
+            } else {
+                scheduleNextDailyAlarm(service)
+            }
+        }.onFailure {
+            DebugLog.info("autox due check failed: ${it.message}")
+        }
+    }
+
+    fun stop(reason: String = "已停止") {
+        if (!running.get()) return
+        interrupted.set(true)
+        message = reason
+    }
+
+    fun start(
+        service: EdgeAccessibilityService,
+        task: AutomationTask,
+        scheduled: Boolean = false,
+    ): Boolean {
+        if (task.steps.isEmpty()) {
+            message = "任务没有可执行步骤"
+            return false
+        }
+        if (!DeviceState.canRunGestures(service)) {
+            message = "请先解锁并点亮屏幕"
+            return false
+        }
+        if (!running.compareAndSet(false, true)) {
+            return false
+        }
+
+        interrupted.set(false)
+        activeService = service
+        mode = "running"
+        taskName = task.name
+        message = "正在启动 ${task.name}…"
+        service.setEdgeOverlaysSuspended(true)
+        showPill(service, message)
+
+        workerHandler.post {
+            var verifiedText: String? = null
+            var resultMessage = "执行完成"
+            var failed = false
+            try {
+                val bounds = VersionCompat.getScreenBounds(service.getSystemService(WindowManager::class.java))
+                val screenW = bounds.width().coerceAtLeast(100)
+                val screenH = bounds.height().coerceAtLeast(100)
+                val density = service.resources.displayMetrics.density
+                val jitterPx = task.jitterDp.coerceIn(0, 24) * density
+
+                val launchIntent =
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setComponent(ComponentName(task.packageName, task.activityName))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                service.startActivity(launchIntent)
+
+                if (!waitForPackage(service, task.packageName, APP_LAUNCH_TIMEOUT_MS)) {
+                    throw IllegalStateException("等待目标应用打开超时")
+                }
+                sleepInterruptible(service, 900L)
+
+                val totalLoops = task.repeatCount.coerceIn(1, 200)
+                for (loop in 1..totalLoops) {
+                    if (interrupted.get()) break
+                    val loopPrefix = if (totalLoops > 1) "第 $loop/$totalLoops 轮 · " else ""
+                    for ((index, step) in task.steps.withIndex()) {
+                        checkAbort(service)
+                        val stepLabel = "${loopPrefix}步骤 ${index + 1}/${task.steps.size}：${step.label}"
+                        updateStatus(stepLabel)
+
+                        if (step.delayMs > 0) {
+                            sleepInterruptible(service, step.delayMs)
+                        }
+
+                        when (step.kind) {
+                            AutomationStep.KIND_TOUCH -> {
+                                if (step.points.isNotEmpty()) {
+                                    ensureForeground(service, task.packageName)
+                                    val screenPoints = HumanizedGestureGenerator.applyJitter(step.points, jitterPx, screenW, screenH)
+                                    dispatchPath(service, screenPoints)
+                                }
+                            }
+
+                            AutomationStep.KIND_FIND_CLICK -> {
+                                ensureForeground(service, task.packageName)
+                                val match = pollForNode(service, step.targetText, screenW, screenH, step.timeoutMs)
+                                if (match != null) {
+                                    val dx = (Random.nextFloat() * 2f - 1f) * 4f
+                                    val dy = (Random.nextFloat() * 2f - 1f) * 4f
+                                    dispatchTap(
+                                        service,
+                                        (match.centerX + dx).coerceIn(1f, screenW - 1f),
+                                        (match.centerY + dy).coerceIn(1f, screenH - 1f),
+                                    )
+                                    updateStatus("$stepLabel（已点「${match.matchedText.take(12)}」）")
+                                } else if (!step.optional) {
+                                    throw IllegalStateException("未找到控件：${step.targetText}")
+                                }
+                            }
+
+                            AutomationStep.KIND_DISMISS_POPUP -> {
+                                val keywords = step.targetText.ifBlank { AutomationStep.DEFAULT_POPUP_KEYWORDS }
+                                val match = pollForNode(service, keywords, screenW, screenH, step.timeoutMs.coerceAtMost(6_000L))
+                                if (match != null) {
+                                    dispatchTap(service, match.centerX, match.centerY)
+                                    sleepInterruptible(service, 400L)
+                                }
+                            }
+
+                            AutomationStep.KIND_SWIPE_FEED -> {
+                                val totalSwipes = step.repeatCount.coerceIn(1, 500)
+                                for (i in 1..totalSwipes) {
+                                    checkAbort(service)
+                                    ensureForeground(service, task.packageName)
+                                    updateStatus("${loopPrefix}刷视频 $i/$totalSwipes")
+                                    if (step.dismissPopups) {
+                                        val popup = findNodeOnce(service, AutomationStep.DEFAULT_POPUP_KEYWORDS, screenW, screenH)
+                                        if (popup != null) {
+                                            dispatchTap(service, popup.centerX, popup.centerY)
+                                            sleepInterruptible(service, 350L)
+                                        }
+                                    }
+                                    val pathPoints = HumanizedGestureGenerator.generateFeedSwipe(screenW, screenH, step.swipeUp)
+                                    dispatchPath(service, pathPoints)
+                                    if (i < totalSwipes) {
+                                        val waitMs = HumanizedGestureGenerator.nextWaitMs(step.minWaitMs, step.maxWaitMs)
+                                        sleepInterruptible(service, waitMs, checkPackage = task.packageName)
+                                    }
+                                }
+                            }
+
+                            AutomationStep.KIND_WAIT_TEXT -> {
+                                val match = pollForNode(service, step.targetText, screenW, screenH, step.timeoutMs)
+                                if (match != null) {
+                                    verifiedText = match.matchedText
+                                    updateStatus("已验证：${match.matchedText.take(18)}")
+                                } else if (!step.optional) {
+                                    throw IllegalStateException("校验失败：未出现 ${step.targetText}")
+                                }
+                            }
+
+                            AutomationStep.KIND_GLOBAL_ACTION -> {
+                                val action =
+                                    when (step.targetText) {
+                                        "home" -> AccessibilityService.GLOBAL_ACTION_HOME
+                                        "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
+                                        else -> AccessibilityService.GLOBAL_ACTION_BACK
+                                    }
+                                service.performGlobalAction(action)
+                                sleepInterruptible(service, 400L)
+                            }
+                        }
+                    }
+                }
+
+                resultMessage =
+                    when {
+                        interrupted.get() -> message.ifBlank { "已停止" }
+                        verifiedText != null -> "执行完成 · 已验证：$verifiedText"
+                        totalLoops > 1 -> "执行完成（共 $totalLoops 轮）"
+                        else -> "执行完成"
+                    }
+            } catch (error: Throwable) {
+                failed = true
+                resultMessage = error.message ?: "执行失败"
+                DebugLog.info("autox run error: $resultMessage")
+            } finally {
+                val prefix = if (scheduled) "定时 · " else ""
+                runCatching {
+                    AutomationStore.log(service, task.id, task.name, prefix + resultMessage)
+                }
+                message = resultMessage
+                mode = "idle"
+                taskName = ""
+                hidePill(service, confirmed = !failed && !interrupted.get())
+                service.setEdgeOverlaysSuspended(false)
+                activeService = null
+                running.set(false)
+                if (failed) {
+                    DebugLog.info("autox finished with failure: $resultMessage")
+                }
+                scheduleNextDailyAlarm(service)
+            }
+        }
+        return true
+    }
+
+    private fun checkAbort(service: EdgeAccessibilityService) {
+        if (interrupted.get()) throw IllegalStateException(message.ifBlank { "已停止" })
+        if (!DeviceState.canRunGestures(service)) throw IllegalStateException("屏幕已锁定，任务停止")
+    }
+
+    private fun ensureForeground(
+        service: EdgeAccessibilityService,
+        expectedPackage: String,
+    ) {
+        val pkg =
+            runCatching {
+                val root = service.rootInActiveWindow
+                try {
+                    root?.packageName?.toString()
+                } finally {
+                    @Suppress("DEPRECATION")
+                    runCatching { root?.recycle() }
+                }
+            }.getOrNull()
+        if (pkg != null && pkg != expectedPackage && pkg != service.packageName) {
+            throw IllegalStateException("已离开目标应用（当前：$pkg）")
+        }
+    }
+
+    private fun waitForPackage(
+        service: EdgeAccessibilityService,
+        expectedPackage: String,
+        timeoutMs: Long,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            checkAbort(service)
+            val pkg =
+                runCatching {
+                    val root = service.rootInActiveWindow
+                    try {
+                        root?.packageName?.toString()
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        runCatching { root?.recycle() }
+                    }
+                }.getOrNull()
+            if (pkg == expectedPackage) return true
+            Thread.sleep(250L)
+        }
+        return false
+    }
+
+    private fun findNodeOnce(
+        service: EdgeAccessibilityService,
+        keywords: String,
+        screenW: Int,
+        screenH: Int,
+    ): AccessibilityNodeFinder.NodeMatch? {
+        return runCatching {
+            val root = service.rootInActiveWindow ?: return null
+            try {
+                AccessibilityNodeFinder.findMatchingNode(root, keywords, screenW, screenH)
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { root.recycle() }
+            }
+        }.getOrNull()
+    }
+
+    private fun pollForNode(
+        service: EdgeAccessibilityService,
+        keywords: String,
+        screenW: Int,
+        screenH: Int,
+        timeoutMs: Long,
+    ): AccessibilityNodeFinder.NodeMatch? {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(300L)
+        do {
+            checkAbort(service)
+            findNodeOnce(service, keywords, screenW, screenH)?.let { return it }
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining > 0) {
+                Thread.sleep(remaining.coerceAtMost(POLL_INTERVAL_MS))
+            }
+        } while (System.currentTimeMillis() < deadline)
+        return null
+    }
+
+    private fun sleepInterruptible(
+        service: EdgeAccessibilityService,
+        durationMs: Long,
+        checkPackage: String? = null,
+    ) {
+        var remaining = durationMs.coerceAtLeast(0L)
+        while (remaining > 0L) {
+            checkAbort(service)
+            if (checkPackage != null) {
+                ensureForeground(service, checkPackage)
+            }
+            val slice = remaining.coerceAtMost(SLEEP_SLICE_MS)
+            Thread.sleep(slice)
+            remaining -= slice
+        }
+    }
+
+    private fun dispatchTap(
+        service: EdgeAccessibilityService,
+        x: Float,
+        y: Float,
+    ) {
+        val tapX = x.coerceAtLeast(1f)
+        val tapY = y.coerceAtLeast(1f)
+        dispatchPath(
+            service,
+            listOf(
+                HumanizedGestureGenerator.ScreenPoint(tapX, tapY, 0L),
+                HumanizedGestureGenerator.ScreenPoint(tapX + 0.2f, tapY + 0.2f, 55L),
+            ),
+        )
+    }
+
+    private fun dispatchPath(
+        service: EdgeAccessibilityService,
+        points: List<HumanizedGestureGenerator.ScreenPoint>,
+    ) {
+        if (points.size < 2) return
+        val path =
+            Path().apply {
+                moveTo(points.first().x.coerceAtLeast(1f), points.first().y.coerceAtLeast(1f))
+                for (i in 1 until points.size) {
+                    lineTo(points[i].x.coerceAtLeast(1f), points[i].y.coerceAtLeast(1f))
+                }
+            }
+        val duration = points.last().timeMs.coerceIn(20L, 30_000L)
+        val gesture =
+            GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+                .build()
+        val latch = CountDownLatch(1)
+        val dispatched =
+            service.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        latch.countDown()
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        latch.countDown()
+                    }
+                },
+                null,
+            )
+        if (!dispatched) {
+            throw IllegalStateException("手势派发失败，请确认无障碍服务正常运行")
+        }
+        latch.await(duration + 1_500L, TimeUnit.MILLISECONDS)
+    }
+
+    private fun updateStatus(text: String) {
+        message = text
+        mainHandler.post {
+            pillText?.text = text
+        }
+    }
+
+    private fun showPill(
+        service: EdgeAccessibilityService,
+        initialText: String,
+    ) {
+        mainHandler.post {
+            hidePillInternal(service)
+            val density = service.resources.displayMetrics.density
+            val wm = service.getSystemService(WindowManager::class.java) ?: return@post
+
+            val container =
+                LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((14 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+                    background =
+                        GradientDrawable().apply {
+                            setColor(Color.argb(230, 24, 30, 26))
+                            cornerRadius = 24f * density
+                            setStroke((1 * density).toInt(), Color.argb(80, 125, 216, 164))
+                        }
+                }
+
+            val label =
+                TextView(service).apply {
+                    text = initialText
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    maxLines = 1
+                }
+            pillText = label
+
+            val stopBtn =
+                TextView(service).apply {
+                    text = "停止"
+                    setTextColor(Color.rgb(255, 180, 171))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding((12 * density).toInt(), (2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt())
+                    setOnClickListener {
+                        stop("用户点击停止")
+                    }
+                }
+
+            container.addView(label)
+            container.addView(stopBtn)
+
+            val params =
+                WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                    y = (44 * density).toInt()
+                    VersionCompat.applyCutoutModeAlways(this)
+                }
+
+            runCatching {
+                wm.addView(container, params)
+                pillView = container
+                OverlayMotion.animateOverlayAppear(container, slideOffsetYPx = -12f * density)
+            }.onFailure {
+                DebugLog.info("autox indicator show failed: ${it.message}")
+            }
+        }
+    }
+
+    private fun hidePill(
+        service: EdgeAccessibilityService,
+        confirmed: Boolean = false,
+    ) {
+        mainHandler.post { hidePillInternal(service, confirmed = confirmed) }
+    }
+
+    private fun hidePillInternal(
+        service: EdgeAccessibilityService,
+        confirmed: Boolean = false,
+        immediate: Boolean = false,
+    ) {
+        val v = pillView ?: return
+        pillView = null
+        pillText = null
+        val wm = service.getSystemService(WindowManager::class.java) ?: return
+        if (immediate) {
+            v.animate().cancel()
+            runCatching { wm.removeView(v) }
+            return
+        }
+        val slideOffset = -12f * service.resources.displayMetrics.density
+        OverlayMotion.animateOverlayDismiss(v, confirmed = confirmed, slideOffsetYPx = slideOffset) {
+            runCatching { wm.removeView(v) }
+        }
+    }
+}

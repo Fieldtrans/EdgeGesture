@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
+import com.example.edgegesture.automation.AutomationEngine
 import com.example.edgegesture.compat.VersionCompat
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
@@ -20,6 +21,7 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicReference
 
 class MainHook : IXposedHookLoadPackage {
     companion object {
@@ -31,8 +33,17 @@ class MainHook : IXposedHookLoadPackage {
     private val configHandler by lazy {
         Handler(HandlerThread("EdgeGestureConfig").apply { start() }.looper)
     }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
     @Volatile private var configGeneration = 0
+
     @Volatile private var installedFilter: Any? = null
+
+    @Volatile private var externalFilter: Any? = null
+
+    @Volatile private var settingOwnFilter = false
+
+    @Volatile private var automation: AutomationEngine? = null
     private var configReceiverRegistered = false
 
     @Volatile private var inputFilterRegistered = false
@@ -44,6 +55,7 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var imsClassLoader: ClassLoader? = null
 
     @Volatile private var systemContext: Context? = null
+    private val inputLock = Any()
     private val heldTouchEvents = ArrayDeque<MotionEvent>()
 
     private val detector =
@@ -129,12 +141,30 @@ class MainHook : IXposedHookLoadPackage {
                 "setInputFilter",
                 "android.view.IInputFilter",
                 object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (settingOwnFilter) return
+                        val incoming = param.args[0]
+                        if (incoming === installedFilter) return
+                        externalFilter = incoming
+                        if (RuntimeGestureConfig.enabled || automation?.needsInputFilter() == true) {
+                            val wrapper = createFilterProxy(classLoader, incoming)
+                            installedFilter = wrapper
+                            inputFilterRegistered = true
+                            param.args[0] = wrapper
+                            XposedBridge.log("$TAG: wrapped external input filter (hasDelegate=${incoming != null})")
+                            systemContext?.let { ctx ->
+                                markRuntimeStatus(ctx, "setInputFilter wrapped")
+                            }
+                        }
+                    }
+
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (
                             param.args[0] == null &&
-                            RuntimeGestureConfig.enabled &&
+                            (RuntimeGestureConfig.enabled || automation?.needsInputFilter() == true) &&
                             !inputFilterRegistered &&
-                            !registeringInputFilter
+                            !registeringInputFilter &&
+                            !settingOwnFilter
                         ) {
                             registerInputFilter(param.thisObject, classLoader)
                         }
@@ -163,8 +193,15 @@ class MainHook : IXposedHookLoadPackage {
 
                         val context = XposedHelpers.getObjectField(param.thisObject, "mContext") as Context
                         systemContext = context
+                        automation =
+                            AutomationEngine(context) {
+                                registerInputFilter(param.thisObject, classLoader)
+                                inputFilterRegistered
+                            }
 
-                        DebugLog.markStatus(context, GestureConfig.KEY_STATUS_LOADED_AT, "system_server loaded")
+                        configHandler.post {
+                            DebugLog.markStatus(context, GestureConfig.KEY_STATUS_LOADED_AT, "system_server loaded")
+                        }
                         registerConfigReceiver(context)
                         reloadSavedConfigAndApply(context, "system_server start")
                     }
@@ -181,57 +218,123 @@ class MainHook : IXposedHookLoadPackage {
         imsInstance: Any,
         classLoader: ClassLoader,
     ) {
-        if (inputFilterRegistered || registeringInputFilter) return
-
         try {
-            registeringInputFilter = true
-            val filterClass = XposedHelpers.findClass("android.view.IInputFilter", classLoader)
-            val hostClass = XposedHelpers.findClass("android.view.IInputFilterHost", classLoader)
-            val sendInputEvent =
-                hostClass.getMethod(
-                    "sendInputEvent",
-                    InputEvent::class.java,
-                    Int::class.javaPrimitiveType,
-                )
+            // Use the same lock as IMS so a competing service cannot be replaced between check/install.
+            val lock = XposedHelpers.getObjectField(imsInstance, "mInputFilterLock")
+            synchronized(lock) { installInputFilter(imsInstance, classLoader) }
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: input filter lock unavailable: ${t.message}")
+        }
+    }
 
-            var host: Any? = null
-            val filter =
-                Proxy.newProxyInstance(
-                    classLoader,
-                    arrayOf(filterClass),
-                ) { _, method, args ->
-                    when (method.name) {
-                        "install" -> {
-                            host = args?.getOrNull(0)
-                            null
-                        }
+    private fun createFilterProxy(
+        classLoader: ClassLoader,
+        delegate: Any?,
+    ): Any {
+        val filterClass = XposedHelpers.findClass("android.view.IInputFilter", classLoader)
+        val hostClass = XposedHelpers.findClass("android.view.IInputFilterHost", classLoader)
+        val sendInputEvent =
+            hostClass.getMethod(
+                "sendInputEvent",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+            )
+        val filterInstallMethod = filterClass.getMethod("install", hostClass)
+        val filterUninstallMethod = filterClass.getMethod("uninstall")
+        val filterInputEventMethod =
+            filterClass.getMethod(
+                "filterInputEvent",
+                InputEvent::class.java,
+                Int::class.javaPrimitiveType,
+            )
 
-                        "uninstall" -> {
-                            host = null
-                            installedFilter = null
-                            inputFilterRegistered = false
-                            resetInputState()
-                            null
-                        }
-
-                        "filterInputEvent" -> {
-                            val event = args?.getOrNull(0) as? InputEvent
-                            val policyFlags = args?.getOrNull(1) as? Int ?: 0
-                            if (event != null) {
-                                handleFilterEvent(host, sendInputEvent, event, policyFlags)
-                            }
-
-                            null
-                        }
-
-                        else -> null
+        val hostRef = AtomicReference<Any?>(null)
+        return Proxy.newProxyInstance(
+            classLoader,
+            arrayOf(filterClass),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "install" -> {
+                    val host = args?.getOrNull(0)
+                    hostRef.set(host)
+                    if (delegate != null && host != null) {
+                        runCatching { filterInstallMethod.invoke(delegate, host) }
+                            .onFailure { XposedBridge.log("$TAG: delegate install failed: ${it.message}") }
                     }
+                    null
                 }
 
-            XposedHelpers.callMethod(imsInstance, "setInputFilter", filter)
-            installedFilter = filter
-            inputFilterRegistered = true
-            XposedBridge.log("$TAG: input filter registered")
+                "uninstall" -> {
+                    hostRef.set(null)
+                    if (delegate != null) {
+                        runCatching { filterUninstallMethod.invoke(delegate) }
+                            .onFailure { XposedBridge.log("$TAG: delegate uninstall failed: ${it.message}") }
+                    }
+                    if (installedFilter === proxy) {
+                        installedFilter = null
+                        inputFilterRegistered = false
+                        automation?.onInputUnavailable()
+                        resetInputState()
+                        XposedBridge.log("$TAG: input filter uninstalled")
+                        systemContext?.let { ctx ->
+                            configHandler.post {
+                                DebugLog.clearStatus(ctx, GestureConfig.KEY_STATUS_STARTED_AT, "input filter uninstalled")
+                            }
+                        }
+                    }
+                    null
+                }
+
+                "filterInputEvent" -> {
+                    val event = args?.getOrNull(0) as? InputEvent
+                    val policyFlags = args?.getOrNull(1) as? Int ?: 0
+                    if (event != null) {
+                        handleFilterEvent(
+                            host = hostRef.get(),
+                            sendInputEvent = sendInputEvent,
+                            delegate = delegate,
+                            filterInputEventMethod = filterInputEventMethod,
+                            event = event,
+                            policyFlags = policyFlags,
+                        )
+                    }
+                    null
+                }
+
+                "equals" -> proxy === args?.getOrNull(0)
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "EdgeGestureInputFilter"
+                else -> null
+            }
+        }
+    }
+
+    private fun installInputFilter(
+        imsInstance: Any,
+        classLoader: ClassLoader,
+    ) {
+        try {
+            if (registeringInputFilter) return
+            val current = XposedHelpers.getObjectField(imsInstance, "mInputFilter")
+            if (inputFilterRegistered && current === installedFilter) return
+            registeringInputFilter = true
+            if (current != null && current !== installedFilter) {
+                externalFilter = current
+            }
+            val wrapper = createFilterProxy(classLoader, externalFilter)
+            settingOwnFilter = true
+            try {
+                installedFilter = wrapper
+                inputFilterRegistered = true
+                XposedHelpers.callMethod(imsInstance, "setInputFilter", wrapper)
+            } catch (t: Throwable) {
+                installedFilter = null
+                inputFilterRegistered = false
+                throw t
+            } finally {
+                settingOwnFilter = false
+            }
+            XposedBridge.log("$TAG: input filter registered (hasDelegate=${externalFilter != null})")
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: input filter failed: ${t.message}")
         } finally {
@@ -242,13 +345,15 @@ class MainHook : IXposedHookLoadPackage {
     private fun handleFilterEvent(
         host: Any?,
         sendInputEvent: Method,
+        delegate: Any?,
+        filterInputEventMethod: Method,
         event: InputEvent,
         policyFlags: Int,
     ) {
         val decision = handleInputEvent(event)
         when (decision) {
             EdgeGestureDetector.Decision.FORWARD -> {
-                forwardInputEvent(host, sendInputEvent, event, policyFlags)
+                forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
             }
 
             EdgeGestureDetector.Decision.HOLD -> {
@@ -258,8 +363,8 @@ class MainHook : IXposedHookLoadPackage {
             EdgeGestureDetector.Decision.CONSUME -> Unit
 
             EdgeGestureDetector.Decision.REPLAY_HELD_THEN_FORWARD -> {
-                replayHeldTouchEvents(host, sendInputEvent, policyFlags)
-                forwardInputEvent(host, sendInputEvent, event, policyFlags)
+                replayHeldTouchEvents(host, sendInputEvent, delegate, filterInputEventMethod, policyFlags)
+                forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
             }
 
             EdgeGestureDetector.Decision.DROP_HELD_AND_CONSUME -> {
@@ -271,54 +376,93 @@ class MainHook : IXposedHookLoadPackage {
     private fun forwardInputEvent(
         host: Any?,
         sendInputEvent: Method,
+        delegate: Any?,
+        filterInputEventMethod: Method,
         event: InputEvent,
         policyFlags: Int,
-    ) {
-        if (host == null) return
+    ): Boolean {
+        if (delegate != null) {
+            val delegated =
+                runCatching {
+                    filterInputEventMethod.invoke(delegate, event, policyFlags)
+                    true
+                }.onFailure {
+                    XposedBridge.log("$TAG: delegate filterInputEvent failed: ${it.message}")
+                }.getOrDefault(false)
+            if (delegated) return true
+        }
+        if (host == null) return false
 
         try {
             sendInputEvent.invoke(host, event, policyFlags)
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: forward input failed: ${t.message}")
         }
+        return false
     }
 
     private fun holdTouchEvent(event: InputEvent) {
         if (event !is MotionEvent) return
-        if (heldTouchEvents.size >= MAX_HELD_TOUCH_EVENTS) {
-            // Keep DOWN: replaying MOVE/UP without it breaks native gesture streams.
-            val down = heldTouchEvents.removeFirst()
-            heldTouchEvents.removeFirst().recycle()
-            heldTouchEvents.addFirst(down)
+        val copy = MotionEvent.obtain(event)
+        var dropped: MotionEvent? = null
+        synchronized(inputLock) {
+            if (heldTouchEvents.size >= MAX_HELD_TOUCH_EVENTS) {
+                // Keep DOWN: replaying MOVE/UP without it breaks native gesture streams.
+                val down = heldTouchEvents.removeFirst()
+                dropped = heldTouchEvents.removeFirst()
+                heldTouchEvents.addFirst(down)
+            }
+            heldTouchEvents.add(copy)
         }
-        heldTouchEvents.add(MotionEvent.obtain(event))
+        dropped?.recycle()
     }
 
     private fun replayHeldTouchEvents(
         host: Any?,
         sendInputEvent: Method,
+        delegate: Any?,
+        filterInputEventMethod: Method,
         policyFlags: Int,
     ) {
-        while (heldTouchEvents.isNotEmpty()) {
-            val held = heldTouchEvents.removeFirst()
-            forwardInputEvent(host, sendInputEvent, held, policyFlags)
-            held.recycle()
+        val snapshot =
+            synchronized(inputLock) {
+                if (heldTouchEvents.isEmpty()) return
+                ArrayList(heldTouchEvents).also { heldTouchEvents.clear() }
+            }
+        for (held in snapshot) {
+            val delegated = forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, held, policyFlags)
+            // When delegated to an external IInputFilter, ownership transfers to it (it recycles asynchronously).
+            if (!delegated) {
+                held.recycle()
+            }
         }
     }
 
     private fun recycleHeldTouchEvents() {
-        while (heldTouchEvents.isNotEmpty()) {
-            heldTouchEvents.removeFirst().recycle()
+        val snapshot =
+            synchronized(inputLock) {
+                if (heldTouchEvents.isEmpty()) return
+                ArrayList(heldTouchEvents).also { heldTouchEvents.clear() }
+            }
+        for (held in snapshot) {
+            held.recycle()
         }
     }
 
     private fun handleInputEvent(event: InputEvent): EdgeGestureDetector.Decision {
+        // Never let injected touches (e.g. OneHandPointer taps) reset active gesture/pointer state.
+        if (event is MotionEvent && InputInjectionGuard.isInjected(event)) {
+            return EdgeGestureDetector.Decision.FORWARD
+        }
+        automation?.filter(event)?.let { consumed ->
+            if (event is MotionEvent && event.actionMasked == MotionEvent.ACTION_DOWN) resetInputState()
+            return if (consumed) EdgeGestureDetector.Decision.CONSUME else EdgeGestureDetector.Decision.FORWARD
+        }
         if (event !is MotionEvent) return EdgeGestureDetector.Decision.FORWARD
         if (event.source and InputDevice.SOURCE_TOUCHSCREEN != InputDevice.SOURCE_TOUCHSCREEN) {
             return EdgeGestureDetector.Decision.FORWARD
         }
 
-        if (InputInjectionGuard.isInjected(event)) return EdgeGestureDetector.Decision.FORWARD
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             // A new physical stream must never inherit an old pointer/claimed gesture.
             OneHandPointer.onPhysicalDown()
@@ -334,11 +478,11 @@ class MainHook : IXposedHookLoadPackage {
         return try {
             if (OneHandPointer.isActive() && OneHandPointer.handleMotion(context, event)) {
                 if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    detector.reset()
+                    synchronized(inputLock) { detector.reset() }
                 }
                 EdgeGestureDetector.Decision.CONSUME
             } else if (RuntimeGestureConfig.enabled) {
-                detector.handle(context, event)
+                synchronized(inputLock) { detector.handle(context, event) }
             } else {
                 resetInputState()
                 EdgeGestureDetector.Decision.FORWARD
@@ -354,8 +498,16 @@ class MainHook : IXposedHookLoadPackage {
         val currentIms = imsInstance ?: return
         val ownFilter = installedFilter ?: return
         try {
-            if (XposedHelpers.getObjectField(currentIms, "mInputFilter") === ownFilter) {
-                XposedHelpers.callMethod(currentIms, "setInputFilter", null)
+            val lock = XposedHelpers.getObjectField(currentIms, "mInputFilterLock")
+            synchronized(lock) {
+                if (XposedHelpers.getObjectField(currentIms, "mInputFilter") === ownFilter) {
+                    settingOwnFilter = true
+                    try {
+                        XposedHelpers.callMethod(currentIms, "setInputFilter", externalFilter)
+                    } finally {
+                        settingOwnFilter = false
+                    }
+                }
             }
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: remove input filter failed: ${t.message}")
@@ -378,13 +530,17 @@ class MainHook : IXposedHookLoadPackage {
                         Intent.ACTION_USER_UNLOCKED,
                         Intent.ACTION_USER_PRESENT,
                         Intent.ACTION_SCREEN_ON,
+                        Intent.ACTION_TIME_CHANGED,
+                        Intent.ACTION_TIMEZONE_CHANGED,
                         -> {
                             reloadSavedConfigAndApply(receiverContext, intent.action ?: "user active")
                         }
 
                         Intent.ACTION_SCREEN_OFF,
                         Intent.ACTION_USER_BACKGROUND,
+                        "android.intent.action.USER_SWITCHED",
                         -> {
+                            automation?.onScreenOff()
                             resetInputState()
                             DebugLog.info("input state reset by ${intent.action}")
                         }
@@ -407,12 +563,11 @@ class MainHook : IXposedHookLoadPackage {
                     addAction(Intent.ACTION_SCREEN_OFF)
                     addAction(Intent.ACTION_USER_PRESENT)
                     addAction(Intent.ACTION_USER_BACKGROUND)
+                    addAction(Intent.ACTION_TIME_CHANGED)
+                    addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                    addAction("android.intent.action.USER_SWITCHED")
                 }
-            if (VersionCompat.supportsReceiverExported()) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                context.registerReceiver(receiver, filter)
-            }
+            VersionCompat.registerReceiverCompat(context, receiver, filter, exported = true)
             XposedBridge.log("$TAG: config receiver registered")
         } catch (t: Throwable) {
             configReceiverRegistered = false
@@ -421,7 +576,13 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun applyRuntimeConfig(context: Context) {
-        if (RuntimeGestureConfig.enabled) {
+        if (RuntimeGestureConfig.enabled || automation?.needsInputFilter() == true) {
+            if (!RuntimeGestureConfig.enabled) {
+                resetInputState()
+                configHandler.post {
+                    DebugLog.clearStatus(context, GestureConfig.KEY_STATUS_STARTED_AT, "gestures disabled")
+                }
+            }
             val currentIms = imsInstance
             val currentLoader = imsClassLoader
             if (currentIms != null && currentLoader != null) {
@@ -430,13 +591,15 @@ class MainHook : IXposedHookLoadPackage {
         } else {
             resetInputState()
             disableInputFilter()
-            DebugLog.markStatus(context, GestureConfig.KEY_STATUS_LOADED_AT, "gestures disabled")
+            configHandler.post {
+                DebugLog.clearStatus(context, GestureConfig.KEY_STATUS_STARTED_AT, "gestures disabled")
+            }
         }
     }
 
     private fun resetInputState() {
         OneHandPointer.cancel()
-        detector.reset()
+        synchronized(inputLock) { detector.reset() }
         recycleHeldTouchEvents()
     }
 
@@ -459,16 +622,18 @@ class MainHook : IXposedHookLoadPackage {
     ) {
         if (generation != configGeneration) return
         try {
-            val extras = context.contentResolver.call(
-                Uri.parse("content://${SavedConfigProvider.AUTHORITY}"),
-                SavedConfigProvider.METHOD_READ,
-                null,
-                null,
-            ) ?: error("Saved config provider is not ready")
-            Handler(Looper.getMainLooper()).post {
+            val extras =
+                context.contentResolver.call(
+                    Uri.parse("content://${SavedConfigProvider.AUTHORITY}"),
+                    SavedConfigProvider.METHOD_READ,
+                    null,
+                    null,
+                ) ?: error("Saved config provider is not ready")
+            mainHandler.post {
                 if (generation != configGeneration) return@post
                 RuntimeGestureConfig.updateFromIntent(Intent().putExtras(extras))
                 applyRuntimeConfig(context)
+                automation?.connect()
                 markRuntimeStatus(context, reason)
                 DebugLog.info("runtime refreshed by $reason enabled=${RuntimeGestureConfig.enabled}")
             }
@@ -485,10 +650,21 @@ class MainHook : IXposedHookLoadPackage {
         context: Context,
         reason: String,
     ) {
-        if (RuntimeGestureConfig.enabled) {
-            DebugLog.markStatus(context, GestureConfig.KEY_STATUS_STARTED_AT, "$reason; ${runtimeSummary()}")
-        } else {
-            DebugLog.markStatus(context, GestureConfig.KEY_STATUS_LOADED_AT, "$reason; gestures disabled")
+        val enabled = RuntimeGestureConfig.enabled
+        val active = enabled && inputFilterRegistered
+        val summary =
+            when {
+                active -> "$reason; ${runtimeSummary()}"
+                !enabled -> "$reason; gestures disabled"
+                else -> "$reason; input filter not registered"
+            }
+        configHandler.post {
+            if (active) {
+                DebugLog.markStatus(context, GestureConfig.KEY_STATUS_STARTED_AT, summary)
+            } else {
+                DebugLog.clearStatus(context, GestureConfig.KEY_STATUS_STARTED_AT, summary)
+                DebugLog.markStatus(context, GestureConfig.KEY_STATUS_LOADED_AT, summary)
+            }
         }
     }
 

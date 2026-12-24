@@ -6,16 +6,16 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Choreographer
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.InputEvent
@@ -23,14 +23,28 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
+import com.example.edgegesture.compat.VersionCompat
 import de.robv.android.xposed.XposedBridge
+import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.sqrt
 
 object OneHandPointer {
-    private var mainHandler: Handler? = null
+    private val mainHandlerLock = Any()
+    private val sessionLock = Any()
+
+    @Volatile private var mainHandler: Handler? = null
+
     @Volatile private var session: Session? = null
     private val physicalStreamGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    @Volatile private var cachedSetDisplayIdMethod: Method? = null
+
+    @Volatile private var cachedImInjectMethod: Method? = null
+
+    @Volatile private var cachedImgInject: Pair<Any, Method>? = null
 
     fun onPhysicalDown() {
         physicalStreamGeneration.incrementAndGet()
@@ -54,16 +68,11 @@ object OneHandPointer {
         val color: Int,
         val startupLineLength: Float,
         val startupInset: Float,
-        val maxFingerStep: Float,
         val maxPointerSpeed: Float,
         val notificationHotspotTop: Float,
         val notificationHotspotHeight: Float,
-        val notificationPreviewHeight: Float,
         val notificationOnly: Boolean,
-        val smoothing: Float,
         val controlStyle: String,
-        val cursorStartX: Float,
-        val cursorStartY: Float,
         var controlOriginX: Float,
         var controlOriginY: Float,
         var lastFingerX: Float,
@@ -76,13 +85,12 @@ object OneHandPointer {
         var targetY: Float,
         var waitingForControlOrigin: Boolean = true,
         var settleMoveCount: Int = CONTROL_START_SKIP_MOVES,
-        var framePosted: Boolean = false,
-        var lastFrameTimeNanos: Long = 0L,
         var timeoutRunnable: Runnable? = null,
         var notificationShadeRunnable: Runnable? = null,
         var notificationShadeTriggered: Boolean = false,
         var notificationPreviewProgress: Float = 0f,
-        var appearProgress: Float = 0f,
+        var wasInsideCancelCircle: Boolean = true,
+        var wasInsideHotspot: Boolean = false,
     )
 
     fun isActive(): Boolean {
@@ -90,12 +98,13 @@ object OneHandPointer {
     }
 
     fun cancel() {
-        session?.let { current ->
-            cancelNotificationShadeHold(current)
-            cancelTimeout(current)
-            dismissWithAnimation(current)
-        }
-        session = null
+        val current =
+            synchronized(sessionLock) {
+                session.also { session = null }
+            } ?: return
+        cancelNotificationShadeHold(current)
+        cancelTimeout(current)
+        dismissWithAnimation(current, confirmed = false)
     }
 
     fun start(
@@ -106,7 +115,7 @@ object OneHandPointer {
         fingerY: Float,
         notificationOnly: Boolean = false,
     ): Boolean {
-        if (session != null) return true
+        synchronized(sessionLock) { if (session != null) return true }
 
         val bounds = screenBounds(context)
         val overlay = PointerOverlay(context)
@@ -124,13 +133,6 @@ object OneHandPointer {
             } else {
                 dp(context, RuntimeGestureConfig.pointerTouchAreaDp.toFloat())
             }
-        val smoothingPercent =
-            if (controlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                RuntimeGestureConfig.trackerSmoothing
-            } else {
-                RuntimeGestureConfig.pointerSmoothing
-            }
-        val smoothing = (smoothingPercent.coerceIn(5, 90) / 100f)
         val maxSpeedPercent =
             if (controlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
                 RuntimeGestureConfig.trackerMaxSpeed
@@ -138,11 +140,9 @@ object OneHandPointer {
                 RuntimeGestureConfig.pointerMaxSpeed
             }
         val speedScale = maxSpeedPercent.coerceIn(40, 500) / 100f
-        val maxFingerStep = dp(context, MAX_FINGER_STEP_DP) * speedScale
         val maxPointerSpeed = bounds.second * speedScale
         val notificationHotspotTop = 0f
         val notificationHotspotHeight = notificationHotspotHeight(context, bounds.second)
-        val notificationPreviewHeight = notificationHotspotHeight
         val pointerColor =
             Color.rgb(
                 RuntimeGestureConfig.pointerColorRed.coerceIn(0, 255),
@@ -195,16 +195,11 @@ object OneHandPointer {
                 color = pointerColor,
                 startupLineLength = startupLineLength,
                 startupInset = startupInset,
-                maxFingerStep = maxFingerStep,
                 maxPointerSpeed = maxPointerSpeed,
                 notificationHotspotTop = notificationHotspotTop,
                 notificationHotspotHeight = notificationHotspotHeight,
-                notificationPreviewHeight = notificationPreviewHeight,
                 notificationOnly = notificationOnly,
-                smoothing = smoothing,
                 controlStyle = controlStyle,
-                cursorStartX = initialPointer.first,
-                cursorStartY = initialPointer.second,
                 controlOriginX = fingerX,
                 controlOriginY = fingerY,
                 lastFingerX = fingerX,
@@ -218,7 +213,16 @@ object OneHandPointer {
                 waitingForControlOrigin = false,
                 settleMoveCount = 0,
             )
-        session = newSession
+        val installed =
+            synchronized(sessionLock) {
+                if (session != null) {
+                    false
+                } else {
+                    session = newSession
+                    true
+                }
+            }
+        if (!installed) return true
 
         overlay.show(
             newSession.anchorX,
@@ -268,7 +272,8 @@ object OneHandPointer {
                 true
             }
             MotionEvent.ACTION_POINTER_DOWN,
-            MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_CANCEL,
+            -> {
                 finish(context, current, click = false)
                 true
             }
@@ -386,6 +391,13 @@ object OneHandPointer {
             current.controlStyle,
             current.notificationPreviewProgress,
         )
+        val insideCancel = shouldCancelClick(current)
+        if (insideCancel != current.wasInsideCancelCircle) {
+            current.wasInsideCancelCircle = insideCancel
+            current.contextRef.get()?.let { ctx ->
+                HapticEngine.perform(ctx, HapticEngine.HapticCue.THRESHOLD_TICK)
+            }
+        }
         updateNotificationShadeHold(current)
     }
 
@@ -412,18 +424,6 @@ object OneHandPointer {
         return baseSensitivity * modeGain * speedGain
     }
 
-    private fun limitedDelta(
-        dx: Float,
-        dy: Float,
-        maxStep: Float,
-    ): Pair<Float, Float> {
-        val distance = sqrt(dx * dx + dy * dy)
-        if (distance <= maxStep || distance <= 0f) return dx to dy
-
-        val ratio = maxStep / distance
-        return dx * ratio to dy * ratio
-    }
-
     private fun trackerCursorStart(
         width: Float,
         height: Float,
@@ -433,16 +433,8 @@ object OneHandPointer {
         controlRadius: Float,
         touchArea: Float,
     ): Pair<Float, Float> {
-        val startOffset = maxOf(controlRadius * 1.35f, touchArea * 2.6f, minOf(width, height) * 0.1f)
-        val x =
-            if (anchorX >= width / 2f) {
-                anchorX - startOffset
-            } else {
-                anchorX + startOffset
-            }
-        val y = anchorY - startOffset * 0.35f
-
-        return x.coerceIn(margin, width - margin) to y.coerceIn(margin, height - margin)
+        return (width * 0.5f).coerceIn(margin, width - margin) to
+            (height * 0.5f).coerceIn(margin, height - margin)
     }
 
     private fun startupPointerFor(
@@ -498,101 +490,6 @@ object OneHandPointer {
         return rawX.coerceIn(minX, maxX) to rawY.coerceIn(minY, maxY)
     }
 
-    private fun scheduleAnimationFrame(current: Session) {
-        if (current.framePosted) return
-        current.framePosted = true
-        postToMain {
-            if (session !== current) {
-                current.framePosted = false
-                return@postToMain
-            }
-            try {
-                Choreographer.getInstance().postFrameCallback { frameTimeNanos ->
-                    current.framePosted = false
-                    if (session !== current) return@postFrameCallback
-                    val keepGoing = advanceFrame(current, frameTimeNanos)
-                    if (keepGoing && session === current) {
-                        scheduleAnimationFrame(current)
-                    }
-                }
-            } catch (_: Throwable) {
-                current.framePosted = false
-                mainHandler?.postDelayed({
-                    if (session !== current) return@postDelayed
-                    val keepGoing = advanceFrame(current, System.nanoTime())
-                    if (keepGoing && session === current) {
-                        scheduleAnimationFrame(current)
-                    }
-                }, FRAME_FALLBACK_DELAY_MS)
-            }
-        }
-    }
-
-    private fun advanceFrame(
-        current: Session,
-        frameTimeNanos: Long,
-    ): Boolean {
-        val previousFrameTime = current.lastFrameTimeNanos
-        current.lastFrameTimeNanos = frameTimeNanos
-
-        val dx = current.targetX - current.pointerX
-        val dy = current.targetY - current.pointerY
-        val distance = sqrt(dx * dx + dy * dy)
-        if (distance <= 0.5f) {
-            current.pointerX = current.targetX
-            current.pointerY = current.targetY
-            current.overlay.moveTo(
-                current.anchorX,
-                current.anchorY,
-                current.controlRadius,
-                current.controlAlpha,
-                current.arrowSize,
-                current.lineWidth,
-                current.trackerBallSize,
-                current.touchArea,
-                current.color,
-                current.pointerX,
-                current.pointerY,
-                current.controlStyle,
-                current.notificationPreviewProgress,
-            )
-            updateNotificationShadeHold(current)
-            return false
-        }
-
-        val smoothStep = current.smoothing.coerceIn(0.05f, 1f)
-        val frameSeconds =
-            if (previousFrameTime > 0L) {
-                ((frameTimeNanos - previousFrameTime).coerceAtLeast(1L) / 1_000_000_000f)
-                    .coerceIn(1f / 240f, 1f / 30f)
-            } else {
-                1f / 120f
-            }
-        val maxFrameStep = max(current.maxPointerSpeed * frameSeconds, 1.5f)
-        val desiredStep = minOf((distance * smoothStep).coerceAtLeast(0.5f), maxFrameStep)
-        val ratio = (desiredStep / distance).coerceIn(0f, 1f)
-
-        current.pointerX = (current.pointerX + dx * ratio).coerceIn(current.margin, current.width - current.margin)
-        current.pointerY = (current.pointerY + dy * ratio).coerceIn(current.margin, current.height - current.margin)
-        current.overlay.moveTo(
-            current.anchorX,
-            current.anchorY,
-            current.controlRadius,
-            current.controlAlpha,
-            current.arrowSize,
-            current.lineWidth,
-            current.trackerBallSize,
-            current.touchArea,
-            current.color,
-            current.pointerX,
-            current.pointerY,
-            current.controlStyle,
-            current.notificationPreviewProgress,
-        )
-        updateNotificationShadeHold(current)
-        return true
-    }
-
     private fun finish(
         context: Context,
         current: Session,
@@ -605,8 +502,12 @@ object OneHandPointer {
         val tapTouchArea = current.touchArea
         val shouldClick = click && !shouldCancelClick(current)
 
-        dismissWithAnimation(current)
-        session = null
+        synchronized(sessionLock) {
+            if (session === current) {
+                session = null
+            }
+        }
+        dismissWithAnimation(current, confirmed = shouldClick)
 
         val finishedGeneration = physicalStreamGeneration.get()
         if (shouldClick) {
@@ -614,6 +515,10 @@ object OneHandPointer {
                 RuntimeGestureConfig.notificationShadeMode ==
                     GestureConfig.NOTIFICATION_SHADE_RELEASE &&
                     isInsideNotificationHotspot(current, arrowTipX, arrowTipY)
+            HapticEngine.perform(
+                context,
+                if (notificationTap) HapticEngine.HapticCue.HOTSPOT_ENTER else HapticEngine.HapticCue.TAP_CONFIRM,
+            )
             postToMain {
                 if (notificationTap) {
                     mainHandler?.postDelayed({
@@ -635,21 +540,33 @@ object OneHandPointer {
                 }
             }
         } else if (click) {
+            HapticEngine.perform(context, HapticEngine.HapticCue.CANCEL)
             DebugLog.info("tap canceled length=${lineLength(current)}")
         }
     }
 
-    private fun dismissWithAnimation(current: Session) {
-        current.overlay.startDismissAnimation()
+    private fun dismissWithAnimation(
+        current: Session,
+        confirmed: Boolean = false,
+    ) {
+        current.overlay.startDismissAnimation(confirmed)
     }
 
     private fun scheduleTimeout(current: Session) {
         val runnable =
             Runnable {
-                if (session !== current) return@Runnable
+                val active =
+                    synchronized(sessionLock) {
+                        if (session !== current) {
+                            false
+                        } else {
+                            session = null
+                            true
+                        }
+                    }
+                if (!active) return@Runnable
                 cancelNotificationShadeHold(current)
-                dismissWithAnimation(current)
-                session = null
+                dismissWithAnimation(current, confirmed = false)
                 DebugLog.info("pointer auto canceled by timeout")
             }
         current.timeoutRunnable = runnable
@@ -717,8 +634,40 @@ object OneHandPointer {
             x <= right
     }
 
+    private fun notificationHotspotProgress(
+        current: Session,
+        x: Float,
+        y: Float,
+    ): Float {
+        if (isInsideNotificationHotspot(current, x, y)) return 1f
+        val startPercent =
+            minOf(
+                RuntimeGestureConfig.notificationHotspotStartPercent,
+                RuntimeGestureConfig.notificationHotspotEndPercent,
+            ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT) / 100f
+        val endPercent =
+            maxOf(
+                RuntimeGestureConfig.notificationHotspotStartPercent,
+                RuntimeGestureConfig.notificationHotspotEndPercent,
+            ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT) / 100f
+        val padPx =
+            current.contextRef.get()?.resources?.displayMetrics?.density?.let { it * 24f } ?: 48f
+        val left = current.width * startPercent - padPx
+        val right = current.width * endPercent + padPx
+        val approachBottom = current.notificationHotspotTop + current.notificationHotspotHeight * 2.2f
+        return if (y <= approachBottom && x in left..right) 0.30f else 0f
+    }
+
     private fun updateNotificationPreview(current: Session) {
-        val progress = notificationPreviewProgress(current)
+        val insideHotspot = isInsideNotificationHotspot(current, current.pointerX, current.pointerY)
+        if (insideHotspot && !current.wasInsideHotspot) {
+            current.contextRef.get()?.let { ctx ->
+                HapticEngine.perform(ctx, HapticEngine.HapticCue.HOTSPOT_ENTER)
+            }
+        }
+        current.wasInsideHotspot = insideHotspot
+
+        val progress = notificationHotspotProgress(current, current.pointerX, current.pointerY)
         if (progress == current.notificationPreviewProgress) return
 
         current.notificationPreviewProgress = progress
@@ -859,8 +808,10 @@ object OneHandPointer {
         ).also { event ->
             event.setLocation(x, y)
             runCatching {
-                event.javaClass.getMethod("setDisplayId", Int::class.javaPrimitiveType)
-                    .invoke(event, 0)
+                val method =
+                    cachedSetDisplayIdMethod ?: event.javaClass.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+                        .also { cachedSetDisplayIdMethod = it }
+                method.invoke(event, 0)
             }
         }
     }
@@ -881,11 +832,11 @@ object OneHandPointer {
         return try {
             val inputManager = context.getSystemService(Context.INPUT_SERVICE) as InputManager
             val injectMethod =
-                inputManager.javaClass.getMethod(
+                cachedImInjectMethod ?: inputManager.javaClass.getMethod(
                     "injectInputEvent",
                     InputEvent::class.java,
                     Int::class.javaPrimitiveType,
-                )
+                ).also { cachedImInjectMethod = it }
             (injectMethod.invoke(inputManager, event, INJECT_INPUT_EVENT_MODE_ASYNC) as? Boolean)
                 ?: true
         } catch (t: Throwable) {
@@ -896,14 +847,18 @@ object OneHandPointer {
 
     private fun injectWithInputManagerGlobal(event: InputEvent): Boolean? {
         return try {
-            val globalClass = Class.forName("android.hardware.input.InputManagerGlobal")
-            val instance = globalClass.getMethod("getInstance").invoke(null)
-            val injectMethod =
-                globalClass.getMethod(
-                    "injectInputEvent",
-                    InputEvent::class.java,
-                    Int::class.javaPrimitiveType,
-                )
+            val (instance, injectMethod) =
+                cachedImgInject ?: run {
+                    val globalClass = Class.forName("android.hardware.input.InputManagerGlobal")
+                    val inst = globalClass.getMethod("getInstance").invoke(null) ?: return null
+                    val method =
+                        globalClass.getMethod(
+                            "injectInputEvent",
+                            InputEvent::class.java,
+                            Int::class.javaPrimitiveType,
+                        )
+                    (inst to method).also { cachedImgInject = it }
+                }
             (injectMethod.invoke(instance, event, INJECT_INPUT_EVENT_MODE_ASYNC) as? Boolean)
                 ?: true
         } catch (t: Throwable) {
@@ -914,7 +869,7 @@ object OneHandPointer {
 
     private fun screenBounds(context: Context): Pair<Float, Float> {
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val bounds = windowManager.currentWindowMetrics.bounds
+        val bounds = VersionCompat.getScreenBounds(windowManager)
         return bounds.width().toFloat() to bounds.height().toFloat()
     }
 
@@ -927,8 +882,8 @@ object OneHandPointer {
 
     private fun postToMain(block: () -> Unit) {
         val handler =
-            mainHandler ?: Handler(Looper.getMainLooper()).also {
-                mainHandler = it
+            mainHandler ?: synchronized(mainHandlerLock) {
+                mainHandler ?: Handler(Looper.getMainLooper()).also { mainHandler = it }
             }
         if (Looper.myLooper() == handler.looper) {
             block()
@@ -940,26 +895,40 @@ object OneHandPointer {
     private class PointerOverlay(private val context: Context) {
         private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         private var shown = false
-        private var pendingAnchorX = 0f
-        private var pendingAnchorY = 0f
-        private var pendingRadius = 0f
-        private var pendingControlAlpha = 0
-        private var pendingArrowSize = 0f
-        private var pendingLineWidth = 0f
-        private var pendingTrackerBallSize = 0f
-        private var pendingTouchArea = 0f
-        private var pendingColor = 0
-        private var pendingX = 0f
-        private var pendingY = 0f
-        private var pendingStyle = GestureConfig.POINTER_STYLE_LINE_ARROW
-        private var pendingNotificationPreviewProgress = 0f
-        private var pendingUpdatePosted = false
+
+        @Volatile private var pendingAnchorX = 0f
+
+        @Volatile private var pendingAnchorY = 0f
+
+        @Volatile private var pendingRadius = 0f
+
+        @Volatile private var pendingControlAlpha = 0
+
+        @Volatile private var pendingArrowSize = 0f
+
+        @Volatile private var pendingLineWidth = 0f
+
+        @Volatile private var pendingTrackerBallSize = 0f
+
+        @Volatile private var pendingTouchArea = 0f
+
+        @Volatile private var pendingColor = 0
+
+        @Volatile private var pendingX = 0f
+
+        @Volatile private var pendingY = 0f
+
+        @Volatile private var pendingStyle = GestureConfig.POINTER_STYLE_LINE_ARROW
+
+        @Volatile private var pendingNotificationPreviewProgress = 0f
+        private val pendingUpdatePosted = AtomicBoolean(false)
         private var appearAnimator: ValueAnimator? = null
+        private var dismissAnimator: ValueAnimator? = null
         private var dismissAnimating = false
 
         private val screenBounds =
             run {
-                val bounds = windowManager.currentWindowMetrics.bounds
+                val bounds = VersionCompat.getScreenBounds(windowManager)
                 bounds.width() to bounds.height()
             }
         private val view = PointerView(context, screenBounds.first, screenBounds.second)
@@ -976,8 +945,7 @@ object OneHandPointer {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                VersionCompat.applyCutoutModeAlways(this)
             }
 
         fun show(
@@ -1060,10 +1028,9 @@ object OneHandPointer {
                 return
             }
 
-            if (pendingUpdatePosted) return
-            pendingUpdatePosted = true
+            if (!pendingUpdatePosted.compareAndSet(false, true)) return
             postToMain {
-                pendingUpdatePosted = false
+                pendingUpdatePosted.set(false)
                 action()
             }
         }
@@ -1095,14 +1062,17 @@ object OneHandPointer {
         fun startAppearAnimation() {
             postToMain {
                 appearAnimator?.cancel()
+                dismissAnimator?.cancel()
+                dismissAnimator = null
                 dismissAnimating = false
-                view.appearProgress = 0f
+                view.animMode = AnimMode.APPEAR
+                view.animProgress = 0f
                 appearAnimator =
                     ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 150
-                        interpolator = DecelerateInterpolator()
+                        duration = APPEAR_DURATION_MS
+                        interpolator = EMPHASIZED_DECELERATE
                         addUpdateListener {
-                            view.appearProgress = it.animatedValue as Float
+                            view.animProgress = it.animatedValue as Float
                             view.postInvalidateOnAnimation()
                         }
                         start()
@@ -1110,7 +1080,7 @@ object OneHandPointer {
             }
         }
 
-        fun startDismissAnimation() {
+        fun startDismissAnimation(confirmed: Boolean) {
             postToMain {
                 if (!shown || dismissAnimating) {
                     dismiss()
@@ -1118,28 +1088,43 @@ object OneHandPointer {
                 }
                 dismissAnimating = true
                 appearAnimator?.cancel()
-                ValueAnimator.ofFloat(view.appearProgress, 0f).apply {
-                    duration = 120
-                    interpolator = DecelerateInterpolator()
-                    addUpdateListener {
-                        view.appearProgress = it.animatedValue as Float
-                        view.postInvalidateOnAnimation()
+                dismissAnimator?.cancel()
+                view.animMode =
+                    if (confirmed) {
+                        AnimMode.CONFIRM_DISMISS
+                    } else {
+                        AnimMode.CANCEL_DISMISS
                     }
-                    addListener(
-                        object : AnimatorListenerAdapter() {
-                            override fun onAnimationEnd(animation: Animator) {
-                                dismiss()
-                                dismissAnimating = false
-                            }
-                        },
-                    )
-                    start()
-                }
+                val startProgress = view.animProgress.coerceIn(0f, 1f)
+                dismissAnimator =
+                    ValueAnimator.ofFloat(startProgress, 0f).apply {
+                        duration = if (confirmed) CONFIRM_DISMISS_DURATION_MS else CANCEL_DISMISS_DURATION_MS
+                        interpolator = if (confirmed) STANDARD_ACCELERATE else EMPHASIZED_ACCELERATE
+                        addUpdateListener {
+                            view.animProgress = it.animatedValue as Float
+                            view.postInvalidateOnAnimation()
+                        }
+                        addListener(
+                            object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    dismissAnimator = null
+                                    dismissAnimating = false
+                                    dismiss()
+                                }
+                            },
+                        )
+                        start()
+                    }
             }
         }
 
         fun dismiss() {
             postToMain {
+                appearAnimator?.cancel()
+                dismissAnimator?.cancel()
+                dismissAnimator = null
+                dismissAnimating = false
+                view.cancelNotificationPreviewAnimator()
                 if (!shown) return@postToMain
 
                 try {
@@ -1171,7 +1156,12 @@ object OneHandPointer {
             private var pointerY = 0f
             private var style = GestureConfig.POINTER_STYLE_LINE_ARROW
             private var notificationPreviewProgress = 0f
+            private var displayedNotificationProgress = 0f
+            private var notificationPreviewAnimator: ValueAnimator? = null
             private var notificationPreviewReady = false
+            private var cachedMistShader: LinearGradient? = null
+            private var cachedMistBottom = -1f
+            private var cachedMistColor = 0
             private var visualStartX = 0f
             private var visualStartY = 0f
             private var hasDirtyBounds = false
@@ -1184,7 +1174,8 @@ object OneHandPointer {
             private var newDirtyRight = 0
             private var newDirtyBottom = 0
             private val clipBounds = Rect()
-            var appearProgress: Float = 1f
+            var animProgress: Float = 1f
+            var animMode: AnimMode = AnimMode.APPEAR
 
             private val linePaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1214,12 +1205,17 @@ object OneHandPointer {
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                 }
-            private val notificationAreaStrokePaint =
+            private val pillPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = dp(1.5f)
+                    style = Paint.Style.FILL
                 }
             private val notificationAreaRect = RectF()
+            private val pillRect = RectF()
+
+            fun cancelNotificationPreviewAnimator() {
+                notificationPreviewAnimator?.cancel()
+                notificationPreviewAnimator = null
+            }
 
             fun update(
                 anchorX: Float,
@@ -1279,8 +1275,12 @@ object OneHandPointer {
                 this.trackerBallSize = trackerBallSize
                 this.touchArea = touchArea
                 this.style = style
+                val previousTarget = this.notificationPreviewProgress
                 this.notificationPreviewProgress = newNotificationPreviewProgress
                 this.notificationPreviewReady = newNotificationPreviewProgress >= NOTIFICATION_READY_PROGRESS
+                if (previousTarget != newNotificationPreviewProgress) {
+                    animateNotificationPreviewTo(newNotificationPreviewProgress)
+                }
                 linePaint.strokeWidth = lineWidth
                 linePaint.color = color
                 cursorPaint.color = color
@@ -1317,58 +1317,153 @@ object OneHandPointer {
 
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
-                if (controlAlpha <= 0) {
-                    canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                }
 
-                val progress = appearProgress.coerceIn(0f, 1f)
-                if (progress <= 0f) return
+                val p = animProgress.coerceIn(0f, 1f)
+                if (p <= 0f) return
 
-                drawNotificationPreview(canvas, progress)
+                drawNotificationPreview(canvas, p)
 
-                val scale = 0.7f + 0.3f * progress
-                val centerX = (anchorX + pointerX) / 2f
-                val centerY = (anchorY + pointerY) / 2f
-                canvas.save()
-                canvas.scale(scale, scale, centerX, centerY)
+                val alphaFactor =
+                    if (animMode == AnimMode.APPEAR) {
+                        (p / 0.45f).coerceIn(0f, 1f)
+                    } else {
+                        p
+                    }
 
-                val savedLinePaintAlpha = linePaint.alpha
-                val savedControlPaintAlpha = controlPaint.alpha
-                val savedCursorPaintAlpha = cursorPaint.alpha
-                val savedCursorStrokePaintAlpha = cursorStrokePaint.alpha
-                linePaint.alpha = (savedLinePaintAlpha * progress).toInt()
-                controlPaint.alpha = (savedControlPaintAlpha * progress).toInt()
-                cursorPaint.alpha = (savedCursorPaintAlpha * progress).toInt()
-                cursorStrokePaint.alpha = (savedCursorStrokePaintAlpha * progress).toInt()
+                val savedLineAlpha = linePaint.alpha
+                val savedLineWidth = linePaint.strokeWidth
+                val savedControlAlpha = controlPaint.alpha
+                val savedCursorAlpha = cursorPaint.alpha
+                val savedCursorStrokeAlpha = cursorStrokePaint.alpha
 
-                if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                    drawTracker(canvas)
-                } else {
-                    if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, controlRadius)) {
-                        canvas.drawCircle(anchorX, anchorY, controlRadius, controlPaint)
+                linePaint.alpha = (savedLineAlpha * alphaFactor).toInt()
+                controlPaint.alpha = (savedControlAlpha * alphaFactor).toInt()
+                cursorPaint.alpha = (savedCursorAlpha * alphaFactor).toInt()
+                cursorStrokePaint.alpha = (savedCursorStrokeAlpha * alphaFactor).toInt()
+
+                when (animMode) {
+                    AnimMode.APPEAR -> {
+                        if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                            val trackerScale = 0.82f + 0.18f * p
+                            val cursorScale = 0.55f + 0.45f * p
+                            drawTracker(canvas, radiusScale = trackerScale)
+                            drawSettleHalo(canvas, pointerX, pointerY, p, alphaFactor)
+                            drawCursor(canvas, pointerX, pointerY, radiusScale = cursorScale)
+                        } else {
+                            if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, controlRadius)) {
+                                canvas.drawCircle(anchorX, anchorY, controlRadius * (0.82f + 0.18f * p), controlPaint)
+                            }
+                            val tipX = visualStartX + (pointerX - visualStartX) * p
+                            val tipY = visualStartY + (pointerY - visualStartY) * p
+                            drawArrowLine(canvas, visualStartX, visualStartY, tipX, tipY, wingScale = 0.65f + 0.35f * p)
+                        }
+                    }
+
+                    AnimMode.CONFIRM_DISMISS -> {
+                        val t = 1f - p
+                        if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                            val ringScale = 1f + 0.08f * t
+                            val cursorScale = 1f + 0.12f * t
+                            drawTracker(canvas, radiusScale = ringScale, drawBall = true)
+                            drawCursor(canvas, pointerX, pointerY, radiusScale = cursorScale)
+                        } else {
+                            if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, controlRadius * 1.1f)) {
+                                canvas.drawCircle(anchorX, anchorY, controlRadius * (1f + 0.08f * t), controlPaint)
+                            }
+                            linePaint.strokeWidth = savedLineWidth * (1f - 0.45f * t)
+                            drawArrowLine(canvas, visualStartX, visualStartY, pointerX, pointerY)
+                        }
+                    }
+
+                    AnimMode.CANCEL_DISMISS -> {
+                        if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                            val retractScale = 0.65f + 0.35f * p
+                            drawTracker(canvas, radiusScale = retractScale)
+                            drawCursor(canvas, pointerX, pointerY, radiusScale = retractScale)
+                        } else {
+                            if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, controlRadius)) {
+                                canvas.drawCircle(anchorX, anchorY, controlRadius * (0.72f + 0.28f * p), controlPaint)
+                            }
+                            val tipX = visualStartX + (pointerX - visualStartX) * p
+                            val tipY = visualStartY + (pointerY - visualStartY) * p
+                            drawArrowLine(canvas, visualStartX, visualStartY, tipX, tipY)
+                        }
                     }
                 }
-                if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                    drawCursor(canvas)
-                } else {
-                    drawArrowLine(canvas, visualStartX, visualStartY, pointerX, pointerY)
-                }
 
-                linePaint.alpha = savedLinePaintAlpha
-                controlPaint.alpha = savedControlPaintAlpha
-                cursorPaint.alpha = savedCursorPaintAlpha
-                cursorStrokePaint.alpha = savedCursorStrokePaintAlpha
-                canvas.restore()
+                linePaint.alpha = savedLineAlpha
+                linePaint.strokeWidth = savedLineWidth
+                controlPaint.alpha = savedControlAlpha
+                cursorPaint.alpha = savedCursorAlpha
+                cursorStrokePaint.alpha = savedCursorStrokeAlpha
+            }
+
+            private fun animateNotificationPreviewTo(target: Float) {
+                notificationPreviewAnimator?.cancel()
+                val increasing = target > displayedNotificationProgress
+                val start = displayedNotificationProgress
+                if (start == target) return
+                notificationPreviewAnimator =
+                    ValueAnimator.ofFloat(start, target).apply {
+                        duration = if (increasing) 150L else 120L
+                        interpolator = if (increasing) EMPHASIZED_DECELERATE else STANDARD_ACCELERATE
+                        addUpdateListener { anim ->
+                            displayedNotificationProgress = anim.animatedValue as Float
+                            val previewHeight =
+                                (
+                                    RuntimeGestureConfig.notificationTopEdgeDp
+                                        .coerceIn(
+                                            GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP,
+                                            GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP,
+                                        ) * resources.displayMetrics.density
+                                ).toInt().coerceAtLeast(1)
+                            postInvalidateOnAnimation(0, 0, drawingWidth(), previewHeight + dp(8f).toInt())
+                        }
+                        addListener(
+                            object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    notificationPreviewAnimator = null
+                                }
+                            },
+                        )
+                        start()
+                    }
+            }
+
+            private fun drawSettleHalo(
+                canvas: Canvas,
+                cx: Float,
+                cy: Float,
+                p: Float,
+                alphaFactor: Float,
+            ) {
+                val baseRadius = max(touchArea / 2f, dp(9f))
+                val haloRadius = baseRadius * (1.6f - 0.6f * p)
+                val haloAlpha = ((1f - p) * 140f * alphaFactor).toInt().coerceIn(0, 140)
+                if (haloAlpha <= 0 || !circleIntersectsClip(canvas, cx, cy, haloRadius + dp(2f))) return
+                val savedColor = cursorStrokePaint.color
+                val savedWidth = cursorStrokePaint.strokeWidth
+                cursorStrokePaint.color =
+                    Color.argb(
+                        haloAlpha,
+                        Color.red(linePaint.color),
+                        Color.green(linePaint.color),
+                        Color.blue(linePaint.color),
+                    )
+                cursorStrokePaint.strokeWidth = dp(2f)
+                canvas.drawCircle(cx, cy, haloRadius, cursorStrokePaint)
+                cursorStrokePaint.color = savedColor
+                cursorStrokePaint.strokeWidth = savedWidth
             }
 
             private fun drawNotificationPreview(
                 canvas: Canvas,
                 overlayAlpha: Float,
             ) {
-                if (notificationPreviewProgress <= 0f) return
+                val progress = displayedNotificationProgress.coerceIn(0f, 1f)
+                if (progress <= 0f) return
 
                 val viewWidth = drawingWidth().toFloat()
-                val progress = notificationPreviewProgress.coerceIn(0f, 1f)
                 val eased = materialEmphasizedProgress(progress)
                 val startPercent =
                     minOf(
@@ -1386,7 +1481,6 @@ object OneHandPointer {
                         GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT,
                         GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
                     ) / 100f
-                val top = 0f
                 val left = viewWidth * startPercent
                 val right = (viewWidth * endPercent).coerceAtLeast(left + dp(1f))
                 val bottom =
@@ -1395,33 +1489,59 @@ object OneHandPointer {
                             .coerceIn(GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP, GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP) *
                             resources.displayMetrics.density
                     ).coerceAtLeast(dp(1f))
-                val baseRed = Color.red(linePaint.color)
-                val baseGreen = Color.green(linePaint.color)
-                val baseBlue = Color.blue(linePaint.color)
+                val baseColor = linePaint.color
+                val baseRed = Color.red(baseColor)
+                val baseGreen = Color.green(baseColor)
+                val baseBlue = Color.blue(baseColor)
+                if (cachedMistShader == null || cachedMistBottom != bottom || cachedMistColor != baseColor) {
+                    cachedMistBottom = bottom
+                    cachedMistColor = baseColor
+                    cachedMistShader =
+                        LinearGradient(
+                            0f,
+                            0f,
+                            0f,
+                            bottom,
+                            intArrayOf(
+                                Color.argb(118, baseRed, baseGreen, baseBlue),
+                                Color.argb(42, baseRed, baseGreen, baseBlue),
+                                Color.argb(0, baseRed, baseGreen, baseBlue),
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP,
+                        )
+                }
                 val alphaScale = overlayAlpha.coerceIn(0f, 1f)
-                val fillAlpha =
-                    (((36 + 64 * eased) + if (notificationPreviewReady) 24 else 0) * alphaScale)
-                        .toInt()
-                        .coerceIn(0, 150)
-                val strokeAlpha =
-                    (((100 + 80 * eased) + if (notificationPreviewReady) 32 else 0) * alphaScale)
-                        .toInt()
-                        .coerceIn(0, 230)
-                notificationAreaRect.set(left, top, right, bottom)
-                notificationAreaPaint.color = Color.argb(fillAlpha, baseRed, baseGreen, baseBlue)
-                canvas.drawRoundRect(
-                    notificationAreaRect,
-                    dp(3f),
-                    dp(3f),
-                    notificationAreaPaint,
-                )
-                notificationAreaStrokePaint.color = Color.argb(strokeAlpha, baseRed, baseGreen, baseBlue)
-                canvas.drawRoundRect(
-                    notificationAreaRect,
-                    dp(3f),
-                    dp(3f),
-                    notificationAreaStrokePaint,
-                )
+                val radius = dp(18f)
+                notificationAreaRect.set(left, -radius, right, bottom)
+                notificationAreaPaint.shader = cachedMistShader
+                notificationAreaPaint.alpha = (255 * eased * alphaScale).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(notificationAreaRect, radius, radius, notificationAreaPaint)
+
+                if (eased > 0.35f) {
+                    val pillVisibility = ((eased - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    val pillWidth = minOf((right - left) * 0.26f, dp(42f)).coerceAtLeast(dp(18f))
+                    val pillHeight = dp(3.5f)
+                    val pillCenterX = (left + right) * 0.5f
+                    val pillCenterY = (bottom * 0.42f).coerceIn(dp(8f), (bottom - dp(6f)).coerceAtLeast(dp(8f)))
+                    pillRect.set(
+                        pillCenterX - pillWidth * 0.5f,
+                        pillCenterY - pillHeight * 0.5f,
+                        pillCenterX + pillWidth * 0.5f,
+                        pillCenterY + pillHeight * 0.5f,
+                    )
+                    val pillAlpha =
+                        ((if (notificationPreviewReady) 220f else 155f) * pillVisibility * alphaScale)
+                            .toInt()
+                            .coerceIn(0, 235)
+                    pillPaint.color =
+                        if (notificationPreviewReady) {
+                            Color.argb(pillAlpha, 255, 255, 255)
+                        } else {
+                            Color.argb(pillAlpha, baseRed, baseGreen, baseBlue)
+                        }
+                    canvas.drawRoundRect(pillRect, pillHeight * 0.5f, pillHeight * 0.5f, pillPaint)
+                }
             }
 
             private fun materialEmphasizedProgress(progress: Float): Float {
@@ -1429,20 +1549,33 @@ object OneHandPointer {
                 return x * x * (3f - 2f * x)
             }
 
-            private fun drawTracker(canvas: Canvas) {
-                if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, controlRadius)) {
-                    canvas.drawCircle(anchorX, anchorY, controlRadius, controlPaint)
+            private fun drawTracker(
+                canvas: Canvas,
+                radiusScale: Float = 1f,
+                drawBall: Boolean = true,
+            ) {
+                val ringRadius = controlRadius * radiusScale
+                if (controlAlpha > 0 && circleIntersectsClip(canvas, anchorX, anchorY, ringRadius)) {
+                    canvas.drawCircle(anchorX, anchorY, ringRadius, controlPaint)
                 }
-                if (circleIntersectsClip(canvas, anchorX, anchorY, trackerBallSize)) {
-                    canvas.drawCircle(anchorX, anchorY, max(trackerBallSize / 2f, dp(3f)), linePaint)
+                if (drawBall) {
+                    val ballRadius = max(trackerBallSize / 2f, dp(3f)) * radiusScale
+                    if (circleIntersectsClip(canvas, anchorX, anchorY, ballRadius * 2f)) {
+                        canvas.drawCircle(anchorX, anchorY, ballRadius, linePaint)
+                    }
                 }
             }
 
-            private fun drawCursor(canvas: Canvas) {
-                val radius = max(touchArea / 2f, dp(9f))
-                if (circleIntersectsClip(canvas, pointerX, pointerY, radius)) {
-                    canvas.drawCircle(pointerX, pointerY, radius, cursorPaint)
-                    canvas.drawCircle(pointerX, pointerY, radius, cursorStrokePaint)
+            private fun drawCursor(
+                canvas: Canvas,
+                cx: Float = pointerX,
+                cy: Float = pointerY,
+                radiusScale: Float = 1f,
+            ) {
+                val radius = max(touchArea / 2f, dp(9f)) * radiusScale
+                if (circleIntersectsClip(canvas, cx, cy, radius)) {
+                    canvas.drawCircle(cx, cy, radius, cursorPaint)
+                    canvas.drawCircle(cx, cy, radius, cursorStrokePaint)
                 }
             }
 
@@ -1484,6 +1617,7 @@ object OneHandPointer {
                 startY: Float,
                 endX: Float,
                 endY: Float,
+                wingScale: Float = 1f,
             ) {
                 val dx = endX - startX
                 val dy = endY - startY
@@ -1492,7 +1626,7 @@ object OneHandPointer {
 
                 val ux = dx / length
                 val uy = dy / length
-                val arrowSize = max(this.arrowSize, dp(6f))
+                val arrowSize = max(this.arrowSize, dp(6f)) * wingScale
                 val wing = arrowSize * 0.62f
                 val baseX = endX - ux * arrowSize
                 val baseY = endY - uy * arrowSize
@@ -1543,7 +1677,7 @@ object OneHandPointer {
                 var bottom: Float
 
                 if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                    val cursorRadius = max(touchArea / 2f, dp(9f))
+                    val cursorRadius = max(touchArea / 2f, dp(9f)) * 1.7f
                     left = minOf(anchorX - radius, pointerX - cursorRadius) - pad
                     top = minOf(anchorY - radius, pointerY - cursorRadius) - pad
                     right = maxOf(anchorX + radius, pointerX + cursorRadius) + pad
@@ -1563,7 +1697,7 @@ object OneHandPointer {
                     bottom = maxOf(bottom, anchorY + radius + controlPad)
                 }
 
-                if (notificationPreviewProgress > 0f) {
+                if (notificationPreviewProgress > 0f || displayedNotificationProgress > 0f) {
                     val previewHeight =
                         RuntimeGestureConfig.notificationTopEdgeDp
                             .coerceIn(GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP, GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP) *
@@ -1571,7 +1705,7 @@ object OneHandPointer {
                     left = minOf(left, 0f)
                     top = minOf(top, 0f)
                     right = maxOf(right, viewWidth.toFloat())
-                    bottom = maxOf(bottom, previewHeight)
+                    bottom = maxOf(bottom, previewHeight + dp(8f))
                 }
 
                 newDirtyLeft = left.toInt().coerceIn(0, viewWidth)
@@ -1633,6 +1767,7 @@ object OneHandPointer {
                 gravity = Gravity.TOP or Gravity.START
                 x = (centerX - sizePx / 2f).toInt()
                 y = (centerY - sizePx / 2f).toInt()
+                VersionCompat.applyCutoutModeAlways(this)
             }
 
         fun show() {
@@ -1718,6 +1853,18 @@ object OneHandPointer {
         }
     }
 
+    private enum class AnimMode {
+        APPEAR,
+        CONFIRM_DISMISS,
+        CANCEL_DISMISS,
+    }
+
+    private const val APPEAR_DURATION_MS = 170L
+    private const val CONFIRM_DISMISS_DURATION_MS = 130L
+    private const val CANCEL_DISMISS_DURATION_MS = 140L
+    private val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+    private val STANDARD_ACCELERATE = PathInterpolator(0.3f, 0f, 1f, 1f)
+    private val EMPHASIZED_ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
     private const val TAP_AFTER_OVERLAY_DISMISS_MS = 70L
     private const val CLICK_FEEDBACK_DURATION_MS = 190L
     private const val TAP_MOVE_DELAY_MS = 28L

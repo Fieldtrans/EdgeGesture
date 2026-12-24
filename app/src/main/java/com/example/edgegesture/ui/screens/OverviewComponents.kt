@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,294 +12,609 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowOutward
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Error
-import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
-import com.example.edgegesture.ui.components.SettingSwitch
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
+import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.t
-import com.example.edgegesture.ui.viewmodel.HookStatus
 
 /**
- * Status card showing module load state and enable switch.
+ * Material 3 Expressive Bento hero card with live gesture phone silhouette preview.
  */
 @Composable
-fun StatusCard(
+fun HeroGestureCard(
     settings: SettingsState,
     hookStatus: HookStatus,
     onSettingsChange: (SettingsState) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalAppHaptics.current
+    val isActiveAndEnabled = settings.enabled && hookStatus.active
+    val isPausedReady = !settings.enabled && hookStatus.lsposedLoaded
     val containerColor by animateColorAsState(
         targetValue =
-            if (hookStatus.active) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+            when {
+                isActiveAndEnabled -> MaterialTheme.colorScheme.primaryContainer
+                isPausedReady -> MaterialTheme.colorScheme.surfaceContainerHigh
+                !hookStatus.active -> MaterialTheme.colorScheme.errorContainer
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
             },
-        animationSpec = tween(300),
-        label = "statusCardColor",
+        animationSpec = tween(250),
+        label = "heroContainerColor",
     )
+    val contentColor by animateColorAsState(
+        targetValue =
+            when {
+                isActiveAndEnabled -> MaterialTheme.colorScheme.onPrimaryContainer
+                isPausedReady -> MaterialTheme.colorScheme.onSurface
+                !hookStatus.active -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+        animationSpec = tween(250),
+        label = "heroContentColor",
+    )
+    val dotColor =
+        when {
+            isActiveAndEnabled -> MaterialTheme.colorScheme.primary
+            isPausedReady -> MaterialTheme.colorScheme.outline
+            !hookStatus.active -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.outline
+        }
+    val statusBadgeText =
+        when {
+            hookStatus.enhancedActive -> t("LSPosed 已激活", "LSPosed Active")
+            hookStatus.accessibilityActive -> t("无障碍运行中", "Accessibility Active")
+            hookStatus.lsposedLoaded && !settings.enabled -> t("LSPosed 已就绪", "LSPosed Ready")
+            hookStatus.lsposedLoaded -> t("LSPosed 待生效", "LSPosed Pending")
+            else -> t("未激活引擎", "Engine Inactive")
+        }
+    val modeLabel =
+        if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+            t("摇杆光标", "Tracker")
+        } else {
+            t("直线箭头", "Line Arrow")
+        }
+    val stateSubtitle =
+        when {
+            !hookStatus.active -> hookStatus.text
+            settings.enabled -> t("已开启 · $modeLabel", "On · $modeLabel")
+            else -> t("已暂停 · 轻点开关恢复", "Paused · Tap switch to resume")
+        }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(28.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+            ),
         modifier =
             modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.8f)),
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.85f)),
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = settings.enabled,
+                        role = Role.Switch,
+                        onValueChange = { next ->
+                            haptics?.toggle(next)
+                            onSettingsChange(settings.copy(enabled = next))
+                        },
+                    )
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.58f),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color =
-                            if (hookStatus.active) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.errorContainer
-                            },
-                        contentColor =
-                            if (hookStatus.active) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            },
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector =
-                                if (hookStatus.active) {
-                                    Icons.Rounded.CheckCircle
-                                } else {
-                                    Icons.Rounded.Error
-                                },
-                            contentDescription = null,
+                        Box(
                             modifier =
                                 Modifier
-                                    .padding(8.dp)
-                                    .size(22.dp),
+                                    .size(8.dp)
+                                    .background(dotColor, CircleShape),
                         )
-                    }
-                    Column(Modifier.weight(1f)) {
                         Text(
-                            text =
-                                if (hookStatus.active) {
-                                    t("模块已激活", "Module Active")
-                                } else {
-                                    t("模块未激活", "Module Inactive")
-                                },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            text = statusBadgeText,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = hookStatus.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                SettingSwitch(
-                    title = t("启用模块手势", "Enable Module Gestures"),
-                    description = t("关闭后不处理边缘上划。", "When disabled, edge swipe-up will not be handled."),
-                    checked = settings.enabled,
-                    onCheckedChange = { onSettingsChange(settings.copy(enabled = it)) },
-                )
-                SettingSwitch(
-                    title = t("触觉反馈", "Haptic Feedback"),
-                    description = t("执行动作时触发短震动。", "Short vibration when an action is triggered."),
-                    checked = settings.hapticFeedbackEnabled,
-                    onCheckedChange = { onSettingsChange(settings.copy(hapticFeedbackEnabled = it)) },
-                )
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f))
-                            .clickable(onClick = onOpenAccessibilitySettings)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TouchApp,
-                            contentDescription = null,
-                            modifier =
-                                Modifier
-                                    .padding(8.dp)
-                                    .size(20.dp),
-                        )
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = t("无障碍服务", "Accessibility Service"),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text =
-                                t(
-                                    "免 Root 模式在这里开启；LSPosed 启动时会自动避免冲突。",
-                                    "Enable no-root mode here; it avoids conflicts when LSPosed is active.",
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowOutward,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = t("边缘手势", "Edge Gestures"),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stateSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.80f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+
+                Switch(
+                    checked = settings.enabled,
+                    onCheckedChange = null,
+                    thumbContent =
+                        if (settings.enabled) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                )
+            }
+
+            MiniPhoneGesturePreview(
+                settings = settings,
+                active = isActiveAndEnabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPhoneGesturePreview(
+    settings: SettingsState,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val screenColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    val frameColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active) 0.28f else 0.16f)
+    val accentColor =
+        if (active) {
+            settings.pointerColor
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+        }
+
+    val phonePath = remember { Path() }
+
+    Canvas(
+        modifier =
+            modifier
+                .width(74.dp)
+                .height(116.dp),
+    ) {
+        val corner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+        phonePath.reset()
+        phonePath.addRoundRect(RoundRect(Rect(Offset.Zero, size), corner))
+
+        drawRoundRect(
+            color = screenColor,
+            size = size,
+            cornerRadius = corner,
+        )
+
+        val edgeStripW =
+            ((settings.edgeWidthDp.toFloat() / 60f) * size.width * 0.28f)
+                .coerceIn(7.dp.toPx(), 18.dp.toPx())
+        val start =
+            minOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
+                .coerceIn(0, 100) / 100f
+        val end =
+            maxOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
+                .coerceIn(0, 100) / 100f
+        val regionTop = size.height * start
+        val regionH = (size.height * (end - start)).coerceAtLeast(8.dp.toPx())
+
+        val topStart =
+            minOf(settings.notificationHotspotStartPercent, settings.notificationHotspotEndPercent)
+                .coerceIn(0, 100) / 100f
+        val topEnd =
+            maxOf(settings.notificationHotspotStartPercent, settings.notificationHotspotEndPercent)
+                .coerceIn(0, 100) / 100f
+        val hotspotH =
+            ((settings.notificationTopEdgeDp.toFloat() / 48f) * 12.dp.toPx())
+                .coerceIn(5.dp.toPx(), 14.dp.toPx())
+
+        clipPath(phonePath) {
+            // Left & right feathered mist trigger strips
+            drawRect(
+                brush =
+                    Brush.horizontalGradient(
+                        colors =
+                            listOf(
+                                accentColor.copy(alpha = 0.42f),
+                                accentColor.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                        startX = 0f,
+                        endX = edgeStripW,
+                    ),
+                topLeft = Offset(0f, regionTop),
+                size = Size(edgeStripW, regionH),
+            )
+            drawRect(
+                brush =
+                    Brush.horizontalGradient(
+                        colors =
+                            listOf(
+                                Color.Transparent,
+                                accentColor.copy(alpha = 0.16f),
+                                accentColor.copy(alpha = 0.42f),
+                            ),
+                        startX = size.width - edgeStripW,
+                        endX = size.width,
+                    ),
+                topLeft = Offset(size.width - edgeStripW, regionTop),
+                size = Size(edgeStripW, regionH),
+            )
+
+            // Top feathered mist hotspot bar
+            drawRect(
+                brush =
+                    Brush.verticalGradient(
+                        colors =
+                            listOf(
+                                accentColor.copy(alpha = 0.48f),
+                                accentColor.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                        startY = 0f,
+                        endY = hotspotH,
+                    ),
+                topLeft = Offset(size.width * topStart, 0f),
+                size = Size((size.width * (topEnd - topStart)).coerceAtLeast(4.dp.toPx()), hotspotH),
+            )
+
+            // Live pointer arrow or tracker cursor
+            val anchor =
+                Offset(
+                    size.width - edgeStripW * 0.45f,
+                    (regionTop + regionH * 0.65f).coerceIn(size.height * 0.45f, size.height * 0.82f),
+                )
+            if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                val cursor = Offset(size.width * 0.34f, size.height * 0.34f)
+                drawLine(
+                    color = accentColor.copy(alpha = 0.55f),
+                    start = anchor,
+                    end = cursor,
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 4.dp.toPx(),
+                    center = anchor,
+                )
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.24f),
+                    radius = 7.dp.toPx(),
+                    center = cursor,
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 7.dp.toPx(),
+                    center = cursor,
+                    style = Stroke(width = 1.8.dp.toPx()),
+                )
+            } else {
+                val tip = Offset(size.width * 0.30f, size.height * 0.30f)
+                drawArrow(
+                    start = anchor,
+                    end = tip,
+                    arrowSize = 7.dp.toPx(),
+                    color = accentColor,
+                    stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+        }
+
+        // Phone outer bezel
+        drawRoundRect(
+            color = frameColor,
+            size = size,
+            cornerRadius = corner,
+            style = Stroke(width = 1.5.dp.toPx()),
+        )
+    }
+}
+
+/**
+ * Dual engine selector card showing LSPosed vs Accessibility runtime status and quick switch actions.
+ */
+@Composable
+fun EngineModeCard(
+    settings: SettingsState,
+    hookStatus: HookStatus,
+    onSelectLsposed: () -> Unit,
+    onSelectAccessibility: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalAppHaptics.current
+    val lsposedSelected = hookStatus.enhancedActive
+    val accessibilitySelected = !hookStatus.enhancedActive && hookStatus.accessibilityActive
+
+    val lsposedSubtitle =
+        when {
+            hookStatus.enhancedActive -> t("已激活 · 当前使用", "Active now")
+            hookStatus.lsposedLoaded && !settings.enabled -> t("已就绪 · 点击开启", "Ready · Tap to enable")
+            hookStatus.lsposedLoaded -> t("待生效 · 查看步骤", "Pending · View steps")
+            else -> t("未激活 · 查看步骤", "Inactive · View steps")
+        }
+    val accessibilitySubtitle =
+        when {
+            accessibilitySelected -> t("运行中 · 当前使用", "Active now")
+            hookStatus.accessibilityActive -> t("已开启 · LSPosed 优先", "On · LSPosed priority")
+            else -> t("未开启 · 去设置", "Off · Open settings")
+        }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = t("运行模式", "Engine Mode"),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            EngineOptionChip(
+                icon = Icons.Rounded.Bolt,
+                title = t("LSPosed 模式", "LSPosed Mode"),
+                subtitle = lsposedSubtitle,
+                selected = lsposedSelected,
+                onClick = {
+                    haptics?.click()
+                    onSelectLsposed()
+                },
+                modifier = Modifier.weight(1f),
+            )
+            EngineOptionChip(
+                icon = Icons.Rounded.TouchApp,
+                title = t("无障碍模式", "Accessibility"),
+                subtitle = accessibilitySubtitle,
+                selected = accessibilitySelected,
+                onClick = {
+                    haptics?.click()
+                    onSelectAccessibility()
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun EngineOptionChip(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor by animateColorAsState(
+        targetValue =
+            if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        animationSpec = tween(180),
+        label = "engineOptionBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue =
+            if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        animationSpec = tween(180),
+        label = "engineOptionFg",
+    )
+    val subColor by animateColorAsState(
+        targetValue =
+            if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        animationSpec = tween(180),
+        label = "engineOptionSub",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = bgColor,
+        contentColor = fgColor,
+        modifier =
+            modifier.clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.Check else icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = subColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                )
             }
         }
     }
 }
 
 /**
- * Mode selector: Pill-shaped segmented button style
+ * Rounded 24dp Bento navigation tile showing a tonal icon badge and live metric.
  */
 @Composable
-fun ModeSelector(
-    settings: SettingsState,
-    onSettingsChange: (SettingsState) -> Unit,
+fun BentoTile(
+    icon: ImageVector,
+    title: String,
+    metric: String,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    iconContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isLineArrow = settings.pointerControlStyle == GestureConfig.POINTER_STYLE_LINE_ARROW
-    val selectedColor = MaterialTheme.colorScheme.primaryContainer
-    val unselectedColor = MaterialTheme.colorScheme.surfaceContainerHigh
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
+    val haptics = LocalAppHaptics.current
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = containerColor,
+        contentColor = contentColor,
         modifier =
             modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(unselectedColor),
+                .heightIn(min = 122.dp)
+                .clickable(role = Role.Button) {
+                    haptics?.click()
+                    onClick()
+                },
     ) {
-        // Line Arrow option
-        Box(
-            contentAlignment = Alignment.Center,
+        Column(
             modifier =
                 Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (isLineArrow) selectedColor else Color.Transparent)
-                    .clickable {
-                        onSettingsChange(
-                            settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_LINE_ARROW),
-                        )
-                    }
-                    .padding(vertical = 12.dp),
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = iconContainerColor,
+                    contentColor = iconContentColor,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 Icon(
-                    Icons.Rounded.Tune,
+                    imageVector = Icons.Rounded.ArrowOutward,
                     contentDescription = null,
+                    tint = contentColor.copy(alpha = 0.50f),
                     modifier = Modifier.size(18.dp),
-                    tint =
-                        if (isLineArrow) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                )
-                Text(
-                    text = t("直线箭头", "Line Arrow"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isLineArrow) FontWeight.SemiBold else FontWeight.Normal,
-                    color =
-                        if (isLineArrow) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
                 )
             }
-        }
-        // Tracker Cursor option
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (!isLineArrow) selectedColor else Color.Transparent)
-                    .clickable {
-                        onSettingsChange(
-                            settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_TRACKER_CURSOR),
-                        )
-                    }
-                    .padding(vertical = 12.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+
+            Column(
+                modifier = Modifier.padding(top = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(
-                    Icons.Rounded.RadioButtonChecked,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint =
-                        if (!isLineArrow) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = t("摇杆光标", "Tracker Cursor"),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (!isLineArrow) FontWeight.SemiBold else FontWeight.Normal,
-                    color =
-                        if (!isLineArrow) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                    text = metric,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

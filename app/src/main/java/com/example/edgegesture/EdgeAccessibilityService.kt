@@ -15,6 +15,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import com.example.edgegesture.automation.AccessibilityAutomationRunner
+import com.example.edgegesture.automation.AutomationRecorderOverlay
+import com.example.edgegesture.compat.VersionCompat
 import kotlin.math.abs
 
 class EdgeAccessibilityService : AccessibilityService() {
@@ -23,6 +26,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
     private var overlaySignature: OverlaySignature? = null
+    private var edgeOverlaysSuspended = false
 
     private val configReceiver =
         object : BroadcastReceiver() {
@@ -38,9 +42,11 @@ class EdgeAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         loadRuntimeConfig()
         registerConfigReceiver()
         refreshEdgeOverlays()
+        AccessibilityAutomationRunner.registerService(this)
         DebugLog.always("accessibility service connected")
     }
 
@@ -50,10 +56,16 @@ class EdgeAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        AutomationRecorderOverlay.onConfigurationChanged(this)
         refreshEdgeOverlays()
     }
 
     override fun onDestroy() {
+        AutomationRecorderOverlay.cancel("无障碍服务已断开")
+        AccessibilityAutomationRunner.unregisterService(this)
+        if (instance === this) {
+            instance = null
+        }
         mainHandler.removeCallbacksAndMessages(null)
         removeEdgeOverlays()
         unregisterConfigReceiver()
@@ -61,17 +73,17 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     private fun loadRuntimeConfig() {
-        RuntimeGestureConfig.updateFromPreferences(
-            getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE),
-        )
+        val prefs = SavedConfigBroadcaster.chooseConfigPrefs(this)
+        RuntimeGestureConfig.updateFromPreferences(prefs)
     }
 
     private fun registerConfigReceiver() {
         if (receiverRegistered) return
-        registerReceiver(
+        VersionCompat.registerReceiverCompat(
+            this,
             configReceiver,
             IntentFilter(GestureConfig.ACTION_CONFIG_CHANGED),
-            RECEIVER_NOT_EXPORTED,
+            exported = false,
         )
         receiverRegistered = true
     }
@@ -82,7 +94,34 @@ class EdgeAccessibilityService : AccessibilityService() {
         receiverRegistered = false
     }
 
+    internal fun applyConfig(intent: Intent) {
+        val copy = Intent(intent)
+        mainHandler.post {
+            RuntimeGestureConfig.updateFromIntent(copy)
+            refreshEdgeOverlays()
+        }
+    }
+
+    internal fun setEdgeOverlaysSuspended(suspended: Boolean) {
+        mainHandler.post {
+            if (edgeOverlaysSuspended == suspended) return@post
+            edgeOverlaysSuspended = suspended
+            if (suspended) {
+                removeEdgeOverlays()
+                overlaySignature = null
+            } else {
+                refreshEdgeOverlays()
+            }
+        }
+    }
+
     private fun refreshEdgeOverlays() {
+        if (edgeOverlaysSuspended) {
+            removeEdgeOverlays()
+            overlaySignature = OverlaySignature.disabled()
+            return
+        }
+
         if (!RuntimeGestureConfig.enabled) {
             removeEdgeOverlays()
             overlaySignature = OverlaySignature.disabled()
@@ -97,8 +136,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             return
         }
 
-        val metrics = windowManager.currentWindowMetrics
-        val bounds = metrics.bounds
+        val bounds = VersionCompat.getScreenBounds(windowManager)
         val screenWidth = bounds.width()
         val screenHeight = bounds.height()
         val edgeWidthPx = accessibilityEdgeWidthPx(screenWidth)
@@ -191,8 +229,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                     }
                 y = top
                 preferredRefreshRate = PREFERRED_REFRESH_RATE
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                VersionCompat.applyCutoutModeAlways(this)
             }
 
         runCatching {
@@ -205,11 +242,25 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     private fun removeEdgeOverlays() {
+        touchControllers.values.forEach { it.cleanup() }
         edgeViews.values.forEach { view ->
             runCatching { windowManager.removeView(view) }
         }
         edgeViews.clear()
         touchControllers.clear()
+    }
+
+    internal fun dispatchPointerTap(
+        x: Float,
+        y: Float,
+    ) {
+        removeEdgeOverlays()
+        overlaySignature = null
+        mainHandler.postDelayed({
+            AccessibilityActionDispatcher.tap(this, x, y) {
+                mainHandler.postDelayed({ refreshEdgeOverlays() }, PASS_THROUGH_RESTORE_DELAY_MS)
+            }
+        }, PASS_THROUGH_TAP_DELAY_MS)
     }
 
     private fun schedulePassThroughTap(
@@ -269,17 +320,35 @@ class EdgeAccessibilityService : AccessibilityService() {
         val swipeAction = RuntimeGestureConfig.actionFor(edge, "swipe_up")
         val doubleAction = RuntimeGestureConfig.actionFor(edge, "double_click")
         return swipeAction in ACCESSIBILITY_SUPPORTED_SWIPE_ACTIONS ||
-            doubleAction == GestureConfig.ACTION_RECENTS
+            doubleAction in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
     }
 
-    private fun isEnhancedEngineActive(): Boolean {
+    internal fun isEnhancedEngineActive(): Boolean {
         return runCatching {
-            val prefs =
-                createDeviceProtectedStorageContext()
-                    .getSharedPreferences(GestureConfig.STATUS_PREFS_NAME, MODE_PRIVATE)
-            val startedAt = prefs.getLong(GestureConfig.KEY_STATUS_STARTED_AT, 0L)
             val now = SystemClock.elapsedRealtime()
-            startedAt > 0L && startedAt <= now
+            val currentBootCount = DebugLog.currentBootCount(this)
+            val cached = SavedConfigProvider.readCachedStatus()
+            val (startedAt, savedBootCount) =
+                if (cached.hasData &&
+                    (
+                        (cached.bootCount >= 0 && currentBootCount >= 0 && cached.bootCount == currentBootCount) ||
+                            ((cached.bootCount < 0 || currentBootCount < 0) && cached.startedAt > 0L)
+                    )
+                ) {
+                    cached.startedAt to cached.bootCount
+                } else {
+                    val prefs =
+                        createDeviceProtectedStorageContext()
+                            .getSharedPreferences(GestureConfig.STATUS_PREFS_NAME, MODE_PRIVATE)
+                    prefs.getLong(GestureConfig.KEY_STATUS_STARTED_AT, 0L) to
+                        prefs.getInt(GestureConfig.KEY_STATUS_BOOT_COUNT, -1)
+                }
+            DebugLog.isStatusFresh(
+                timestamp = startedAt,
+                nowElapsedMs = now,
+                savedBootCount = savedBootCount,
+                currentBootCount = currentBootCount,
+            )
         }.getOrDefault(false)
     }
 
@@ -334,6 +403,13 @@ class EdgeAccessibilityService : AccessibilityService() {
     ) {
         private var session: TouchSession? = null
         private var pendingTap: PendingTap? = null
+
+        fun cleanup() {
+            session?.pointerController?.cancel(immediate = true)
+            session = null
+            pendingTap?.passThroughTap?.let { service.cancelPassThroughTap(it) }
+            pendingTap = null
+        }
 
         fun onTouch(event: MotionEvent): Boolean {
             if (!RuntimeGestureConfig.enabled || !DeviceState.canRunGestures(service)) {
@@ -464,13 +540,13 @@ class EdgeAccessibilityService : AccessibilityService() {
                 )
             } else {
                 val doubleTapEnabled =
-                    RuntimeGestureConfig.actionFor(edge, "double_click") ==
-                        GestureConfig.ACTION_RECENTS
+                    RuntimeGestureConfig.actionFor(edge, "double_click") in
+                        ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
                 val passThroughTap =
                     service.schedulePassThroughTap(
                         event.rawX,
                         event.rawY,
-                        0L,
+                        if (doubleTapEnabled) doubleTapTimeoutMs() else 0L,
                     )
                 pendingTap =
                     if (doubleTapEnabled) {
@@ -506,7 +582,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             return event.eventTime - pending.eventTime <= doubleTapTimeoutMs() &&
                 abs(event.rawX - pending.x) <= slop &&
                 abs(event.rawY - pending.y) <= slop &&
-                RuntimeGestureConfig.actionFor(edge, "double_click") == GestureConfig.ACTION_RECENTS
+                RuntimeGestureConfig.actionFor(edge, "double_click") in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
         }
 
         private fun doubleTapTimeoutMs(): Long {
@@ -554,8 +630,12 @@ class EdgeAccessibilityService : AccessibilityService() {
         )
     }
 
-    private companion object {
-        const val PREFERRED_REFRESH_RATE = 120f
+    companion object {
+        @Volatile private var instance: EdgeAccessibilityService? = null
+
+        fun activeInstance(): EdgeAccessibilityService? = instance
+
+        private const val PREFERRED_REFRESH_RATE = 120f
         const val TAP_MAX_HOLD_MS = 260L
         const val MIN_DOUBLE_TAP_TIMEOUT_MS = 120
         const val MAX_DOUBLE_TAP_TIMEOUT_MS = 320
@@ -570,6 +650,13 @@ class EdgeAccessibilityService : AccessibilityService() {
                 GestureConfig.ACTION_RECENTS,
                 GestureConfig.ACTION_NOTIFICATIONS,
                 GestureConfig.ACTION_ONE_HAND_TAP,
+            )
+        val ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS =
+            setOf(
+                GestureConfig.ACTION_BACK,
+                GestureConfig.ACTION_HOME,
+                GestureConfig.ACTION_RECENTS,
+                GestureConfig.ACTION_NOTIFICATIONS,
             )
     }
 }

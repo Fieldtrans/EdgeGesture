@@ -2,7 +2,6 @@ package com.example.edgegesture.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,17 +12,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,8 +42,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.SettingsState
+import com.example.edgegesture.ui.components.ExpandableSettingsSection
 import com.example.edgegesture.ui.components.SettingSlider
+import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.t
 
@@ -53,6 +56,7 @@ private enum class PointerSubPage {
     Appearance,
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PointerPage(
     settings: SettingsState,
@@ -60,6 +64,7 @@ fun PointerPage(
     bottomSpacing: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalAppHaptics.current
     var subPage by remember {
         mutableStateOf(
             if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
@@ -96,54 +101,54 @@ fun PointerPage(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                SettingsSection(t("指针设置", "Pointer Settings"), Icons.Rounded.RadioButtonChecked) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        FilterChip(
-                            selected = subPage == PointerSubPage.Line,
+                val options =
+                    listOf(
+                        Triple(PointerSubPage.Line, t("直线", "Line"), Icons.Rounded.Tune),
+                        Triple(PointerSubPage.Tracker, t("摇杆", "Tracker"), Icons.Rounded.RadioButtonChecked),
+                        Triple(PointerSubPage.Appearance, t("外观", "Appearance"), Icons.Rounded.Palette),
+                    )
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    options.forEachIndexed { index, (page, label, icon) ->
+                        val selected = subPage == page
+                        SegmentedButton(
+                            selected = selected,
                             onClick = {
-                                subPage = PointerSubPage.Line
-                                onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_LINE_ARROW))
+                                if (!selected) {
+                                    haptics?.click()
+                                }
+                                subPage = page
+                                when (page) {
+                                    PointerSubPage.Line ->
+                                        onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_LINE_ARROW))
+                                    PointerSubPage.Tracker ->
+                                        onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_TRACKER_CURSOR))
+                                    PointerSubPage.Appearance -> Unit
+                                }
                             },
-                            label = { Text(t("直线", "Line")) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                            icon = {
+                                SegmentedButtonDefaults.Icon(
+                                    active = selected,
+                                    inactiveContent = {
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                )
                             },
-                        )
-                        FilterChip(
-                            selected = subPage == PointerSubPage.Tracker,
-                            onClick = {
-                                subPage = PointerSubPage.Tracker
-                                onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_TRACKER_CURSOR))
-                            },
-                            label = { Text(t("摇杆", "Tracker")) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.RadioButtonChecked, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
-                        )
-                        FilterChip(
-                            selected = subPage == PointerSubPage.Appearance,
-                            onClick = { subPage = PointerSubPage.Appearance },
-                            label = { Text(t("外观", "Appearance")) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                            },
+                            label = { Text(label) },
                         )
                     }
                 }
             }
 
             item {
-                when (subPage) {
-                    PointerSubPage.Line -> LinePointerPage(settings, onSettingsChange)
-                    PointerSubPage.Tracker -> TrackerPointerPage(settings, onSettingsChange)
-                    PointerSubPage.Appearance -> AppearancePage(settings, onSettingsChange)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    when (subPage) {
+                        PointerSubPage.Line -> LinePointerPage(settings, onSettingsChange)
+                        PointerSubPage.Tracker -> TrackerPointerPage(settings, onSettingsChange)
+                        PointerSubPage.Appearance -> AppearancePage(settings, onSettingsChange)
+                    }
                 }
             }
         }
@@ -164,6 +169,7 @@ private fun LinePointerPage(
             range = 40..180,
             onValueChange = { onSettingsChange(settings.copy(pointerSensitivity = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("最大速度", "Max Speed"),
             valueText = t("${settings.pointerMaxSpeed}%屏高/秒", "${settings.pointerMaxSpeed}% screen/s"),
@@ -172,6 +178,7 @@ private fun LinePointerPage(
             range = 40..500,
             onValueChange = { onSettingsChange(settings.copy(pointerMaxSpeed = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("点击区域", "Touch Area"),
             valueText = "${settings.pointerTouchAreaDp}dp",
@@ -180,9 +187,7 @@ private fun LinePointerPage(
             range = GestureConfig.POINTER_TOUCH_AREA_MIN_DP..GestureConfig.POINTER_TOUCH_AREA_MAX_DP,
             onValueChange = { onSettingsChange(settings.copy(pointerTouchAreaDp = it)) },
         )
-    }
-
-    SettingsSection(t("直线高级", "Line Advanced"), Icons.Rounded.Settings) {
+        SettingsDivider()
         SettingSlider(
             title = t("取消圆半径", "Cancel Circle Radius"),
             valueText = "${settings.pointerRadiusDp}dp",
@@ -191,6 +196,12 @@ private fun LinePointerPage(
             range = 48..320,
             onValueChange = { onSettingsChange(settings.copy(pointerRadiusDp = it)) },
         )
+    }
+
+    ExpandableSettingsSection(
+        title = t("高级微调", "Advanced Fine-Tuning"),
+        subtitle = t("自动取消、平滑度与边界留白", "Auto-cancel, smoothing & edge margin"),
+    ) {
         SettingSlider(
             title = t("自动取消时间", "Auto Cancel Time"),
             valueText = t("${settings.timeoutSeconds}秒", "${settings.timeoutSeconds}s"),
@@ -199,6 +210,7 @@ private fun LinePointerPage(
             range = 2..10,
             onValueChange = { onSettingsChange(settings.copy(pointerTimeoutMs = it * 1000)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("平滑度", "Smoothing"),
             valueText = "${settings.pointerSmoothing}%",
@@ -207,6 +219,7 @@ private fun LinePointerPage(
             range = 5..90,
             onValueChange = { onSettingsChange(settings.copy(pointerSmoothing = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("边界留白", "Edge Margin"),
             valueText = "${settings.pointerMarginDp}dp",
@@ -232,6 +245,7 @@ private fun TrackerPointerPage(
             range = 48..320,
             onValueChange = { onSettingsChange(settings.copy(pointerRadiusDp = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("摇杆灵敏度", "Tracker Sensitivity"),
             valueText = "${settings.trackerSensitivity}%",
@@ -240,6 +254,7 @@ private fun TrackerPointerPage(
             range = 40..220,
             onValueChange = { onSettingsChange(settings.copy(trackerSensitivity = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("摇杆最大速度", "Tracker Max Speed"),
             valueText = t("${settings.trackerMaxSpeed}%屏高/秒", "${settings.trackerMaxSpeed}% screen/s"),
@@ -248,6 +263,7 @@ private fun TrackerPointerPage(
             range = 40..500,
             onValueChange = { onSettingsChange(settings.copy(trackerMaxSpeed = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("光标圆大小", "Cursor Size"),
             valueText = "${settings.trackerCursorDp}dp",
@@ -256,6 +272,7 @@ private fun TrackerPointerPage(
             range = 8..56,
             onValueChange = { onSettingsChange(settings.copy(trackerCursorDp = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("摇杆圆球大小", "Tracker Ball Size"),
             valueText = "${settings.trackerBallDp}dp",
@@ -264,6 +281,7 @@ private fun TrackerPointerPage(
             range = 4..32,
             onValueChange = { onSettingsChange(settings.copy(trackerBallDp = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("摇杆平滑度", "Tracker Smoothing"),
             valueText = "${settings.trackerSmoothing}%",
@@ -300,6 +318,7 @@ private fun AppearancePage(
             range = 8..36,
             onValueChange = { onSettingsChange(settings.copy(pointerArrowDp = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("线条粗细", "Line Width"),
             valueText = "${settings.pointerLineDp}dp",
@@ -312,6 +331,7 @@ private fun AppearancePage(
 
     SettingsSection(t("颜色", "Color"), Icons.Rounded.Palette) {
         ColorSwatch(settings.pointerColor)
+        SettingsDivider()
         SettingSlider(
             title = t("红色", "Red"),
             valueText = settings.pointerColorRed.toString(),
@@ -320,6 +340,7 @@ private fun AppearancePage(
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerColorRed = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("绿色", "Green"),
             valueText = settings.pointerColorGreen.toString(),
@@ -328,6 +349,7 @@ private fun AppearancePage(
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerColorGreen = it)) },
         )
+        SettingsDivider()
         SettingSlider(
             title = t("蓝色", "Blue"),
             valueText = settings.pointerColorBlue.toString(),
@@ -344,8 +366,8 @@ fun PointerPreview(settings: SettingsState) {
     SettingsSection(t("动态预览", "Live Preview"), Icons.Rounded.Palette) {
         val color = settings.pointerColor
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
-            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(20.dp),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -355,7 +377,7 @@ fun PointerPreview(settings: SettingsState) {
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .height(184.dp)
+                        .height(176.dp)
                         .padding(10.dp),
             ) {
                 val stroke = Stroke(width = settings.pointerLineDp.dp.toPx(), cap = StrokeCap.Round)
@@ -366,7 +388,6 @@ fun PointerPreview(settings: SettingsState) {
                         .coerceAtMost(size.width * 0.22f)
                 val cancelAlpha = settings.pointerControlAlpha.coerceIn(0, 255) / 255f
 
-                // Draw cancel circle
                 if (cancelAlpha > 0f) {
                     drawCircle(
                         color = color.copy(alpha = cancelAlpha),
@@ -383,13 +404,11 @@ fun PointerPreview(settings: SettingsState) {
 
                 if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
                     val cursor = Offset(size.width * 0.32f, size.height * 0.30f)
-                    // Tracker ball at anchor
                     drawCircle(
                         color = color,
                         radius = (settings.trackerBallDp.dp.toPx() / 2f).coerceAtLeast(3.dp.toPx()),
                         center = anchor,
                     )
-                    // Line from anchor to cursor
                     drawLine(
                         color = color.copy(alpha = 0.45f),
                         start = anchor,
@@ -397,7 +416,6 @@ fun PointerPreview(settings: SettingsState) {
                         strokeWidth = 1.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
-                    // Cursor circle (fill + stroke)
                     drawCircle(
                         color = color.copy(alpha = 0.20f),
                         radius = settings.trackerCursorDp.dp.toPx() / 2f,
@@ -410,9 +428,13 @@ fun PointerPreview(settings: SettingsState) {
                         style = Stroke(width = 2.dp.toPx()),
                     )
                 } else {
-                    val start = Offset(size.width * 0.92f, anchor.y)
                     val end = Offset(size.width * 0.28f, size.height * 0.24f)
-                    drawArrow(start, end, settings.pointerArrowDp.dp.toPx(), color, stroke)
+                    drawCircle(
+                        color = color,
+                        radius = 3.dp.toPx(),
+                        center = anchor,
+                    )
+                    drawArrow(anchor, end, settings.pointerArrowDp.dp.toPx(), color, stroke)
                 }
             }
         }

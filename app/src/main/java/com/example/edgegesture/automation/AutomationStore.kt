@@ -1,0 +1,164 @@
+package com.example.edgegesture.automation
+
+import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+
+/** All writes happen in the app process, serialized across UI and Binder calls. */
+object AutomationStore {
+    private fun emptyRoot(): JSONObject = JSONObject().put("tasks", JSONArray()).put("history", JSONArray())
+
+    private fun file(context: Context) = AtomicFile(File(context.createDeviceProtectedStorageContext().filesDir, "automation.json"))
+
+    internal fun parseRoot(text: String): JSONObject {
+        val root = JSONObject(text)
+        if (!root.has("tasks")) root.put("tasks", JSONArray())
+        if (!root.has("history")) root.put("history", JSONArray())
+        return root
+    }
+
+    @Synchronized
+    fun read(context: Context): JSONObject {
+        val atomic = file(context)
+        val bakFile = File(atomic.baseFile.path + ".bak")
+        if (!atomic.baseFile.exists() && !bakFile.exists()) {
+            return emptyRoot()
+        }
+        val primary =
+            runCatching {
+                parseRoot(atomic.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
+            }.getOrNull()
+        if (primary != null) return primary
+        if (bakFile.exists()) {
+            val backup =
+                runCatching {
+                    parseRoot(bakFile.readBytes().toString(Charsets.UTF_8))
+                }.getOrNull()
+            if (backup != null) return backup
+        }
+        return emptyRoot()
+    }
+
+    @Synchronized
+    fun tasksJson(context: Context): String {
+        val data = read(context)
+        val tasksArray = data.optJSONArray("tasks") ?: JSONArray()
+        return JSONObject().put("tasks", tasksArray).toString()
+    }
+
+    private fun write(
+        context: Context,
+        data: JSONObject,
+    ) {
+        // Bundle strings are UTF-16 in Binder; reserve ample room for transaction overhead.
+        require(data.getJSONArray("tasks").toString().length <= 150_000) { "任务存储已满，请删除部分轨迹或任务" }
+        val file = file(context)
+        val output = file.startWrite()
+        try {
+            output.write(data.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(output)
+        } catch (error: Throwable) {
+            file.failWrite(output)
+            throw error
+        }
+    }
+
+    fun tasks(data: JSONObject): List<AutomationTask> {
+        val tasks = data.optJSONArray("tasks") ?: return emptyList()
+        return (0 until tasks.length()).mapNotNull { index ->
+            runCatching { AutomationTask.fromJson(tasks.getJSONObject(index)) }.getOrNull()
+        }
+    }
+
+    @Synchronized
+    fun save(
+        context: Context,
+        task: AutomationTask,
+    ) {
+        AutomationTask.fromJson(task.toJson())
+        val data = read(context)
+        val old = tasks(data)
+        require(old.size < 30 || old.any { it.id == task.id }) { "最多保存 30 个任务" }
+        val current = old.firstOrNull { it.id == task.id }
+        val next = task.copy(lastAttemptDay = current?.lastAttemptDay ?: task.lastAttemptDay)
+        data.put("tasks", JSONArray().apply { (old.filterNot { it.id == task.id } + next).forEach { put(it.toJson()) } })
+        write(context, data)
+    }
+
+    @Synchronized
+    fun delete(
+        context: Context,
+        id: String,
+    ) {
+        val data = read(context)
+        data.put("tasks", JSONArray().apply { tasks(data).filterNot { it.id == id }.forEach { put(it.toJson()) } })
+        write(context, data)
+    }
+
+    @Synchronized
+    fun claimDay(
+        context: Context,
+        id: String,
+        day: String,
+    ): Boolean {
+        if (runCatching { LocalDate.parse(day) }.isFailure) return false
+        val data = read(context)
+        val tasks = tasks(data)
+        val task = tasks.firstOrNull { it.id == id } ?: return false
+        if (!task.enabled || task.steps.isEmpty() || task.lastAttemptDay >= day) return false
+        data.put(
+            "tasks",
+            JSONArray().apply {
+                tasks.forEach { put((if (it.id == id) it.copy(lastAttemptDay = day) else it).toJson()) }
+            },
+        )
+        write(context, data)
+        return true
+    }
+
+    @Synchronized
+    fun record(
+        context: Context,
+        task: AutomationTask,
+    ) {
+        val data = read(context)
+        val current = tasks(data).firstOrNull { it.id == task.id } ?: return
+        save(context, current.copy(width = task.width, height = task.height, rotation = task.rotation, steps = task.steps, enabled = false))
+    }
+
+    @Synchronized
+    fun log(
+        context: Context,
+        id: String,
+        name: String,
+        message: String,
+    ) {
+        val data = read(context)
+        val old = data.optJSONArray("history") ?: JSONArray()
+        val history = appendHistory(old, id, name, message, System.currentTimeMillis())
+        data.put("history", history)
+        write(context, data)
+    }
+
+    internal fun appendHistory(
+        old: JSONArray,
+        id: String,
+        name: String,
+        message: String,
+        at: Long,
+    ): JSONArray {
+        val history =
+            JSONArray().put(
+                JSONObject()
+                    .put("id", id)
+                    .put("name", name.take(80))
+                    .put("message", message.take(200))
+                    .put("at", at),
+            )
+        (0 until minOf(old.length(), 99)).forEach { history.put(old.getJSONObject(it)) }
+        return history
+    }
+}

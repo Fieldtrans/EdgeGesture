@@ -5,11 +5,17 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="device_file" path="automation.json" />
+        <exclude domain="device_file" path="automation.json.bak" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
         -->
     </cloud-backup>
+    <device-transfer>
+        <exclude domain="device_file" path="automation.json" />
+        <exclude domain="device_file" path="automation.json.bak" />
+    </device-transfer>
     <!--
     <device-transfer>
         <include .../>

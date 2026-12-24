@@ -1,6 +1,6 @@
 # EdgeGesture
 
-[![Release](https://img.shields.io/badge/release-v1.3.3-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.4.0-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Android CI](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml/badge.svg)](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml)
 [![Download APK](https://img.shields.io/badge/download-APK-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fieldtrans/EdgeGesture/total?label=downloads)](https://github.com/Fieldtrans/EdgeGesture/releases)
@@ -73,14 +73,16 @@ EdgeGesture 是一个单手边缘手势工具，用来解决大屏手机单手�
 Release APK 输出位置：
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.3.3.apk
+app/build/outputs/apk/release/EdgeGesture-v1.4.0.apk
 ```
 
 开发者请参考 [文档目录](docs/README.md)。
 
 ## 当前状态
 
-当前版本：`1.3.3`。
+`v1.4.0` 已重构为 Material 3 Expressive Bento 仪表盘，统一触觉反馈与指针调出/消失动效，并新增 AutoX 自动化任务、悬浮标点录制器以及 LSPosed `InputFilter` 链式包装与 IPC 状态上报；同时修复无障碍模式调不出箭头与跨重启状态误判问题。自动化功能的使用方法与限制见 [自动化指南](docs/AUTOMATION.zh-CN.md)。
+
+当前版本：`1.4.0`。
 
 详见 [更新日志](CHANGELOG.md) 和 [文档目录](docs/README.md)。
 
@@ -146,12 +148,12 @@ Swipe up to show a tracker ball and cursor. Move the tracker in a joystick-like 
 Release APK output:
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.3.3.apk
+app/build/outputs/apk/release/EdgeGesture-v1.4.0.apk
 ```
 
 ## Status
 
-Current version: `1.3.3`.
+Current version: `1.4.0`.
 
 This module hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.
 

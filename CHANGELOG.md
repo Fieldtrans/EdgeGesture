@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 - 2026-12-24
+
+- Redesigned the app with a Material 3 Expressive Bento Dashboard (no bottom navigation bar), M3 Shared-Axis page transitions, a dual-engine status/switch card (LSPosed vs Accessibility), and feathered mist trigger previews.
+- Added a unified Android/Material haptics engine (`HapticEngine`) and shared physical pointer appear/dismiss motion (`OverlayMotion`).
+- Updated Tracker + Cursor mode to spawn from the screen center with a subtle settling halo and shrink in place on cancel.
+- Upgraded the top notification trigger overlay to a cached vertical feathered mist gradient with proximity preview and a centered pull-pill affordance.
+- Added AutoX-style automation tasks with a unified floating recorder overlay supporting live touch recording (start/pause/resume/save) and visual tap/swipe/text pinpointing, humanized gesture paths, manual replay, and daily scheduling.
+- Fixed LSPosed stopping after boot when system or OEM services replace `InputFilter` by chaining/wrapping external `IInputFilter` instances instead of being evicted.
+- Replaced cross-process `SharedPreferences` status reads/writes with `SavedConfigProvider` IPC status reporting and `BOOT_COUNT`-based freshness checks.
+- Fixed Accessibility mode edge overlay failures (removed stale boot-time pause, set edge gap to `0dp`, and added direct in-process config sync from `MainActivity`).
+
 ## 1.3.3 - 2026-09-11
 
 - Fixed LSPosed enhanced mode restoring default gestures after reboot by reading the saved configuration through an app-owned, direct-boot-aware provider.

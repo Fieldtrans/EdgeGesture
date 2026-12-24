@@ -1,68 +1,79 @@
 package com.example.edgegesture.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-
-private const val M3_SWITCH_MOTION_MS = 150
-private val M3StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
 
 /**
- * 设置区块组件 - 简洁分组样式
+ * Material 3 Expressive grouped settings section with tonal container surface.
  */
 @Composable
 fun SettingsSection(
     title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SettingsGroupHeader(title = title)
-        content()
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+            ) {
+                content()
+            }
+        }
     }
 }
 
 /**
- * 分组标题组件 - primary 颜色小字体
+ * Section label header in primary color.
  */
 @Composable
 fun SettingsGroupHeader(
@@ -73,12 +84,12 @@ fun SettingsGroupHeader(
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = 16.dp),
     )
 }
 
 /**
- * 设置开关组件 - 支持点击整行切换
+ * Native Material 3 Switch row with full-row toggleable target and Android 14+ toggle haptics.
  */
 @Composable
 fun SettingSwitch(
@@ -87,15 +98,23 @@ fun SettingSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    forceHaptic: Boolean = false,
 ) {
+    val haptics = LocalAppHaptics.current
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
+                .alpha(if (enabled) 1f else 0.38f)
                 .toggleable(
+                    enabled = enabled,
                     value = checked,
                     role = Role.Switch,
-                    onValueChange = onCheckedChange,
+                    onValueChange = { next ->
+                        haptics?.toggle(next, force = forceHaptic)
+                        onCheckedChange(next)
+                    },
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -113,129 +132,161 @@ fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        MotionSettingSwitch(
+        Switch(
             checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            thumbContent =
+                if (checked) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(SwitchDefaults.IconSize),
+                        )
+                    }
+                } else {
+                    null
+                },
         )
     }
 }
 
+/**
+ * Unified Material 3 Expressive action/navigation row with tonal icon badge.
+ */
 @Composable
-private fun MotionSettingSwitch(checked: Boolean) {
-    val switchColorSpec = tween<Color>(M3_SWITCH_MOTION_MS, easing = M3StandardEasing)
-    val switchOffsetSpec = tween<Dp>(M3_SWITCH_MOTION_MS, easing = M3StandardEasing)
-    val switchSizeSpec = tween<Dp>(M3_SWITCH_MOTION_MS, easing = M3StandardEasing)
-    val trackColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-        animationSpec = switchColorSpec,
-        label = "settingSwitchTrackColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                Color.Transparent
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
-            },
-        animationSpec = switchColorSpec,
-        label = "settingSwitchBorderColor",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (checked) 0.dp else 2.dp,
-        animationSpec = switchSizeSpec,
-        label = "settingSwitchBorderWidth",
-    )
-    val thumbColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.surface
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        animationSpec = switchColorSpec,
-        label = "settingSwitchThumbColor",
-    )
-    val thumbIconColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-            },
-        animationSpec = switchColorSpec,
-        label = "settingSwitchThumbIconColor",
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 28.dp else 4.dp,
-        animationSpec = switchOffsetSpec,
-        label = "settingSwitchThumbOffset",
-    )
-    val thumbSize by animateDpAsState(
-        targetValue = if (checked) 30.dp else 28.dp,
-        animationSpec = switchSizeSpec,
-        label = "settingSwitchThumbSize",
+fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingIcon: ImageVector? = null,
+    iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    iconContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+) {
+    val haptics = LocalAppHaptics.current
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) {
+                    haptics?.click()
+                    onClick()
+                }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = iconContainerColor,
+            contentColor = iconContentColor,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier =
+                    Modifier
+                        .padding(9.dp)
+                        .size(20.dp),
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Expandable tonal settings card for low-frequency / advanced parameters.
+ */
+@Composable
+fun ExpandableSettingsSection(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    initiallyExpanded: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val haptics = LocalAppHaptics.current
+    var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "expandChevronRotation",
     )
 
-    Box(
-        modifier =
-            Modifier
-                .width(64.dp)
-                .height(38.dp)
-                .clip(RoundedCornerShape(19.dp))
-                .background(trackColor)
-                .border(borderWidth, borderColor, RoundedCornerShape(19.dp))
-                .padding(vertical = 4.dp),
-        contentAlignment = Alignment.CenterStart,
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .offset(x = thumbOffset)
-                    .size(thumbSize)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(thumbColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedContent(
-                targetState = checked,
-                transitionSpec =
-                    {
-                        (
-                            fadeIn(animationSpec = tween(120, easing = M3StandardEasing)) +
-                                scaleIn(
-                                    animationSpec = tween(120, easing = M3StandardEasing),
-                                    initialScale = 0.68f,
-                                )
-                        ) togetherWith
-                            (
-                                fadeOut(animationSpec = tween(90, easing = M3StandardEasing)) +
-                                    scaleOut(
-                                        animationSpec = tween(90, easing = M3StandardEasing),
-                                        targetScale = 0.68f,
-                                    )
-                            )
-                    },
-                label = "settingSwitchThumbIcon",
-            ) { enabled ->
-                if (enabled) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = thumbIconColor,
-                        modifier = Modifier.size(20.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            haptics?.click()
+                            expanded = !expanded
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                } else {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(thumbIconColor),
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = rotation },
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                ) {
+                    SettingsDivider()
+                    content()
                 }
             }
         }
@@ -243,12 +294,12 @@ private fun MotionSettingSwitch(checked: Boolean) {
 }
 
 /**
- * 分隔线 - 用于设置项之间
+ * Subtle horizontal divider inside grouped settings sections.
  */
 @Composable
 fun SettingsDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier.padding(horizontal = 16.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
     )
 }

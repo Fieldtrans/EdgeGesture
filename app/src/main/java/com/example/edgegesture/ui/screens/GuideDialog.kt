@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
 
 enum class GuideIllustrationType {
@@ -38,16 +41,17 @@ enum class GuideIllustrationType {
 
 @Composable
 fun NewUserGuideDialog(onDismiss: () -> Unit) {
+    val haptics = LocalAppHaptics.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("操作教程", "Tutorial")) },
         text = {
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     GuideTutorialRow(
                         type = GuideIllustrationType.EdgeSwipe,
                         title = t("斜上划调出", "Swipe Diagonally Up"),
@@ -91,12 +95,22 @@ fun NewUserGuideDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss) {
+            Button(
+                onClick = {
+                    haptics?.confirm()
+                    onDismiss()
+                },
+            ) {
                 Text(t("开始使用", "Start"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = {
+                    haptics?.click()
+                    onDismiss()
+                },
+            ) {
                 Text(t("稍后再看", "Later"))
             }
         },
@@ -126,11 +140,6 @@ private fun GuideTutorialRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Text(
-            text = ">",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-        )
     }
 }
 

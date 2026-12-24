@@ -3,6 +3,7 @@ package com.example.edgegesture
 import android.content.Context
 import android.view.MotionEvent
 import android.view.WindowManager
+import com.example.edgegesture.compat.VersionCompat
 import kotlin.math.abs
 
 class EdgeGestureDetector(
@@ -476,7 +477,7 @@ class EdgeGestureDetector(
             return cachedScreenWidth to cachedScreenHeight
         }
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val bounds = windowManager.currentWindowMetrics.bounds
+        val bounds = VersionCompat.getScreenBounds(windowManager)
         cachedScreenWidth = bounds.width().toFloat()
         cachedScreenHeight = bounds.height().toFloat()
         lastConfigurationHash = configHash

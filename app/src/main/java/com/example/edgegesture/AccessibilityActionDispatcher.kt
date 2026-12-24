@@ -2,12 +2,7 @@ package com.example.edgegesture
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.Context
 import android.graphics.Path
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 
 object AccessibilityActionDispatcher {
     fun tap(
@@ -75,12 +70,34 @@ object AccessibilityActionDispatcher {
         }
 
         when (action) {
-            GestureConfig.ACTION_RECENTS ->
+            GestureConfig.ACTION_BACK -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                runGlobalAction(
+                    service,
+                    AccessibilityService.GLOBAL_ACTION_BACK,
+                    "back",
+                )
+            }
+
+            GestureConfig.ACTION_HOME -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                runGlobalAction(
+                    service,
+                    AccessibilityService.GLOBAL_ACTION_HOME,
+                    "home",
+                )
+            }
+
+            GestureConfig.ACTION_RECENTS -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 runGlobalAction(
                     service,
                     AccessibilityService.GLOBAL_ACTION_RECENTS,
                     "recents",
                 )
+            }
+
+            GestureConfig.ACTION_NOTIFICATIONS -> expandNotifications(service)
 
             GestureConfig.ACTION_ONE_HAND_TAP ->
                 DebugLog.info(
@@ -89,24 +106,6 @@ object AccessibilityActionDispatcher {
 
             else -> DebugLog.info("accessibility no action mapped")
         }
-
-        if (action != GestureConfig.ACTION_NONE && RuntimeGestureConfig.hapticFeedbackEnabled) {
-            performHapticFeedback(service)
-        }
-    }
-
-    private fun performHapticFeedback(context: Context) {
-        try {
-            val vibrator =
-                if (Build.VERSION.SDK_INT >= 31) {
-                    (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                }
-            vibrator.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE))
-        } catch (_: Throwable) {
-        }
     }
 
     fun expandNotifications(service: AccessibilityService) {
@@ -114,6 +113,7 @@ object AccessibilityActionDispatcher {
             DebugLog.info("accessibility notifications ignored because device is locked or screen is off")
             return
         }
+        HapticEngine.perform(service, HapticEngine.HapticCue.HOTSPOT_ENTER)
         runGlobalAction(
             service,
             AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,

@@ -56,4 +56,32 @@ class SettingsStateTest {
             assertTrue(e.message?.contains("schema") == true || e.message?.contains("Schema") == true)
         }
     }
+
+    @Test
+    fun `fromJsonString preserves full UI slider bounds for radius and margin`() {
+        val original =
+            SettingsState.default().copy(
+                pointerRadiusDp = 320,
+                pointerMarginDp = 48,
+            )
+        val restored = SettingsState.fromJsonString(original.toJsonString())
+        assertEquals(320, restored.pointerRadiusDp)
+        assertEquals(48, restored.pointerMarginDp)
+    }
+
+    @Test
+    fun `fromJsonString normalizes inverted trigger and hotspot ranges`() {
+        val original =
+            SettingsState.default().copy(
+                triggerRegionStartPercent = 85,
+                triggerRegionEndPercent = 20,
+                notificationHotspotStartPercent = 90,
+                notificationHotspotEndPercent = 10,
+            )
+        val restored = SettingsState.fromJsonString(original.toJsonString())
+        assertEquals(20, restored.triggerRegionStartPercent)
+        assertEquals(85, restored.triggerRegionEndPercent)
+        assertEquals(10, restored.notificationHotspotStartPercent)
+        assertEquals(90, restored.notificationHotspotEndPercent)
+    }
 }

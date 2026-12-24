@@ -31,26 +31,33 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.SettingSlider
+import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.notificationShadeModeLabel
 import com.example.edgegesture.ui.utils.t
-import com.example.edgegesture.ui.viewmodel.HookStatus
 
 @Composable
 fun TriggerPage(
@@ -60,11 +67,12 @@ fun TriggerPage(
     bottomSpacing: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalAppHaptics.current
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        EdgeRangePreview(settings, hookStatus.active)
+        EdgeRangePreview(settings, hookStatus.enhancedActive)
 
         LazyColumn(
             modifier =
@@ -77,6 +85,19 @@ fun TriggerPage(
             item {
                 SettingsSection(t("侧边触发", "Side Trigger"), Icons.Rounded.Tune) {
                     SettingSlider(
+                        title = t("触发边缘宽度", "Trigger Edge Width"),
+                        valueText = "${settings.edgeWidthDp}dp",
+                        description =
+                            t(
+                                "越宽越容易触发，也越容易靠近系统侧滑区域。",
+                                "Wider is easier to trigger, but closer to the system back gesture area.",
+                            ),
+                        value = settings.edgeWidthDp,
+                        range = GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP..GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_DP,
+                        onValueChange = { onSettingsChange(settings.copy(edgeWidthDp = it)) },
+                    )
+                    SettingsDivider()
+                    SettingSlider(
                         title = t("上划触发距离", "Swipe-Up Distance"),
                         valueText = "${settings.swipeDistanceDp}dp",
                         description = t("距离越大，越不容易误触。", "A longer distance reduces accidental triggers."),
@@ -84,6 +105,7 @@ fun TriggerPage(
                         range = 40..180,
                         onValueChange = { onSettingsChange(settings.copy(swipeDistanceDp = it)) },
                     )
+                    SettingsDivider()
                     SettingSlider(
                         title = t("方向允许偏角", "Allowed Angle"),
                         valueText = "±${settings.swipeAngleDegrees}°",
@@ -125,12 +147,18 @@ fun TriggerPage(
                             GestureConfig.notificationShadeModes.forEach { mode ->
                                 FilterChip(
                                     selected = settings.notificationShadeMode == mode,
-                                    onClick = { onSettingsChange(settings.copy(notificationShadeMode = mode)) },
+                                    onClick = {
+                                        if (settings.notificationShadeMode != mode) {
+                                            haptics?.click()
+                                            onSettingsChange(settings.copy(notificationShadeMode = mode))
+                                        }
+                                    },
                                     label = { Text(notificationShadeModeLabel(mode)) },
                                 )
                             }
                         }
                     }
+                    SettingsDivider()
                     SettingSlider(
                         title = t("顶部热区起点", "Top Hotspot Start"),
                         valueText = "${settings.notificationHotspotStartPercent}%",
@@ -141,16 +169,36 @@ fun TriggerPage(
                             ),
                         value = settings.notificationHotspotStartPercent,
                         range = GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT..GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
-                        onValueChange = { onSettingsChange(settings.copy(notificationHotspotStartPercent = it)) },
+                        onValueChange = {
+                            val nextStart = minOf(it, settings.notificationHotspotEndPercent)
+                            val nextEnd = maxOf(it, settings.notificationHotspotEndPercent)
+                            onSettingsChange(
+                                settings.copy(
+                                    notificationHotspotStartPercent = nextStart,
+                                    notificationHotspotEndPercent = nextEnd,
+                                ),
+                            )
+                        },
                     )
+                    SettingsDivider()
                     SettingSlider(
                         title = t("顶部热区终点", "Top Hotspot End"),
                         valueText = "${settings.notificationHotspotEndPercent}%",
                         description = t("终点减去起点就是热区横向长度。", "The end minus the start is the hotspot width."),
                         value = settings.notificationHotspotEndPercent,
                         range = GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT..GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
-                        onValueChange = { onSettingsChange(settings.copy(notificationHotspotEndPercent = it)) },
+                        onValueChange = {
+                            val nextStart = minOf(settings.notificationHotspotStartPercent, it)
+                            val nextEnd = maxOf(settings.notificationHotspotStartPercent, it)
+                            onSettingsChange(
+                                settings.copy(
+                                    notificationHotspotStartPercent = nextStart,
+                                    notificationHotspotEndPercent = nextEnd,
+                                ),
+                            )
+                        },
                     )
+                    SettingsDivider()
                     SettingSlider(
                         title = t("顶部热区高度", "Top Hotspot Height"),
                         valueText = "${settings.notificationTopEdgeDp}dp",
@@ -215,35 +263,56 @@ fun LiveTriggerPreview(
         val topHotspotTop = 0f
         val topHotspotLeft = size.width * hotspotStartPercent
         val topHotspotWidth = (size.width * (hotspotEndPercent - hotspotStartPercent)).coerceAtLeast(1f)
-        val previewColor = color.copy(alpha = 0.18f)
-        val edgeColor = color.copy(alpha = 0.36f)
+        val mistEdgeWidth = (edgeWidth * 1.25f).coerceAtMost(size.width * 0.25f)
 
+        // Left feathered mist trigger zone
         drawRect(
-            color = previewColor,
+            brush =
+                Brush.horizontalGradient(
+                    colors =
+                        listOf(
+                            color.copy(alpha = 0.34f),
+                            color.copy(alpha = 0.12f),
+                            Color.Transparent,
+                        ),
+                    startX = systemGap,
+                    endX = systemGap + mistEdgeWidth,
+                ),
             topLeft = Offset(systemGap, top),
-            size = Size(edgeWidth, activeHeight),
+            size = Size(mistEdgeWidth, activeHeight),
         )
+        // Right feathered mist trigger zone
         drawRect(
-            color = previewColor,
-            topLeft = Offset(size.width - systemGap - edgeWidth, top),
-            size = Size(edgeWidth, activeHeight),
+            brush =
+                Brush.horizontalGradient(
+                    colors =
+                        listOf(
+                            Color.Transparent,
+                            color.copy(alpha = 0.12f),
+                            color.copy(alpha = 0.34f),
+                        ),
+                    startX = size.width - systemGap - mistEdgeWidth,
+                    endX = size.width - systemGap,
+                ),
+            topLeft = Offset(size.width - systemGap - mistEdgeWidth, top),
+            size = Size(mistEdgeWidth, activeHeight),
         )
-        drawRect(
-            color = previewColor.copy(alpha = 0.14f),
+        // Top feathered mist hotspot
+        drawRoundRect(
+            brush =
+                Brush.verticalGradient(
+                    colors =
+                        listOf(
+                            color.copy(alpha = 0.30f),
+                            color.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                    startY = topHotspotTop,
+                    endY = topHotspotTop + topEdgeHeight,
+                ),
             topLeft = Offset(topHotspotLeft, topHotspotTop),
             size = Size(topHotspotWidth, topEdgeHeight),
-        )
-        drawLine(
-            color = edgeColor,
-            start = Offset(systemGap + edgeWidth, top),
-            end = Offset(systemGap + edgeWidth, bottom),
-            strokeWidth = 1.dp.toPx(),
-        )
-        drawLine(
-            color = edgeColor,
-            start = Offset(size.width - systemGap - edgeWidth, top),
-            end = Offset(size.width - systemGap - edgeWidth, bottom),
-            strokeWidth = 1.dp.toPx(),
+            cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
         )
     }
 }
@@ -258,24 +327,27 @@ fun EdgeRangePreview(
         val edgeColor = settings.pointerColor
         val phoneColor = MaterialTheme.colorScheme.surface
         val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-        val previewProgress by rememberInfiniteTransition(label = "triggerPreviewLoop").animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = 1800, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart,
-                ),
-            label = "triggerPreviewProgress",
-        )
+        val previewProgressState =
+            rememberInfiniteTransition(label = "triggerPreviewLoop").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(durationMillis = 1800, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                label = "triggerPreviewProgress",
+            )
+
+        val phonePath = remember { Path() }
 
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f),
-            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(20.dp),
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -288,13 +360,15 @@ fun EdgeRangePreview(
                             .padding(8.dp),
                 ) {
                     val panelGap = size.width * 0.08f
-                    val phoneW = (size.width - panelGap) / 2f * 0.62f
-                    val phoneH = size.height * 0.7f
+                    val phoneH = size.height * 0.80f
+                    val phoneW = (phoneH * 0.50f).coerceAtMost((size.width - panelGap) / 2f * 0.62f)
                     val firstCenterX = size.width * 0.27f
                     val secondCenterX = size.width * 0.73f
-                    val top = (size.height - phoneH) * 0.38f
+                    val top = (size.height - phoneH) * 0.5f
+                    val phoneCorner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
                     val sideLeft = firstCenterX - phoneW / 2f
                     val topLeft = secondCenterX - phoneW / 2f
+                    val previewProgress = previewProgressState.value
                     val sideProgress = ((previewProgress * 1.35f).coerceIn(0f, 1f))
                     val topProgress = (((previewProgress - 0.18f) * 1.35f).coerceIn(0f, 1f))
 
@@ -334,36 +408,81 @@ fun EdgeRangePreview(
                                 triggerY + (endPoint.y - triggerY) * sideProgress,
                             )
 
+                        phonePath.reset()
+                        phonePath.addRoundRect(RoundRect(Rect(Offset(left, top), Size(phoneW, phoneH)), phoneCorner))
+
                         drawRoundRect(
                             color = phoneColor,
                             topLeft = Offset(left, top),
                             size = Size(phoneW, phoneH),
-                            cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                            cornerRadius = phoneCorner,
                         )
-                        if (!enhancedMode) {
-                            drawRect(systemColor, Offset(left, top), Size(systemGapPx, phoneH))
-                            drawRect(systemColor, Offset(right - systemGapPx, top), Size(systemGapPx, phoneH))
+                        clipPath(phonePath) {
+                            if (!enhancedMode) {
+                                drawRect(systemColor, Offset(left, top), Size(systemGapPx, phoneH))
+                                drawRect(systemColor, Offset(right - systemGapPx, top), Size(systemGapPx, phoneH))
+                            }
+                            // Subtle full-height edge mist
+                            drawRect(
+                                brush =
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                edgeColor.copy(alpha = 0.20f),
+                                                edgeColor.copy(alpha = 0.06f),
+                                                Color.Transparent,
+                                            ),
+                                        startX = left + systemGapPx,
+                                        endX = left + systemGapPx + edgePx,
+                                    ),
+                                topLeft = Offset(left + systemGapPx, top),
+                                size = Size(edgePx, phoneH),
+                            )
+                            drawRect(
+                                brush =
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                Color.Transparent,
+                                                edgeColor.copy(alpha = 0.06f),
+                                                edgeColor.copy(alpha = 0.20f),
+                                            ),
+                                        startX = right - systemGapPx - edgePx,
+                                        endX = right - systemGapPx,
+                                    ),
+                                topLeft = Offset(right - systemGapPx - edgePx, top),
+                                size = Size(edgePx, phoneH),
+                            )
+                            // Brighter active trigger region mist
+                            drawRect(
+                                brush =
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                Color.Transparent,
+                                                edgeColor.copy(alpha = 0.22f),
+                                                edgeColor.copy(alpha = 0.58f),
+                                            ),
+                                        startX = right - systemGapPx - edgePx,
+                                        endX = right - systemGapPx,
+                                    ),
+                                topLeft = Offset(right - systemGapPx - edgePx, activeTop),
+                                size = Size(edgePx, activeBottom - activeTop),
+                            )
+                            drawArrow(
+                                start = Offset(triggerX, triggerY),
+                                end = animatedEnd,
+                                arrowSize = 7.dp.toPx(),
+                                color = edgeColor,
+                                stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                            )
                         }
-                        drawRect(edgeColor.copy(alpha = 0.14f), Offset(left + systemGapPx, top), Size(edgePx, phoneH))
-                        drawRect(edgeColor.copy(alpha = 0.14f), Offset(right - systemGapPx - edgePx, top), Size(edgePx, phoneH))
-                        drawRect(
-                            color = edgeColor.copy(alpha = 0.44f),
-                            topLeft = Offset(right - systemGapPx - edgePx, activeTop),
-                            size = Size(edgePx, activeBottom - activeTop),
-                        )
                         drawRoundRect(
                             color = borderColor,
                             topLeft = Offset(left, top),
                             size = Size(phoneW, phoneH),
-                            cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                            cornerRadius = phoneCorner,
                             style = Stroke(width = 1.4.dp.toPx()),
-                        )
-                        drawArrow(
-                            start = Offset(triggerX, triggerY),
-                            end = animatedEnd,
-                            arrowSize = 7.dp.toPx(),
-                            color = edgeColor,
-                            stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                         )
                     }
 
@@ -389,24 +508,39 @@ fun EdgeRangePreview(
                                 ) / 100f
                         val hotspotLeft = left + phoneW * hotspotStartPercent
                         val hotspotWidth = (phoneW * (hotspotEndPercent - hotspotStartPercent)).coerceAtLeast(1f)
-                        val pulseAlpha = 0.16f + 0.22f * topProgress
+                        val pulseAlpha = 0.24f + 0.30f * topProgress
+
+                        phonePath.reset()
+                        phonePath.addRoundRect(RoundRect(Rect(Offset(left, top), Size(phoneW, phoneH)), phoneCorner))
 
                         drawRoundRect(
                             color = phoneColor,
                             topLeft = Offset(left, top),
                             size = Size(phoneW, phoneH),
-                            cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                            cornerRadius = phoneCorner,
                         )
-                        drawRect(
-                            color = edgeColor.copy(alpha = pulseAlpha),
-                            topLeft = Offset(hotspotLeft, top),
-                            size = Size(hotspotWidth, hotspotHeight),
-                        )
+                        clipPath(phonePath) {
+                            drawRect(
+                                brush =
+                                    Brush.verticalGradient(
+                                        colors =
+                                            listOf(
+                                                edgeColor.copy(alpha = pulseAlpha),
+                                                edgeColor.copy(alpha = pulseAlpha * 0.35f),
+                                                Color.Transparent,
+                                            ),
+                                        startY = top,
+                                        endY = top + hotspotHeight,
+                                    ),
+                                topLeft = Offset(hotspotLeft, top),
+                                size = Size(hotspotWidth, hotspotHeight),
+                            )
+                        }
                         drawRoundRect(
                             color = borderColor,
                             topLeft = Offset(left, top),
                             size = Size(phoneW, phoneH),
-                            cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                            cornerRadius = phoneCorner,
                             style = Stroke(width = 1.4.dp.toPx()),
                         )
                     }

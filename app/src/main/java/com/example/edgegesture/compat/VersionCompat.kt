@@ -1,6 +1,12 @@
 package com.example.edgegesture.compat
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.graphics.Rect
 import android.os.Build
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import androidx.annotation.ChecksSdkIntAtLeast
 
 /**
@@ -69,4 +75,43 @@ object VersionCompat {
      * 检查是否支持 RECEIVER_EXPORTED 标志
      */
     fun supportsReceiverExported(): Boolean = isTiramisuOrHigher()
+
+    fun getScreenBounds(windowManager: WindowManager): Rect {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.bounds
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        }
+    }
+
+    fun applyCutoutModeAlways(params: WindowManager.LayoutParams) {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
+    fun registerReceiverCompat(
+        context: Context,
+        receiver: BroadcastReceiver,
+        filter: IntentFilter,
+        exported: Boolean,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flag = if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED
+            context.registerReceiver(receiver, filter, flag)
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+    }
 }

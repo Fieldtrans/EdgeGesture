@@ -3,24 +3,30 @@ package com.example.edgegesture.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.clickable
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowOutward
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,188 +37,308 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.CrashReporter
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.automation.AutomationActivity
+import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
-import com.example.edgegesture.ui.components.SettingSlider
+import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
-import com.example.edgegesture.ui.viewmodel.HookStatus
 
 @Composable
 fun OverviewPage(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
     hookStatus: HookStatus,
+    onOpenTrigger: () -> Unit,
+    onOpenPointer: () -> Unit,
+    onOpenActions: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalAppHaptics.current
     var showCrashLogDialog by remember { mutableStateOf(false) }
+    var showLsposedGuideDialog by remember { mutableStateOf(false) }
     var crashLog by remember { mutableStateOf<String?>(null) }
+    val isTracker = settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
 
-    StatusCard(
-        settings = settings,
-        hookStatus = hookStatus,
-        onSettingsChange = onSettingsChange,
-        onOpenAccessibilitySettings = {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        },
-    )
-
-    Spacer(Modifier.height(8.dp))
-
-    SettingsSection(
-        title = t("手势模式", "Gesture Mode"),
-        icon = Icons.Rounded.PowerSettingsNew,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ModeSelector(settings, onSettingsChange)
-        SettingSlider(
-            title = t("触发边缘宽度", "Trigger Edge Width"),
-            valueText = "${settings.edgeWidthDp}dp",
-            description =
-                t(
-                    "越宽越容易触发，也越容易靠近系统侧滑区域。",
-                    "Wider is easier to trigger, but closer to the system back gesture area.",
-                ),
-            value = settings.edgeWidthDp,
-            range = GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP..GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_DP,
-            onValueChange = { onSettingsChange(settings.copy(edgeWidthDp = it)) },
+        HeroGestureCard(
+            settings = settings,
+            hookStatus = hookStatus,
+            onSettingsChange = onSettingsChange,
         )
-        if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-            SettingSlider(
-                title = t("摇杆灵敏度", "Tracker Sensitivity"),
-                valueText = "${settings.trackerSensitivity}%",
-                description = t("摇杆移动到光标移动的比例。", "Ratio between tracker movement and cursor movement."),
-                value = settings.trackerSensitivity,
-                range = 40..220,
-                onValueChange = { onSettingsChange(settings.copy(trackerSensitivity = it)) },
-            )
-        } else {
-            SettingSlider(
-                title = t("直线箭头灵敏度", "Line Arrow Sensitivity"),
-                valueText = "${settings.pointerSensitivity}%",
+
+        EngineModeCard(
+            settings = settings,
+            hookStatus = hookStatus,
+            onSelectLsposed = {
+                when {
+                    hookStatus.enhancedActive ->
+                        Toast.makeText(
+                            context,
+                            t("当前已在 LSPosed 增强模式运行", "Already running in LSPosed mode"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    hookStatus.lsposedLoaded && !settings.enabled ->
+                        onSettingsChange(settings.copy(enabled = true))
+                    else -> showLsposedGuideDialog = true
+                }
+            },
+            onSelectAccessibility = {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        t("无法打开无障碍设置", "Unable to open Accessibility settings"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BentoTile(
+                    icon = Icons.Rounded.TouchApp,
+                    title = t("触发区域", "Trigger Area"),
+                    metric =
+                        t(
+                            "宽 ${settings.edgeWidthDp}dp · ±${settings.swipeAngleDegrees}°",
+                            "${settings.edgeWidthDp}dp · ±${settings.swipeAngleDegrees}°",
+                        ),
+                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    iconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = onOpenTrigger,
+                    modifier = Modifier.weight(1f),
+                )
+                BentoTile(
+                    icon = Icons.Rounded.RadioButtonChecked,
+                    title = t("指针手感", "Pointer Feel"),
+                    metric =
+                        if (isTracker) {
+                            t("摇杆 · ${settings.trackerSensitivity}%", "Tracker · ${settings.trackerSensitivity}%")
+                        } else {
+                            t("直线 · ${settings.pointerSensitivity}%", "Line · ${settings.pointerSensitivity}%")
+                        },
+                    iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    iconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = onOpenPointer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BentoTile(
+                    icon = Icons.Rounded.AccountTree,
+                    title = t("手势动作", "Actions"),
+                    metric = t("左右边缘 · 上划/双击", "Left/Right · Swipe/Tap"),
+                    iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onOpenActions,
+                    modifier = Modifier.weight(1f),
+                )
+                BentoTile(
+                    icon = Icons.Rounded.Schedule,
+                    title = t("自动化任务", "Automation"),
+                    metric = t("AutoX 规则 · 悬浮标点", "AutoX · Floating Recorder"),
+                    iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    iconContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    onClick = {
+                        context.startActivity(Intent(context, AutomationActivity::class.java))
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        SettingsSection(
+            title = t("系统与触觉", "System & Haptics"),
+            icon = Icons.Rounded.Vibration,
+        ) {
+            SettingSwitch(
+                title = t("触觉反馈", "Haptic Feedback"),
                 description =
                     t(
-                        "线性移动倍率，不随快速滑动额外放大。",
-                        "Linear movement multiplier without fast-swipe acceleration.",
+                        "触发热区、跨过取消圈及控件交互时提供细腻震动。",
+                        "Crisp tactile cues for triggers, cancel threshold, and UI controls.",
                     ),
-                value = settings.pointerSensitivity,
-                range = 40..180,
-                onValueChange = { onSettingsChange(settings.copy(pointerSensitivity = it)) },
+                checked = settings.hapticFeedbackEnabled,
+                onCheckedChange = { onSettingsChange(settings.copy(hapticFeedbackEnabled = it)) },
+                forceHaptic = true,
             )
         }
-    }
 
-    Spacer(Modifier.height(8.dp))
-
-    SettingsSection(
-        title = t("维护", "Maintenance"),
-        icon = Icons.Rounded.Info,
-    ) {
-        OverviewListItem(
-            icon = Icons.Rounded.Info,
-            title = t("关于", "About"),
-            subtitle =
-                t(
-                    "EdgeGesture - 单手边缘手势工具",
-                    "EdgeGesture - One-handed edge gesture tool",
-                ),
-            onClick = {
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Fieldtrans/EdgeGesture")),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    haptics?.click()
+                    crashLog = CrashReporter.getLastCrashLog(context)
+                    showCrashLogDialog = true
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BugReport,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
-            },
-            trailingIcon = Icons.Rounded.ArrowOutward,
-        )
-        OverviewListItem(
-            icon = Icons.Rounded.Info,
-            title = t("查看崩溃日志", "View Crash Log"),
-            subtitle =
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = t("崩溃日志", "Crash Log"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FilledTonalButton(
+                onClick = {
+                    haptics?.click()
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Fieldtrans/EdgeGesture")),
+                        )
+                    }.onFailure {
+                        Toast.makeText(
+                            context,
+                            t("无法打开链接", "Unable to open link"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = t("关于项目", "About"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Text(
+            text =
                 t(
-                    "查看上一次未捕获异常记录",
-                    "View the latest saved crash report",
+                    "启用 LSPosed 模块后建议重启；杀掉 App 不会停止已保存的手势配置。",
+                    "Reboot after enabling the LSPosed module; killing this app will not stop saved gestures.",
                 ),
-            onClick = {
-                crashLog = CrashReporter.getLastCrashLog(context)
-                showCrashLogDialog = true
-            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
-    Spacer(Modifier.height(8.dp))
-
-    Text(
-        text =
-            t(
-                "启用 LSPosed 模块后建议重启；App 只负责保存参数，杀掉 App 不会停止已保存的手势配置。",
-                "Reboot after enabling the LSPosed module. The app only saves settings; killing it does not stop saved gestures.",
-            ),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    if (showLsposedGuideDialog) {
+        LsposedGuideDialog(
+            onDismiss = {
+                haptics?.click()
+                showLsposedGuideDialog = false
+            },
+        )
+    }
 
     if (showCrashLogDialog) {
         CrashLogDialog(
             crashLog = crashLog,
             onClear = {
+                haptics?.click()
                 CrashReporter.clearCrashLog(context)
                 crashLog = null
             },
-            onDismiss = { showCrashLogDialog = false },
+            onDismiss = {
+                haptics?.click()
+                showCrashLogDialog = false
+            },
         )
     }
 }
 
 @Composable
-private fun OverviewListItem(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    trailingIcon: ImageVector? = null,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (trailingIcon != null) {
-            Icon(
-                imageVector = trailingIcon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+private fun LsposedGuideDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("切换到 LSPosed 模式", "Switch to LSPosed Mode")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text =
+                        t(
+                            "LSPosed 增强模式通过系统输入过滤器运行，响应更快且不依赖无障碍悬浮层。",
+                            "LSPosed mode runs via the system input filter for lower latency without accessibility edge overlays.",
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text =
+                        t(
+                            "1. 打开 LSPosed 管理器 → 模块 → 启用 EdgeGesture",
+                            "1. Open LSPosed Manager → Modules → Enable EdgeGesture",
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text =
+                        t(
+                            "2. 在作用域中勾选「系统框架 (System Framework)」和 EdgeGesture",
+                            "2. Enable scope for System Framework and EdgeGesture",
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text =
+                        t(
+                            "3. 重启设备后，LSPosed 会自动接管并优先于无障碍模式运行",
+                            "3. Reboot; LSPosed automatically takes priority over Accessibility",
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(t("知道了", "Got it"))
+            }
+        },
+    )
 }
 
 @Composable
@@ -235,8 +361,8 @@ private fun CrashLogDialog(
                 )
             } else {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(

@@ -1,11 +1,8 @@
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
 
-# 保留 Xposed 相关
+# Keep Xposed entry points and classes loaded inside system_server
 -keep class com.example.edgegesture.MainHook { *; }
 -keep class com.example.edgegesture.MainHook$* { *; }
 -keep class com.example.edgegesture.GestureConfig { *; }
@@ -16,6 +13,8 @@
 -keep class com.example.edgegesture.EdgeGestureDetector { *; }
 -keep class com.example.edgegesture.EdgeGestureDetector$* { *; }
 -keep class com.example.edgegesture.DeviceState { *; }
+-keep class com.example.edgegesture.HapticEngine { *; }
+-keep class com.example.edgegesture.HapticEngine$* { *; }
 -keep class com.example.edgegesture.DebugLog { *; }
 -keep class com.example.edgegesture.HookHealth { *; }
 -keep class com.example.edgegesture.InputInjectionGuard { *; }
@@ -25,25 +24,33 @@
 -keep class com.example.edgegesture.AccessibilityPointerController { *; }
 -keep class com.example.edgegesture.EdgeAccessibilityService { *; }
 -keep class com.example.edgegesture.AccessibilityActionDispatcher { *; }
+-keep class com.example.edgegesture.compat.VersionCompat { *; }
 
-# 保留枚举
+# Keep only hook/IPC-facing automation classes so AutomationActivity Compose UI can shrink
+-keep class com.example.edgegesture.automation.AutomationBridge { *; }
+-keep class com.example.edgegesture.automation.AutomationEngine { *; }
+-keep class com.example.edgegesture.automation.AutomationEngine$* { *; }
+-keep class com.example.edgegesture.automation.AutomationIndicator { *; }
+-keep class com.example.edgegesture.automation.AutomationIndicator$* { *; }
+-keep class com.example.edgegesture.automation.AutomationStore { *; }
+-keep class com.example.edgegesture.automation.AutomationTask { *; }
+-keep class com.example.edgegesture.automation.AutomationStep { *; }
+-keep class com.example.edgegesture.automation.TouchPoint { *; }
+-keep class com.example.edgegesture.automation.AutomationTouchGate { *; }
+-keep class com.example.edgegesture.automation.HumanizedGestureGenerator { *; }
+-keep class com.example.edgegesture.automation.HumanizedGestureGenerator$* { *; }
+
+# Keep enums
 -keepclassmembers enum * { *; }
 
-# 保留 JSON 序列化字段
+# Keep JSON serialization fields
 -keepclassmembers class com.example.edgegesture.data.model.SettingsState { *; }
 
-# 保留反射调用的方法
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
-
-# 保留行号信息用于崩溃报告
+# Keep line numbers for crash reports
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# 混淆优化
--optimizationpasses 5
+# R8 optimizations
 -dontusemixedcaseclassnames
--verbose
 -allowaccessmodification
 -repackageclasses ''

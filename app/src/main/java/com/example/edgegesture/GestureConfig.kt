@@ -45,6 +45,7 @@ object GestureConfig {
     const val STATUS_PREFS_NAME = "hook_status"
     const val KEY_STATUS_LOADED_AT = "loaded_at"
     const val KEY_STATUS_STARTED_AT = "started_at"
+    const val KEY_STATUS_BOOT_COUNT = "status_boot_count"
     const val KEY_STATUS_LAST_MESSAGE = "last_message"
 
     const val ACTION_NONE = "none"
@@ -103,7 +104,7 @@ object GestureConfig {
     const val ACCESSIBILITY_MIN_EDGE_WIDTH_DP = 8
     const val ACCESSIBILITY_MAX_EDGE_WIDTH_DP = 32
     const val ACCESSIBILITY_MAX_EDGE_WIDTH_SCREEN_PERCENT = 0.08f
-    const val ACCESSIBILITY_SYSTEM_GESTURE_GAP_DP = 8
+    const val ACCESSIBILITY_SYSTEM_GESTURE_GAP_DP = 0
     const val ACCESSIBILITY_MAX_SYSTEM_GESTURE_GAP_SCREEN_PERCENT = 0.08f
     const val POINTER_TOUCH_AREA_MIN_DP = 1
     const val POINTER_TOUCH_AREA_MAX_DP = 48

@@ -6,6 +6,9 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
+    <!-- Coordinate recordings must not auto-enable on a different device. -->
+    <exclude domain="device_file" path="automation.json" />
+    <exclude domain="device_file" path="automation.json.bak" />
     <!--
    <include domain="sharedpref" path="."/>
    <exclude domain="sharedpref" path="device.xml"/>

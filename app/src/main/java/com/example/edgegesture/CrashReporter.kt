@@ -20,11 +20,12 @@ object CrashReporter {
     private const val MAX_LOG_SIZE = 256 * 1024 // 256KB max
 
     fun install(context: Context) {
+        val appContext = context.applicationContext ?: context
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
 
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                saveCrashLog(context, thread, throwable)
+                saveCrashLog(appContext, thread, throwable)
             } catch (_: Throwable) {
                 // Don't crash the crash handler
             }
