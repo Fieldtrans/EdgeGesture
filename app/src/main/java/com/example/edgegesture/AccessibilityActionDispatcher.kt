@@ -3,6 +3,7 @@ package com.example.edgegesture
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.SystemClock
 
 object AccessibilityActionDispatcher {
     fun tap(
@@ -89,6 +90,12 @@ object AccessibilityActionDispatcher {
             }
 
             GestureConfig.ACTION_RECENTS -> {
+                val now = SystemClock.uptimeMillis()
+                if (lastRecentsTriggerMs >= 0L && now - lastRecentsTriggerMs in 0L until RECENTS_COOLDOWN_MS) {
+                    DebugLog.info("accessibility recents ignored due to cooldown")
+                    return
+                }
+                lastRecentsTriggerMs = now
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 runGlobalAction(
                     service,
@@ -130,6 +137,9 @@ object AccessibilityActionDispatcher {
         DebugLog.info("accessibility action -> $actionName result=$ok")
     }
 
+    @Volatile private var lastRecentsTriggerMs: Long = -1L
+
+    private const val RECENTS_COOLDOWN_MS = 350L
     private const val TAP_DURATION_MS = 45L
     private const val TAP_MOVE_EPSILON_PX = 0.1f
 }

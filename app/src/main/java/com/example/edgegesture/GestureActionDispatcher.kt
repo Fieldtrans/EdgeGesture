@@ -28,6 +28,10 @@ object GestureActionDispatcher {
 
     @Volatile private var cachedInjectMethod: Method? = null
 
+    @Volatile private var lastRecentsTriggerMs: Long = -1L
+
+    private const val RECENTS_COOLDOWN_MS = 350L
+
     fun perform(
         context: Context,
         edge: EdgeGestureDetector.Edge,
@@ -48,6 +52,12 @@ object GestureActionDispatcher {
 
         when (action) {
             GestureConfig.ACTION_RECENTS -> {
+                val now = SystemClock.uptimeMillis()
+                if (lastRecentsTriggerMs >= 0L && now - lastRecentsTriggerMs in 0L until RECENTS_COOLDOWN_MS) {
+                    DebugLog.info("recents ignored due to cooldown")
+                    return
+                }
+                lastRecentsTriggerMs = now
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 toggleRecents(context)
             }

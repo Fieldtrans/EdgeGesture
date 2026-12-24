@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TouchApp
@@ -47,8 +48,10 @@ import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.automation.AutomationActivity
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
+import com.example.edgegesture.ui.components.IconCueStyle
 import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.components.dampedIconCue
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
 
@@ -129,7 +132,7 @@ fun OverviewPage(
                     modifier = Modifier.weight(1f),
                 )
                 BentoTile(
-                    icon = Icons.Rounded.RadioButtonChecked,
+                    icon = if (isTracker) Icons.Rounded.RadioButtonChecked else Icons.Rounded.NorthWest,
                     title = t("指针手感", "Pointer Feel"),
                     metric =
                         if (isTracker) {
@@ -173,6 +176,11 @@ fun OverviewPage(
         SettingsSection(
             title = t("系统与触觉", "System & Haptics"),
             icon = Icons.Rounded.Vibration,
+            iconModifier =
+                Modifier.dampedIconCue(
+                    active = settings.hapticFeedbackEnabled,
+                    style = IconCueStyle.VibrationShake,
+                ),
         ) {
             SettingSwitch(
                 title = t("触觉反馈", "Haptic Feedback"),

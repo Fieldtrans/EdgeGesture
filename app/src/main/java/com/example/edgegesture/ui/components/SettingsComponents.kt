@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,14 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,13 +46,14 @@ fun SettingsSection(
     title: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SettingsGroupHeader(title = title)
+        SettingsGroupHeader(title = title, icon = icon, iconModifier = iconModifier)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -79,13 +78,35 @@ fun SettingsSection(
 fun SettingsGroupHeader(
     title: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconModifier: Modifier = Modifier,
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(horizontal = 16.dp),
-    )
+    if (icon != null) {
+        Row(
+            modifier = modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = iconModifier.size(16.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    } else {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = modifier.padding(horizontal = 16.dp),
+        )
+    }
 }
 
 /**
@@ -132,22 +153,10 @@ fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(
+        SquishSwitch(
             checked = checked,
             onCheckedChange = null,
-            enabled = enabled,
-            thumbContent =
-                if (checked) {
-                    {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                        )
-                    }
-                } else {
-                    null
-                },
+            enabled = true,
         )
     }
 }
@@ -229,22 +238,39 @@ fun ExpandableSettingsSection(
 ) {
     val haptics = LocalAppHaptics.current
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressState = rememberPhysicalPressState()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         label = "expandChevronRotation",
     )
+    val cardShape = RoundedCornerShape(24.dp)
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .physicalPressSurface(
+                    state = pressState,
+                    shape = cardShape,
+                    discColor = MaterialTheme.colorScheme.onSurface,
+                    maxTiltDegrees = 4.5f,
+                    pressedScale = 0.965f,
+                    onPressDown = { haptics?.press() },
+                ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.Button) {
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                        ) {
                             haptics?.click()
                             expanded = !expanded
                         }

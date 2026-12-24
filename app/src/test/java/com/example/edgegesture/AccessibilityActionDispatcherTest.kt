@@ -1,9 +1,11 @@
 package com.example.edgegesture
 
 import android.accessibilityservice.AccessibilityService
+import android.os.SystemClock
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkAll
 import io.mockk.verify
 import org.junit.After
@@ -20,9 +22,11 @@ class AccessibilityActionDispatcherTest {
         mockkObject(HapticEngine)
         mockkObject(DebugLog)
         mockkObject(RuntimeGestureConfig)
+        mockkStatic(SystemClock::class)
         every { DeviceState.canRunGestures(any()) } returns true
         every { HapticEngine.perform(any(), any()) } returns Unit
         every { DebugLog.info(any()) } returns Unit
+        every { SystemClock.uptimeMillis() } returns 1_000L
         every { service.performGlobalAction(any()) } returns true
     }
 

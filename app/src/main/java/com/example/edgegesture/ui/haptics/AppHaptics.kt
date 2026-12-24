@@ -52,6 +52,17 @@ class AppHaptics(
         view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
 
+    fun press() {
+        if (!enabled()) return
+        val constant =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+            } else {
+                HapticFeedbackConstants.CLOCK_TICK
+            }
+        view.performHapticFeedback(constant)
+    }
+
     fun longPress() {
         if (!enabled()) return
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)

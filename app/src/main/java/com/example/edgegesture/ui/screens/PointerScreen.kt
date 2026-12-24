@@ -2,6 +2,8 @@ package com.example.edgegesture.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,15 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,18 +31,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
+import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.t
@@ -56,7 +57,6 @@ private enum class PointerSubPage {
     Appearance,
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PointerPage(
     settings: SettingsState,
@@ -64,7 +64,6 @@ fun PointerPage(
     bottomSpacing: Dp = 24.dp,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = LocalAppHaptics.current
     var subPage by remember {
         mutableStateOf(
             if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
@@ -103,43 +102,24 @@ fun PointerPage(
             item {
                 val options =
                     listOf(
-                        Triple(PointerSubPage.Line, t("直线", "Line"), Icons.Rounded.Tune),
-                        Triple(PointerSubPage.Tracker, t("摇杆", "Tracker"), Icons.Rounded.RadioButtonChecked),
-                        Triple(PointerSubPage.Appearance, t("外观", "Appearance"), Icons.Rounded.Palette),
+                        SegmentedOption(PointerSubPage.Line, t("直线", "Line"), Icons.Rounded.NorthWest),
+                        SegmentedOption(PointerSubPage.Tracker, t("摇杆", "Tracker"), Icons.Rounded.RadioButtonChecked),
+                        SegmentedOption(PointerSubPage.Appearance, t("外观", "Appearance"), Icons.Rounded.Palette),
                     )
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    options.forEachIndexed { index, (page, label, icon) ->
-                        val selected = subPage == page
-                        SegmentedButton(
-                            selected = selected,
-                            onClick = {
-                                if (!selected) {
-                                    haptics?.click()
-                                }
-                                subPage = page
-                                when (page) {
-                                    PointerSubPage.Line ->
-                                        onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_LINE_ARROW))
-                                    PointerSubPage.Tracker ->
-                                        onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_TRACKER_CURSOR))
-                                    PointerSubPage.Appearance -> Unit
-                                }
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                            icon = {
-                                SegmentedButtonDefaults.Icon(
-                                    active = selected,
-                                    inactiveContent = {
-                                        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    },
-                                )
-                            },
-                            label = { Text(label) },
-                        )
-                    }
-                }
+                SlidingSegmentedControl(
+                    options = options,
+                    selectedValue = subPage,
+                    onSelect = { page ->
+                        subPage = page
+                        when (page) {
+                            PointerSubPage.Line ->
+                                onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_LINE_ARROW))
+                            PointerSubPage.Tracker ->
+                                onSettingsChange(settings.copy(pointerControlStyle = GestureConfig.POINTER_STYLE_TRACKER_CURSOR))
+                            PointerSubPage.Appearance -> Unit
+                        }
+                    },
+                )
             }
 
             item {
@@ -160,12 +140,13 @@ private fun LinePointerPage(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
 ) {
-    SettingsSection(t("直线箭头", "Line Arrow"), Icons.Rounded.Tune) {
+    SettingsSection(t("直线箭头", "Line Arrow"), Icons.Rounded.NorthWest) {
         SettingSlider(
             title = t("速度 / 灵敏度", "Speed / Sensitivity"),
             valueText = "${settings.pointerSensitivity}%",
             description = t("线性移动倍率，不随快速滑动额外放大。", "Linear movement multiplier without fast-swipe acceleration."),
             value = settings.pointerSensitivity,
+            defaultValue = GestureConfig.DEFAULT_POINTER_SENSITIVITY,
             range = 40..180,
             onValueChange = { onSettingsChange(settings.copy(pointerSensitivity = it)) },
         )
@@ -175,17 +156,9 @@ private fun LinePointerPage(
             valueText = t("${settings.pointerMaxSpeed}%屏高/秒", "${settings.pointerMaxSpeed}% screen/s"),
             description = t("线性映射倍率上限，越高同样拇指位移会走得越远。", "Linear mapping scale; higher values move farther for the same thumb travel."),
             value = settings.pointerMaxSpeed,
+            defaultValue = GestureConfig.DEFAULT_POINTER_MAX_SPEED,
             range = 40..500,
             onValueChange = { onSettingsChange(settings.copy(pointerMaxSpeed = it)) },
-        )
-        SettingsDivider()
-        SettingSlider(
-            title = t("点击区域", "Touch Area"),
-            valueText = "${settings.pointerTouchAreaDp}dp",
-            description = t("箭头松手点击时的模拟接触面积，最低可调到 1dp。", "Simulated contact area used when releasing the arrow, down to 1dp."),
-            value = settings.pointerTouchAreaDp,
-            range = GestureConfig.POINTER_TOUCH_AREA_MIN_DP..GestureConfig.POINTER_TOUCH_AREA_MAX_DP,
-            onValueChange = { onSettingsChange(settings.copy(pointerTouchAreaDp = it)) },
         )
         SettingsDivider()
         SettingSlider(
@@ -193,6 +166,7 @@ private fun LinePointerPage(
             valueText = "${settings.pointerRadiusDp}dp",
             description = t("指针在这个圆内松手会取消点击。", "Release inside this circle cancels the tap."),
             value = settings.pointerRadiusDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_RADIUS_DP,
             range = 48..320,
             onValueChange = { onSettingsChange(settings.copy(pointerRadiusDp = it)) },
         )
@@ -200,13 +174,24 @@ private fun LinePointerPage(
 
     ExpandableSettingsSection(
         title = t("高级微调", "Advanced Fine-Tuning"),
-        subtitle = t("自动取消、平滑度与边界留白", "Auto-cancel, smoothing & edge margin"),
+        subtitle = t("点击面积、自动取消、平滑度与边界留白", "Touch area, auto-cancel, smoothing & margin"),
     ) {
+        SettingSlider(
+            title = t("点击区域", "Touch Area"),
+            valueText = "${settings.pointerTouchAreaDp}dp",
+            description = t("箭头松手点击时的模拟接触面积，最低可调到 1dp。", "Simulated contact area used when releasing the arrow, down to 1dp."),
+            value = settings.pointerTouchAreaDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_TOUCH_AREA_DP,
+            range = GestureConfig.POINTER_TOUCH_AREA_MIN_DP..GestureConfig.POINTER_TOUCH_AREA_MAX_DP,
+            onValueChange = { onSettingsChange(settings.copy(pointerTouchAreaDp = it)) },
+        )
+        SettingsDivider()
         SettingSlider(
             title = t("自动取消时间", "Auto Cancel Time"),
             valueText = t("${settings.timeoutSeconds}秒", "${settings.timeoutSeconds}s"),
             description = t("定位太久会自动取消，避免指针一直停留。", "Cancels after a long hold so the pointer does not stay on screen."),
             value = settings.timeoutSeconds,
+            defaultValue = GestureConfig.DEFAULT_POINTER_TIMEOUT_MS / 1000,
             range = 2..10,
             onValueChange = { onSettingsChange(settings.copy(pointerTimeoutMs = it * 1000)) },
         )
@@ -216,6 +201,7 @@ private fun LinePointerPage(
             valueText = "${settings.pointerSmoothing}%",
             description = t("越高越稳，越低越跟手。", "Higher is steadier; lower follows faster."),
             value = settings.pointerSmoothing,
+            defaultValue = GestureConfig.DEFAULT_POINTER_SMOOTHING,
             range = 5..90,
             onValueChange = { onSettingsChange(settings.copy(pointerSmoothing = it)) },
         )
@@ -225,6 +211,7 @@ private fun LinePointerPage(
             valueText = "${settings.pointerMarginDp}dp",
             description = t("指针离屏幕边缘的最小距离。", "Minimum distance between the pointer and screen edges."),
             value = settings.pointerMarginDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_MARGIN_DP,
             range = 0..48,
             onValueChange = { onSettingsChange(settings.copy(pointerMarginDp = it)) },
         )
@@ -238,19 +225,11 @@ private fun TrackerPointerPage(
 ) {
     SettingsSection(t("摇杆光标", "Tracker Cursor"), Icons.Rounded.RadioButtonChecked) {
         SettingSlider(
-            title = t("取消圆半径", "Cancel Circle Radius"),
-            valueText = "${settings.pointerRadiusDp}dp",
-            description = t("光标在这个圆内松手会取消点击。", "Release inside this circle cancels the tap."),
-            value = settings.pointerRadiusDp,
-            range = 48..320,
-            onValueChange = { onSettingsChange(settings.copy(pointerRadiusDp = it)) },
-        )
-        SettingsDivider()
-        SettingSlider(
             title = t("摇杆灵敏度", "Tracker Sensitivity"),
             valueText = "${settings.trackerSensitivity}%",
             description = t("摇杆移动到光标移动的比例。", "Ratio between tracker movement and cursor movement."),
             value = settings.trackerSensitivity,
+            defaultValue = GestureConfig.DEFAULT_TRACKER_SENSITIVITY,
             range = 40..220,
             onValueChange = { onSettingsChange(settings.copy(trackerSensitivity = it)) },
         )
@@ -260,15 +239,32 @@ private fun TrackerPointerPage(
             valueText = t("${settings.trackerMaxSpeed}%屏高/秒", "${settings.trackerMaxSpeed}% screen/s"),
             description = t("限制摇杆模式的光标速度。", "Limits cursor speed in tracker mode."),
             value = settings.trackerMaxSpeed,
+            defaultValue = GestureConfig.DEFAULT_TRACKER_MAX_SPEED,
             range = 40..500,
             onValueChange = { onSettingsChange(settings.copy(trackerMaxSpeed = it)) },
         )
         SettingsDivider()
         SettingSlider(
+            title = t("取消圆半径", "Cancel Circle Radius"),
+            valueText = "${settings.pointerRadiusDp}dp",
+            description = t("光标在这个圆内松手会取消点击。", "Release inside this circle cancels the tap."),
+            value = settings.pointerRadiusDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_RADIUS_DP,
+            range = 48..320,
+            onValueChange = { onSettingsChange(settings.copy(pointerRadiusDp = it)) },
+        )
+    }
+
+    ExpandableSettingsSection(
+        title = t("高级微调", "Advanced Fine-Tuning"),
+        subtitle = t("光标尺寸、圆球大小与平滑度", "Cursor size, ball size & smoothing"),
+    ) {
+        SettingSlider(
             title = t("光标圆大小", "Cursor Size"),
             valueText = "${settings.trackerCursorDp}dp",
             description = t("松手点击光标圆中心。", "Release taps the center of the cursor circle."),
             value = settings.trackerCursorDp,
+            defaultValue = GestureConfig.DEFAULT_TRACKER_CURSOR_DP,
             range = 8..56,
             onValueChange = { onSettingsChange(settings.copy(trackerCursorDp = it)) },
         )
@@ -278,6 +274,7 @@ private fun TrackerPointerPage(
             valueText = "${settings.trackerBallDp}dp",
             description = t("手指附近显示的摇杆中心点。", "Size of the tracker center shown near your finger."),
             value = settings.trackerBallDp,
+            defaultValue = GestureConfig.DEFAULT_TRACKER_BALL_DP,
             range = 4..32,
             onValueChange = { onSettingsChange(settings.copy(trackerBallDp = it)) },
         )
@@ -287,6 +284,7 @@ private fun TrackerPointerPage(
             valueText = "${settings.trackerSmoothing}%",
             description = t("越高越稳，越低越跟手。", "Higher is steadier; lower follows faster."),
             value = settings.trackerSmoothing,
+            defaultValue = GestureConfig.DEFAULT_TRACKER_SMOOTHING,
             range = 5..90,
             onValueChange = { onSettingsChange(settings.copy(trackerSmoothing = it)) },
         )
@@ -298,23 +296,36 @@ private fun AppearancePage(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
 ) {
-    SettingsSection(t("取消圆", "Cancel Circle"), Icons.Rounded.Palette) {
+    val haptics = LocalAppHaptics.current
+    val presetColors =
+        remember {
+            listOf(
+                Triple(46, 125, 50),
+                Triple(0, 172, 193),
+                Triple(30, 136, 229),
+                Triple(251, 140, 0),
+                Triple(229, 57, 53),
+                Triple(142, 36, 170),
+            )
+        }
+
+    SettingsSection(t("尺寸与透明度", "Size & Opacity"), Icons.Rounded.Palette) {
         SettingSlider(
             title = t("取消圆透明度", "Cancel Circle Opacity"),
             valueText = settings.pointerControlAlpha.toString(),
             description = t("调到 0 就隐藏取消圆。", "Set to 0 to hide the cancel circle."),
             value = settings.pointerControlAlpha,
+            defaultValue = GestureConfig.DEFAULT_POINTER_CONTROL_ALPHA,
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerControlAlpha = it)) },
         )
-    }
-
-    SettingsSection(t("外观", "Appearance"), Icons.Rounded.Palette) {
+        SettingsDivider()
         SettingSlider(
             title = t("箭头大小", "Arrow Size"),
             valueText = "${settings.pointerArrowDp}dp",
             description = t("只影响直线箭头模式。", "Only affects line arrow mode."),
             value = settings.pointerArrowDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_ARROW_DP,
             range = 8..36,
             onValueChange = { onSettingsChange(settings.copy(pointerArrowDp = it)) },
         )
@@ -324,6 +335,7 @@ private fun AppearancePage(
             valueText = "${settings.pointerLineDp}dp",
             description = t("只影响直线箭头和摇杆中心点描边。", "Only affects the line arrow and tracker center outline."),
             value = settings.pointerLineDp,
+            defaultValue = GestureConfig.DEFAULT_POINTER_LINE_DP,
             range = 1..8,
             onValueChange = { onSettingsChange(settings.copy(pointerLineDp = it)) },
         )
@@ -332,11 +344,60 @@ private fun AppearancePage(
     SettingsSection(t("颜色", "Color"), Icons.Rounded.Palette) {
         ColorSwatch(settings.pointerColor)
         SettingsDivider()
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            presetColors.forEach { (r, g, b) ->
+                val selected =
+                    settings.pointerColorRed == r &&
+                        settings.pointerColorGreen == g &&
+                        settings.pointerColorBlue == b
+                val swatchColor = Color(r, g, b)
+                Box(
+                    modifier =
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (selected) 2.5.dp else 0.dp,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                shape = CircleShape,
+                            )
+                            .padding(if (selected) 3.dp else 0.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor, CircleShape)
+                            .clickable(role = Role.Button) {
+                                if (!selected) {
+                                    haptics?.click()
+                                    onSettingsChange(
+                                        settings.copy(
+                                            pointerColorRed = r,
+                                            pointerColorGreen = g,
+                                            pointerColorBlue = b,
+                                        ),
+                                    )
+                                }
+                            },
+                )
+            }
+        }
+    }
+
+    ExpandableSettingsSection(
+        title = t("自定义 RGB 调色", "Custom RGB"),
+        subtitle = "R ${settings.pointerColorRed} · G ${settings.pointerColorGreen} · B ${settings.pointerColorBlue}",
+    ) {
         SettingSlider(
             title = t("红色", "Red"),
             valueText = settings.pointerColorRed.toString(),
             description = null,
             value = settings.pointerColorRed,
+            defaultValue = GestureConfig.DEFAULT_POINTER_COLOR_RED,
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerColorRed = it)) },
         )
@@ -346,6 +407,7 @@ private fun AppearancePage(
             valueText = settings.pointerColorGreen.toString(),
             description = null,
             value = settings.pointerColorGreen,
+            defaultValue = GestureConfig.DEFAULT_POINTER_COLOR_GREEN,
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerColorGreen = it)) },
         )
@@ -355,6 +417,7 @@ private fun AppearancePage(
             valueText = settings.pointerColorBlue.toString(),
             description = null,
             value = settings.pointerColorBlue,
+            defaultValue = GestureConfig.DEFAULT_POINTER_COLOR_BLUE,
             range = 0..255,
             onValueChange = { onSettingsChange(settings.copy(pointerColorBlue = it)) },
         )

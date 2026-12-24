@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +31,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
+import com.example.edgegesture.ui.components.IconCueStyle
+import com.example.edgegesture.ui.components.SquishSwitch
+import com.example.edgegesture.ui.components.dampedIconCue
+import com.example.edgegesture.ui.components.physicalPressSurface
+import com.example.edgegesture.ui.components.rememberPhysicalPressState
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.t
@@ -124,8 +128,12 @@ fun HeroGestureCard(
             else -> t("已暂停 · 轻点开关恢复", "Paused · Tap switch to resume")
         }
 
+    val heroShape = RoundedCornerShape(28.dp)
+    val heroInteractionSource = remember { MutableInteractionSource() }
+    val heroPressState = rememberPhysicalPressState()
+
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = heroShape,
         colors =
             CardDefaults.cardColors(
                 containerColor = containerColor,
@@ -134,6 +142,14 @@ fun HeroGestureCard(
         modifier =
             modifier
                 .fillMaxWidth()
+                .physicalPressSurface(
+                    state = heroPressState,
+                    shape = heroShape,
+                    discColor = contentColor,
+                    maxTiltDegrees = 5.0f,
+                    pressedScale = 0.96f,
+                    onPressDown = { haptics?.press() },
+                )
                 .animateContentSize(animationSpec = spring(dampingRatio = 0.85f)),
     ) {
         Row(
@@ -142,6 +158,8 @@ fun HeroGestureCard(
                     .fillMaxWidth()
                     .toggleable(
                         value = settings.enabled,
+                        interactionSource = heroInteractionSource,
+                        indication = null,
                         role = Role.Switch,
                         onValueChange = { next ->
                             haptics?.toggle(next)
@@ -198,21 +216,9 @@ fun HeroGestureCard(
                     )
                 }
 
-                Switch(
+                SquishSwitch(
                     checked = settings.enabled,
                     onCheckedChange = null,
-                    thumbContent =
-                        if (settings.enabled) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                                )
-                            }
-                        } else {
-                            null
-                        },
                 )
             }
 
@@ -491,12 +497,31 @@ private fun EngineOptionChip(
         label = "engineOptionSub",
     )
 
+    val haptics = LocalAppHaptics.current
+    val chipShape = RoundedCornerShape(20.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressState = rememberPhysicalPressState()
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = chipShape,
         color = bgColor,
         contentColor = fgColor,
         modifier =
-            modifier.clickable(role = Role.Button, onClick = onClick),
+            modifier
+                .physicalPressSurface(
+                    state = pressState,
+                    shape = chipShape,
+                    discColor = fgColor,
+                    maxTiltDegrees = 7.5f,
+                    pressedScale = 0.945f,
+                    onPressDown = { haptics?.press() },
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
     ) {
         Row(
             modifier =
@@ -509,7 +534,10 @@ private fun EngineOptionChip(
             Icon(
                 imageVector = if (selected) Icons.Rounded.Check else icon,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .dampedIconCue(active = selected, style = IconCueStyle.BoltPop),
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -552,14 +580,29 @@ fun BentoTile(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalAppHaptics.current
+    val tileShape = RoundedCornerShape(24.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressState = rememberPhysicalPressState()
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = tileShape,
         color = containerColor,
         contentColor = contentColor,
         modifier =
             modifier
                 .heightIn(min = 122.dp)
-                .clickable(role = Role.Button) {
+                .physicalPressSurface(
+                    state = pressState,
+                    shape = tileShape,
+                    discColor = contentColor,
+                    maxTiltDegrees = 7.0f,
+                    pressedScale = 0.945f,
+                    onPressDown = { haptics?.press() },
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                ) {
                     haptics?.click()
                     onClick()
                 },

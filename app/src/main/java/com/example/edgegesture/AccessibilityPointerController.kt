@@ -6,9 +6,11 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ComposeShader
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.Gravity
@@ -471,13 +473,10 @@ class AccessibilityPointerController(
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
             }
-        private val pillPaint =
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-            }
         private val mistRect = RectF()
-        private val pillRect = RectF()
-        private var cachedMistShader: LinearGradient? = null
+        private var cachedMistShader: Shader? = null
+        private var cachedMistLeft = -1f
+        private var cachedMistRight = -1f
         private var cachedMistBottom = -1f
         private var cachedMistColor = 0
 
@@ -532,48 +531,53 @@ class AccessibilityPointerController(
             val r = Color.red(baseColor)
             val g = Color.green(baseColor)
             val b = Color.blue(baseColor)
-            if (cachedMistShader == null || cachedMistBottom != bottom || cachedMistColor != baseColor) {
+            if (
+                cachedMistShader == null ||
+                cachedMistLeft != left ||
+                cachedMistRight != right ||
+                cachedMistBottom != bottom ||
+                cachedMistColor != baseColor
+            ) {
+                cachedMistLeft = left
+                cachedMistRight = right
                 cachedMistBottom = bottom
                 cachedMistColor = baseColor
-                cachedMistShader =
+                val verticalMist =
                     LinearGradient(
                         0f,
                         0f,
                         0f,
                         bottom,
                         intArrayOf(
-                            Color.argb(118, r, g, b),
-                            Color.argb(42, r, g, b),
+                            Color.argb(124, r, g, b),
+                            Color.argb(44, r, g, b),
                             Color.argb(0, r, g, b),
                         ),
                         floatArrayOf(0f, 0.55f, 1f),
                         Shader.TileMode.CLAMP,
                     )
+                val horizontalFeather =
+                    LinearGradient(
+                        left,
+                        0f,
+                        right,
+                        0f,
+                        intArrayOf(
+                            0x00FFFFFF,
+                            0xFFFFFFFF.toInt(),
+                            0xFFFFFFFF.toInt(),
+                            0x00FFFFFF,
+                        ),
+                        floatArrayOf(0f, 0.18f, 0.82f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                cachedMistShader = ComposeShader(verticalMist, horizontalFeather, PorterDuff.Mode.DST_IN)
             }
             val alphaScale = overlayAlpha.coerceIn(0f, 1f)
-            val corner = 18f * density
-            mistRect.set(left, -corner, right, bottom)
+            mistRect.set(left, 0f, right, bottom)
             mistPaint.shader = cachedMistShader
             mistPaint.alpha = (255 * eased * alphaScale).toInt().coerceIn(0, 255)
-            canvas.drawRoundRect(mistRect, corner, corner, mistPaint)
-
-            if (eased > 0.35f) {
-                val pillVisibility = ((eased - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                val pillWidth = minOf((right - left) * 0.26f, 42f * density).coerceAtLeast(18f * density)
-                val pillHeight = 3.5f * density
-                val pillCenterX = (left + right) * 0.5f
-                val pillCenterY = (bottom * 0.42f).coerceIn(8f * density, (bottom - 6f * density).coerceAtLeast(8f * density))
-                pillRect.set(
-                    pillCenterX - pillWidth * 0.5f,
-                    pillCenterY - pillHeight * 0.5f,
-                    pillCenterX + pillWidth * 0.5f,
-                    pillCenterY + pillHeight * 0.5f,
-                )
-                val ready = progress >= 0.88f
-                val pillAlpha = ((if (ready) 220f else 155f) * pillVisibility * alphaScale).toInt().coerceIn(0, 235)
-                pillPaint.color = if (ready) Color.argb(pillAlpha, 255, 255, 255) else Color.argb(pillAlpha, r, g, b)
-                canvas.drawRoundRect(pillRect, pillHeight * 0.5f, pillHeight * 0.5f, pillPaint)
-            }
+            canvas.drawRect(mistRect, mistPaint)
         }
 
         private fun drawLinePointer(

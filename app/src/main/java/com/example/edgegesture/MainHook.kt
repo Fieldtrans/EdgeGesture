@@ -71,16 +71,31 @@ class MainHook : IXposedHookLoadPackage {
                     x: Float,
                     y: Float,
                 ) {
-                    GestureActionDispatcher.perform(
-                        context = context,
-                        edge = edge,
-                        zone = zone,
-                        gesture = gesture,
-                        startX = startX,
-                        startY = startY,
-                        x = x,
-                        y = y,
-                    )
+                    if (gesture == "double_click" || RuntimeGestureConfig.actionFor(edge, gesture) == GestureConfig.ACTION_RECENTS) {
+                        mainHandler.post {
+                            GestureActionDispatcher.perform(
+                                context = context,
+                                edge = edge,
+                                zone = zone,
+                                gesture = gesture,
+                                startX = startX,
+                                startY = startY,
+                                x = x,
+                                y = y,
+                            )
+                        }
+                    } else {
+                        GestureActionDispatcher.perform(
+                            context = context,
+                            edge = edge,
+                            zone = zone,
+                            gesture = gesture,
+                            startX = startX,
+                            startY = startY,
+                            x = x,
+                            y = y,
+                        )
+                    }
                 }
             },
         )

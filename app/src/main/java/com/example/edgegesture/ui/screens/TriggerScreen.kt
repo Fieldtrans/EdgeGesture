@@ -45,12 +45,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
+import com.example.edgegesture.ui.components.ExpandableSettingsSection
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
@@ -93,6 +95,7 @@ fun TriggerPage(
                                 "Wider is easier to trigger, but closer to the system back gesture area.",
                             ),
                         value = settings.edgeWidthDp,
+                        defaultValue = GestureConfig.DEFAULT_EDGE_WIDTH_DP,
                         range = GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP..GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_DP,
                         onValueChange = { onSettingsChange(settings.copy(edgeWidthDp = it)) },
                     )
@@ -102,6 +105,7 @@ fun TriggerPage(
                         valueText = "${settings.swipeDistanceDp}dp",
                         description = t("距离越大，越不容易误触。", "A longer distance reduces accidental triggers."),
                         value = settings.swipeDistanceDp,
+                        defaultValue = GestureConfig.DEFAULT_SWIPE_DISTANCE_DP,
                         range = 40..180,
                         onValueChange = { onSettingsChange(settings.copy(swipeDistanceDp = it)) },
                     )
@@ -111,6 +115,7 @@ fun TriggerPage(
                         valueText = "±${settings.swipeAngleDegrees}°",
                         description = t("越小越严格，越不容易和横向侧滑混淆。", "Smaller values are stricter and reduce horizontal gesture conflicts."),
                         value = settings.swipeAngleDegrees,
+                        defaultValue = GestureConfig.DEFAULT_SWIPE_ANGLE_DEGREES,
                         range = 5..85,
                         onValueChange = { onSettingsChange(settings.copy(swipeAngleDegrees = it)) },
                     )
@@ -158,7 +163,20 @@ fun TriggerPage(
                             }
                         }
                     }
-                    SettingsDivider()
+                }
+            }
+
+            item {
+                ExpandableSettingsSection(
+                    title = t("顶部热区范围微调", "Top Hotspot Bounds"),
+                    subtitle =
+                        t(
+                            "起点 ${settings.notificationHotspotStartPercent}% · 终点 ${settings.notificationHotspotEndPercent}% · " +
+                                "高度 ${settings.notificationTopEdgeDp}dp",
+                            "${settings.notificationHotspotStartPercent}%–${settings.notificationHotspotEndPercent}% · " +
+                                "${settings.notificationTopEdgeDp}dp",
+                        ),
+                ) {
                     SettingSlider(
                         title = t("顶部热区起点", "Top Hotspot Start"),
                         valueText = "${settings.notificationHotspotStartPercent}%",
@@ -168,6 +186,7 @@ fun TriggerPage(
                                 "Measured from the left edge; the hotspot remains attached to the top edge.",
                             ),
                         value = settings.notificationHotspotStartPercent,
+                        defaultValue = GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
                         range = GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT..GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
                         onValueChange = {
                             val nextStart = minOf(it, settings.notificationHotspotEndPercent)
@@ -186,6 +205,7 @@ fun TriggerPage(
                         valueText = "${settings.notificationHotspotEndPercent}%",
                         description = t("终点减去起点就是热区横向长度。", "The end minus the start is the hotspot width."),
                         value = settings.notificationHotspotEndPercent,
+                        defaultValue = GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
                         range = GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT..GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
                         onValueChange = {
                             val nextStart = minOf(settings.notificationHotspotStartPercent, it)
@@ -209,6 +229,7 @@ fun TriggerPage(
                                     "and is no longer shifted below the camera area.",
                             ),
                         value = settings.notificationTopEdgeDp,
+                        defaultValue = GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP,
                         range = GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP..GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP,
                         onValueChange = { onSettingsChange(settings.copy(notificationTopEdgeDp = it)) },
                     )
@@ -297,23 +318,29 @@ fun LiveTriggerPreview(
             topLeft = Offset(size.width - systemGap - mistEdgeWidth, top),
             size = Size(mistEdgeWidth, activeHeight),
         )
-        // Top feathered mist hotspot
-        drawRoundRect(
-            brush =
-                Brush.verticalGradient(
-                    colors =
-                        listOf(
-                            color.copy(alpha = 0.30f),
-                            color.copy(alpha = 0.10f),
-                            Color.Transparent,
-                        ),
-                    startY = topHotspotTop,
-                    endY = topHotspotTop + topEdgeHeight,
-                ),
-            topLeft = Offset(topHotspotLeft, topHotspotTop),
-            size = Size(topHotspotWidth, topEdgeHeight),
-            cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
-        )
+        // Top borderless feathered mist hotspot
+        val rx = (topHotspotWidth * 0.5f).coerceAtLeast(1f)
+        val ry = topEdgeHeight.coerceAtLeast(1f)
+        withTransform({
+            translate(left = topHotspotLeft + rx, top = topHotspotTop)
+            scale(scaleX = 1f, scaleY = (ry / rx).coerceAtLeast(0.01f), pivot = Offset.Zero)
+        }) {
+            drawCircle(
+                brush =
+                    Brush.radialGradient(
+                        colorStops =
+                            arrayOf(
+                                0f to color.copy(alpha = 0.34f),
+                                0.58f to color.copy(alpha = 0.14f),
+                                1f to Color.Transparent,
+                            ),
+                        center = Offset.Zero,
+                        radius = rx,
+                    ),
+                radius = rx,
+                center = Offset.Zero,
+            )
+        }
     }
 }
 
@@ -520,21 +547,28 @@ fun EdgeRangePreview(
                             cornerRadius = phoneCorner,
                         )
                         clipPath(phonePath) {
-                            drawRect(
-                                brush =
-                                    Brush.verticalGradient(
-                                        colors =
-                                            listOf(
-                                                edgeColor.copy(alpha = pulseAlpha),
-                                                edgeColor.copy(alpha = pulseAlpha * 0.35f),
-                                                Color.Transparent,
-                                            ),
-                                        startY = top,
-                                        endY = top + hotspotHeight,
-                                    ),
-                                topLeft = Offset(hotspotLeft, top),
-                                size = Size(hotspotWidth, hotspotHeight),
-                            )
+                            val rx = (hotspotWidth * 0.5f).coerceAtLeast(1f)
+                            val ry = hotspotHeight.coerceAtLeast(1f)
+                            withTransform({
+                                translate(left = hotspotLeft + rx, top = top)
+                                scale(scaleX = 1f, scaleY = (ry / rx).coerceAtLeast(0.01f), pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush =
+                                        Brush.radialGradient(
+                                            colorStops =
+                                                arrayOf(
+                                                    0f to edgeColor.copy(alpha = pulseAlpha),
+                                                    0.58f to edgeColor.copy(alpha = pulseAlpha * 0.38f),
+                                                    1f to Color.Transparent,
+                                                ),
+                                            center = Offset.Zero,
+                                            radius = rx,
+                                        ),
+                                    radius = rx,
+                                    center = Offset.Zero,
+                                )
+                            }
                         }
                         drawRoundRect(
                             color = borderColor,

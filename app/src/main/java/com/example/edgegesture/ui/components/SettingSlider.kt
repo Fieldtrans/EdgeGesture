@@ -1,12 +1,29 @@
 package com.example.edgegesture.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -15,19 +32,34 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * Material 3 Expressive thick pill slider row with tabular numeric readout and tactile ticks.
+ * Material 3 Expressive thick pill slider row with tabular numeric readout, tactile ticks,
+ * directional value transitions, and long-press spring reset to [defaultValue] on both header and track.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun SettingSlider(
     title: String,
@@ -37,9 +69,66 @@ fun SettingSlider(
     range: IntRange,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    defaultValue: Int? = null,
 ) {
     val haptics = LocalAppHaptics.current
+    val scope = rememberCoroutineScope()
     val interactionSource = remember { MutableInteractionSource() }
+    val clampedValue = value.coerceIn(range.first, range.last)
+    val clampedDefault = defaultValue?.coerceIn(range.first, range.last)
+    val isModified = clampedDefault != null && clampedValue != clampedDefault
+    val latestValue by rememberUpdatedState(clampedValue)
+    val latestDefault by rememberUpdatedState(clampedDefault)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+
+    val displayValue = remember { Animatable(clampedValue.toFloat()) }
+    var isResetting by remember { mutableStateOf(false) }
+    var resetJob by remember { mutableStateOf<Job?>(null) }
+    val shakeOffset = remember { Animatable(0f) }
+
+    LaunchedEffect(clampedValue) {
+        if (!isResetting) {
+            displayValue.snapTo(clampedValue.toFloat())
+        }
+    }
+
+    fun triggerReset(fromValue: Float) {
+        val targetDefault = latestDefault ?: return
+        if (latestValue == targetDefault) {
+            haptics?.reject()
+            scope.launch {
+                shakeOffset.snapTo(0f)
+                shakeOffset.animateTo(7f, tween(45))
+                shakeOffset.animateTo(-6f, tween(55))
+                shakeOffset.animateTo(4f, tween(45))
+                shakeOffset.animateTo(0f, tween(45))
+            }
+            return
+        }
+        haptics?.longPress()
+        resetJob?.cancel()
+        isResetting = true
+        resetJob =
+            scope.launch {
+                try {
+                    displayValue.snapTo(fromValue)
+                    latestOnValueChange(targetDefault)
+                    displayValue.animateTo(
+                        targetValue = targetDefault.toFloat(),
+                        animationSpec =
+                            spring(
+                                dampingRatio = 0.58f,
+                                stiffness = 210f,
+                            ),
+                    )
+                    haptics?.confirm()
+                } finally {
+                    isResetting = false
+                    resetJob = null
+                }
+            }
+    }
+
     val sliderColors =
         SliderDefaults.colors(
             thumbColor = MaterialTheme.colorScheme.primary,
@@ -54,46 +143,119 @@ fun SettingSlider(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                        onLongClick =
+                            if (clampedDefault != null) {
+                                { triggerReset(displayValue.value) }
+                            } else {
+                                null
+                            },
+                    ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                contentColor = MaterialTheme.colorScheme.primary,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = valueText,
-                    style =
-                        MaterialTheme.typography.labelLarge.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier.graphicsLayer {
+                            translationX = shakeOffset.value
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (isModified) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(5.dp)
+                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                            )
+                        }
+                        AnimatedContent(
+                            targetState = clampedValue to valueText,
+                            transitionSpec = {
+                                when {
+                                    targetState.first > initialState.first -> {
+                                        (
+                                            slideInVertically(animationSpec = tween(220)) { it } +
+                                                fadeIn(animationSpec = tween(180))
+                                        ) togetherWith (
+                                            slideOutVertically(animationSpec = tween(220)) { -it } +
+                                                fadeOut(animationSpec = tween(150))
+                                        )
+                                    }
+
+                                    targetState.first < initialState.first -> {
+                                        (
+                                            slideInVertically(animationSpec = tween(220)) { -it } +
+                                                fadeIn(animationSpec = tween(180))
+                                        ) togetherWith (
+                                            slideOutVertically(animationSpec = tween(220)) { it } +
+                                                fadeOut(animationSpec = tween(150))
+                                        )
+                                    }
+
+                                    else -> {
+                                        fadeIn(animationSpec = tween(120)) togetherWith fadeOut(animationSpec = tween(100))
+                                    }
+                                }
+                            },
+                            label = "sliderValueReadoutTransition",
+                        ) { (_, text) ->
+                            Text(
+                                text = text,
+                                style =
+                                    MaterialTheme.typography.labelLarge.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        if (description != null) {
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         Slider(
-            value = value.coerceIn(range.first, range.last).toFloat(),
+            value = displayValue.value.coerceIn(range.first.toFloat(), range.last.toFloat()),
             onValueChange = { next ->
-                val rounded = next.roundToInt().coerceIn(range.first, range.last)
-                if (rounded != value) {
+                resetJob?.cancel()
+                resetJob = null
+                isResetting = false
+                val clamped = next.coerceIn(range.first.toFloat(), range.last.toFloat())
+                scope.launch { displayValue.snapTo(clamped) }
+                val rounded = clamped.roundToInt().coerceIn(range.first, range.last)
+                if (rounded != clampedValue) {
                     haptics?.sliderTick()
                     onValueChange(rounded)
                 }
@@ -121,7 +283,42 @@ fun SettingSlider(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
+                    .padding(top = 2.dp)
+                    .pointerInput(clampedDefault) {
+                        if (clampedDefault == null) return@pointerInput
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val downPos = down.position
+                            val startValue = displayValue.value
+                            var longPressTriggered = false
+                            val holdJob =
+                                scope.launch {
+                                    delay(LONG_PRESS_RESET_MS)
+                                    longPressTriggered = true
+                                    triggerReset(startValue)
+                                }
+
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (longPressTriggered) {
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    continue
+                                }
+                                if (!change.pressed) break
+                                val dx = change.position.x - downPos.x
+                                val dy = change.position.y - downPos.y
+                                if (hypot(dx, dy) > touchSlop) {
+                                    holdJob.cancel()
+                                }
+                            }
+                            holdJob.cancel()
+                        }
+                    },
         )
     }
 }
+
+private const val LONG_PRESS_RESET_MS = 450L

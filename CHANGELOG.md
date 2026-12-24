@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1 - 2026-12-24
+
+- Added physical card press motion (`PhysicalPressMotion`) with 0ms press haptics, continuous finger-follow 3D tilt, and a single expanding circular disc (fixing `DOWN` event cancellation inside `clickable`/`toggleable` cards).
+- Added long-press-to-default elastic spring reset and directional low↔high numeric readout animations across all 26 settings sliders (`SettingSlider`).
+- Added native Compose micro-interactions: `GlideSelect` / `GlideActionMenu`, `SquishSwitch`, `BellToggle` with semantic damped icon cues (`dampedIconCue`), and `SlidingSegmentedControl` replacing segmented button rows.
+- Replaced `MediumTopAppBar` with pinned Material 3 `TopAppBar` featuring animated destination icon badges, folded secondary settings into expandable cards, and made pointer icons switch dynamically between Line Arrow (`NorthWest`) and Tracker (`RadioButtonChecked`).
+- Adapted the Automation secondary screen UI across all engine, schedule, and step toggle states (including warning states and task-list quick switches) and fixed disabled switch double-alpha in `SettingSwitch`.
+- Refined the top notification trigger overlay to a borderless feathered mist (removed the white pull-pill and hard rounded-box corners) across LSPosed overlay, Accessibility overlay, and Trigger previews.
+- Fixed edge double-tap Recents detection across vertical zone boundaries, extended the second-tap hold window, added a 350ms anti-bounce cooldown, and moved `toggleRecentApps` IPC off the `IInputFilter` thread.
+
 ## 1.4.0 - 2026-12-24
 
 - Redesigned the app with a Material 3 Expressive Bento Dashboard (no bottom navigation bar), M3 Shared-Axis page transitions, a dual-engine status/switch card (LSPosed vs Accessibility), and feathered mist trigger previews.
