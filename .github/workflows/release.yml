@@ -1,0 +1,102 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, sign, and publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode release keystore
+        shell: bash
+        env:
+          EDGEGESTURE_KEYSTORE_BASE64: ${{ secrets.EDGEGESTURE_KEYSTORE_BASE64 }}
+          EDGEGESTURE_STORE_PASSWORD: ${{ secrets.EDGEGESTURE_STORE_PASSWORD }}
+          EDGEGESTURE_KEY_ALIAS: ${{ secrets.EDGEGESTURE_KEY_ALIAS }}
+          EDGEGESTURE_KEY_PASSWORD: ${{ secrets.EDGEGESTURE_KEY_PASSWORD }}
+        run: |
+          for var in EDGEGESTURE_KEYSTORE_BASE64 EDGEGESTURE_STORE_PASSWORD EDGEGESTURE_KEY_ALIAS EDGEGESTURE_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required GitHub secret: $var"
+              exit 1
+            fi
+          done
+          mkdir -p release-signing
+          printf '%s' "$EDGEGESTURE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > release-signing/edgegesture-release.jks
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Verify and build signed release APK
+        env:
+          EDGEGESTURE_STORE_FILE: release-signing/edgegesture-release.jks
+          EDGEGESTURE_STORE_PASSWORD: ${{ secrets.EDGEGESTURE_STORE_PASSWORD }}
+          EDGEGESTURE_KEY_ALIAS: ${{ secrets.EDGEGESTURE_KEY_ALIAS }}
+          EDGEGESTURE_KEY_PASSWORD: ${{ secrets.EDGEGESTURE_KEY_PASSWORD }}
+        run: ./gradlew :app:ktlintCheck :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify APK signature and checksum
+        id: apk
+        shell: bash
+        run: |
+          APK_PATH="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::Release APK not found"
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_PATH"
+          SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          FILE_NAME="$(basename "$APK_PATH")"
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "name=$FILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          APK_NAME: ${{ steps.apk.outputs.name }}
+          APK_SHA256: ${{ steps.apk.outputs.sha256 }}
+        run: |
+          EXTRA_NOTES=$(printf '## Verification\n\n- File: `%s`\n- SHA-256: `%s`\n- Note: LSPosed users should reboot once after updating so `system_server` loads the new hook code.' "$APK_NAME" "$APK_SHA256")
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$APK_PATH" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$APK_PATH" \
+              --title "EdgeGesture $GITHUB_REF_NAME" \
+              --generate-notes \
+              --notes "$EXTRA_NOTES"
+          fi
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f release-signing/edgegesture-release.jks
