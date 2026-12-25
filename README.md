@@ -19,15 +19,17 @@ EdgeGesture 是一个单手边缘手势工具，用来解决大屏手机单手�
 
 ## 功能亮点
 
-- 从边缘上划，触发单手点击、返回、主页或最近任务。
-- 边缘双击可触发最近任务。
+- 从边缘上划或双击触发丰富系统动作：单手点击、返回、主页、最近任务、切换上一个应用、下拉通知栏、快捷设置、截图、锁屏、分屏、打开自动化页或直接运行指定自动化任务。
+- 支持左右边缘独立垂直触发范围，并可选开启每条边缘「上 / 中 / 下」三段独立动作。
 - 支持免 Root 无障碍模式，也支持 Root + LSPosed 增强模式。
-- 直线箭头模式：松手后点击箭头尖的位置。
-- Tracker + Cursor 摇杆光标模式。
+- 直线箭头模式与 Tracker + Cursor 摇杆光标模式，均支持悬停蓄力长按与远程拖拽/滑动（可切换关闭 / 仅长按 / 长按+拖拽，并可调蓄力时长）。
+- 场景防误触与快捷开关：横屏自动暂停、按应用配置黑名单，并提供系统控制中心快捷设置磁贴（Quick Settings Tile）。
+- 自动化增强：支持按星期几定时（每天 / 工作日 / 周末 / 自定义）、锁屏解锁后 5 秒可跳过补跑倒计时，以及单任务 JSON 导入/导出/剪贴板分享。
+- 完整中英双语界面：应用内可切换「跟随系统 / 简体中文 / English」，并支持 Android 13+ 应用级语言设置。
 - 双击等待时间可调，方便在点击穿透速度和双击识别稳定性之间取舍。
 - 可调触发区域、控制圆、指针速度、平滑度、颜色、取消时间和取消距离。
-- 支持顶部触发通知栏下拉，并带轻量预动画。
-- 支持配置导入和导出。
+- 支持顶部触发通知栏下拉，并带轻量无框羽化预动画。
+- 支持全局配置导入和导出。
 
 ## 使用要求
 
@@ -73,16 +75,22 @@ EdgeGesture 是一个单手边缘手势工具，用来解决大屏手机单手�
 Release APK 输出位置：
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.4.1.apk
+app/build/outputs/apk/release/EdgeGesture-v1.4.2.apk
 ```
 
 开发者请参考 [文档目录](docs/README.md)。
 
 ## 当前状态
 
-`v1.4.1` 在 `v1.4.0` Bento 仪表盘与双引擎架构基础上，补齐了物理卡片按压跟随、`GlideSelect` / `SquishSwitch` / `BellToggle` / `SlidingSegmentedControl` 微交互、滑块长按弹性复位、自动化二级页开关状态适配、顶部无框羽化雾气，以及边缘双击切后台防误触与异步 IPC 修复。自动化功能的使用方法与限制见 [自动化指南](docs/AUTOMATION.zh-CN.md)。
+`v1.4.2` 在 `v1.4.1` Bento 仪表盘、物理卡片微交互与双引擎架构基础上，补齐了以下核心能力：
 
-当前版本：`1.4.1`。
+- **单手指针进阶操作**：直线箭头与 Tracker + Cursor 模式均支持悬停蓄力长按与锁定起点后的远程拖拽/滑动（含蓄力进度环与轨迹箭头提示）。
+- **场景防误触与快捷磁贴**：新增横屏自动暂停、可搜索的应用黑名单，以及系统控制中心快捷设置磁贴（Android 13+ 支持一键请求添加）。
+- **扩展系统动作与分区触发**：动作扩展至返回、主页、最近任务、上一个应用、通知栏、快捷设置、截图、锁屏、分屏、打开自动化与运行指定自动化任务；支持左右独立垂直触发区间与可选「上 / 中 / 下」三段独立动作。
+- **自动化调度与分享**：支持星期掩码定时（每天 / 工作日 / 周末 / 自定义）、锁屏错过后解锁 5 秒倒计时补跑（可点击跳过），以及单任务 JSON 导入/导出/剪贴板分享；使用方法与限制见 [自动化指南](docs/AUTOMATION.zh-CN.md)。
+- **双语支持**：全面支持简体中文与 English（应用内「跟随系统 / 简体中文 / English」切换，兼容 Android 13+ 应用级语言）。
+
+当前版本：`1.4.2`。
 
 详见 [更新日志](CHANGELOG.md) 和 [文档目录](docs/README.md)。
 
@@ -100,15 +108,17 @@ One-handed edge gestures for large phones. EdgeGesture helps you tap hard-to-rea
 
 ## Highlights
 
-- Edge swipe up can trigger one-hand tap, Back, Home, or Recents.
-- Edge double tap can trigger Recents.
+- Edge swipe up and double tap support expanded actions: One-hand Tap, Back, Home, Recents, Last App, Notification Shade, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation, or Run a specific Automation Task.
+- Independent Left/Right vertical trigger ranges with optional Top / Mid / Bottom 3-zone actions per edge.
 - Supports no-root Accessibility mode and Root + LSPosed enhanced mode.
-- Line arrow pointer mode: release to tap at the arrow tip.
-- Tracker + Cursor mode inspired by joystick-style cursor control.
+- Line Arrow and Tracker + Cursor modes with pointer dwell long-press and remote drag/swipe (selectable Off / Long Press / Long Press + Drag, with adjustable hold duration).
+- Scene guard and Quick Settings tile: landscape auto-pause, searchable per-app blacklist, and a control center Quick Settings tile.
+- Automation upgrades: weekday schedules (Daily / Weekdays / Weekends / custom days), post-unlock 5-second catch-up countdown with Skip, and single-task JSON import/export/clipboard sharing.
+- Full bilingual English and Simplified Chinese UI (`Follow System` / `简体中文` / `English`), including Android 13+ per-app language support.
 - Configurable double-tap wait time for balancing tap pass-through latency and double-tap recognition.
 - Adjustable trigger area, control circle, pointer speed, smoothing, color, cancel timeout, and cancel distance.
-- Top notification shade trigger with a lightweight pre-animation.
-- Configuration import and export.
+- Top notification shade trigger with a borderless feathered mist pre-animation.
+- Global configuration import and export.
 - No transparent full-screen touch layer in the enhanced path; the visual overlay does not consume touches.
 
 ## Requirements
@@ -148,12 +158,20 @@ Swipe up to show a tracker ball and cursor. Move the tracker in a joystick-like 
 Release APK output:
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.4.1.apk
+app/build/outputs/apk/release/EdgeGesture-v1.4.2.apk
 ```
 
 ## Status
 
-Current version: `1.4.1`.
+`v1.4.2` builds on `v1.4.1`'s Bento dashboard, tactile micro-interactions, and dual-engine architecture with:
+
+- **Advanced Pointer Actions**: Pointer dwell long-press and remote drag/swipe for both Line Arrow and Tracker + Cursor modes (with radial charge ring and drag trajectory arrow feedback).
+- **Scene Guard & Quick Settings Tile**: Landscape auto-pause, searchable per-app blacklist, and a system Quick Settings tile (with one-tap add prompt on Android 13+).
+- **Expanded Actions & Zoned Triggers**: Back, Home, Recents, Last App, Notification Shade, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation, and direct Automation Task triggers; independent Left/Right vertical trigger bounds and optional Top / Mid / Bottom 3-zone actions.
+- **Automation Scheduling & Sharing**: Weekday schedules (Daily / Weekdays / Weekends / custom days), post-unlock 5s catch-up countdown with Skip, and single-task JSON import/export/clipboard sharing.
+- **Bilingual Support**: English and Simplified Chinese (`Follow System` / `简体中文` / `English`, plus Android 13+ per-app language config).
+
+Current version: `1.4.2`.
 
 This module hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.
 
