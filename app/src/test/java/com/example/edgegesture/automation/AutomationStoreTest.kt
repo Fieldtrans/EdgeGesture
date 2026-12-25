@@ -4,10 +4,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.time.Instant
 
 class AutomationStoreTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
     private val validTask =
         AutomationTask(
             id = "task-1",
@@ -59,5 +63,83 @@ class AutomationStoreTest {
         assertEquals(200, head.getString("message").length)
         assertEquals("old-0", updated.getJSONObject(1).getString("id"))
         assertEquals("old-98", updated.getJSONObject(99).getString("id"))
+    }
+
+    @Test
+    fun parseRootReplacesNonArrayFieldsWithEmptyArrays() {
+        val root = AutomationStore.parseRoot("""{"tasks":"oops","history":42}""")
+        assertEquals(0, root.getJSONArray("tasks").length())
+        assertEquals(0, root.getJSONArray("history").length())
+    }
+
+    @Test
+    fun appendHistorySkipsMalformedEntries() {
+        val old =
+            JSONArray()
+                .put("corrupt-string")
+                .put(JSONObject().put("id", "valid-old").put("name", "n").put("message", "m").put("at", 1L))
+                .put(123)
+        val updated = AutomationStore.appendHistory(old, "new", "Task", "OK", 2L)
+        assertEquals(2, updated.length())
+        assertEquals("new", updated.getJSONObject(0).getString("id"))
+        assertEquals("valid-old", updated.getJSONObject(1).getString("id"))
+    }
+
+    @Test
+    fun readRootFromFilesFallsBackThroughAtomicAndPersistentBackups() {
+        val primary = tempFolder.newFile("automation.json")
+        val atomicBak = tempFolder.newFile("automation.json.bak")
+        val persistentBak = tempFolder.newFile("automation.json.backup")
+
+        val validJson = JSONObject().put("tasks", JSONArray().put(validTask.toJson())).put("history", JSONArray()).toString()
+        primary.writeText("{corrupt", Charsets.UTF_8)
+        atomicBak.writeText("not-json", Charsets.UTF_8)
+        persistentBak.writeText(validJson, Charsets.UTF_8)
+
+        val recovered = AutomationStore.readRootFromFiles(primary, atomicBak, persistentBak)
+        assertEquals(listOf("task-1"), AutomationStore.tasks(recovered).map { it.id })
+
+        // When atomic .bak is valid, prefer it over older persistent backup
+        val bakTask = validTask.copy(id = "from-atomic-bak")
+        atomicBak.writeText(
+            JSONObject().put("tasks", JSONArray().put(bakTask.toJson())).put("history", JSONArray()).toString(),
+            Charsets.UTF_8,
+        )
+        val fromAtomic = AutomationStore.readRootFromFiles(primary, atomicBak, persistentBak)
+        assertEquals(listOf("from-atomic-bak"), AutomationStore.tasks(fromAtomic).map { it.id })
+
+        // When all files are corrupt, return empty root rather than throwing
+        persistentBak.writeText("[]", Charsets.UTF_8)
+        atomicBak.writeText("[]", Charsets.UTF_8)
+        val empty = AutomationStore.readRootFromFiles(primary, atomicBak, persistentBak)
+        assertEquals(0, empty.getJSONArray("tasks").length())
+        assertEquals(0, empty.getJSONArray("history").length())
+    }
+
+    @Test
+    fun readRootFromFilesReturnsEmptyWhenNoFilesExist() {
+        val root = tempFolder.root
+        val result =
+            AutomationStore.readRootFromFiles(
+                primaryFile = root.resolve("missing.json"),
+                atomicBakFile = root.resolve("missing.json.bak"),
+                persistentBakFile = root.resolve("missing.json.backup"),
+            )
+        assertEquals(0, result.getJSONArray("tasks").length())
+        assertEquals(0, result.getJSONArray("history").length())
+    }
+
+    @Test
+    fun parseRunHistorySkipsMalformedRows() {
+        val history =
+            JSONArray()
+                .put(JSONObject().put("name", "签到").put("message", "完成").put("at", 100L))
+                .put("bad-entry")
+                .put(JSONObject().put("name", "").put("message", "blank").put("at", 200L))
+                .put(JSONObject().put("name", "无效时间").put("message", "bad").put("at", -5L))
+                .put(JSONObject().put("name", "任务二").put("message", "已停止").put("at", 300L))
+        val parsed = parseRunHistory(JSONObject().put("history", history))
+        assertEquals(listOf("签到", "任务二"), parsed.map { it.name })
+        assertEquals(listOf(100L, 300L), parsed.map { it.at })
     }
 }

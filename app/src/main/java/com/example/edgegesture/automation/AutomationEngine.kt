@@ -269,7 +269,11 @@ class AutomationEngine(
                         handler.post {
                             safely {
                                 finish(
-                                    if (mode == "recording") t("录制已保存", "Recording saved") else t("已停止", "Stopped"),
+                                    if (mode == "recording" || mode == "recording_paused") {
+                                        t("录制已保存", "Recording saved")
+                                    } else {
+                                        t("已停止", "Stopped")
+                                    },
                                 )
                             }
                         }
@@ -810,6 +814,7 @@ class AutomationEngine(
                 message = t("没有完整步骤，原录制已保留", "No complete steps; previous recording kept")
                 finishMessageOverride = message
             }
+            recorded.clear()
             runCatching {
                 AutomationBridge.provider(
                     context,

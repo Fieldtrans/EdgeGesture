@@ -51,4 +51,18 @@ class AutoXHelpersTest {
         assertEquals(0L, jittered[0].timeMs)
         assertEquals(120L, jittered[1].timeMs)
     }
+
+    @Test
+    fun helpersHandleDegenerateInputsSafely() {
+        assertTrue(AccessibilityNodeFinder.parseKeywords(" | 、 , ").isEmpty())
+        assertFalse(AccessibilityNodeFinder.matchesKeywords("Sign in", emptyList()))
+        assertFalse(AccessibilityNodeFinder.matchesKeywords("   ", listOf("Sign in")))
+
+        val tinySwipe = HumanizedGestureGenerator.generateFeedSwipe(width = 1, height = 1, swipeUp = true, random = Random(1))
+        assertEquals(10, tinySwipe.size)
+        assertTrue(tinySwipe.all { it.x in 1f..9f && it.y in 1f..9f })
+
+        assertEquals(5_000L, HumanizedGestureGenerator.nextWaitMs(5_000L, 2_000L, Random(1)))
+        assertEquals(0L, HumanizedGestureGenerator.nextWaitMs(-100L, -50L, Random(1)))
+    }
 }

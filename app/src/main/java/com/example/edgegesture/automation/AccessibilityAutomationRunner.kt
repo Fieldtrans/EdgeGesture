@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -34,6 +35,7 @@ import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 /**
@@ -53,6 +55,7 @@ object AccessibilityAutomationRunner {
     private val running = AtomicBoolean(false)
     private val interrupted = AtomicBoolean(false)
     private val receiverRegistered = AtomicBoolean(false)
+    private val pillGeneration = AtomicInteger(0)
 
     @Volatile var mode: String = "idle"
         private set
@@ -102,6 +105,11 @@ object AccessibilityAutomationRunner {
 
     fun unregisterService(service: EdgeAccessibilityService) {
         stop(t("无障碍服务已断开", "Accessibility service disconnected"))
+        pillGeneration.incrementAndGet()
+        mainHandler.post { hidePillInternal(service, immediate = true) }
+        if (activeService === service) {
+            activeService = null
+        }
         if (receiverRegistered.compareAndSet(true, false)) {
             runCatching { service.unregisterReceiver(alarmReceiver) }
         }
@@ -202,12 +210,13 @@ object AccessibilityAutomationRunner {
         }
 
         interrupted.set(false)
+        val runToken = pillGeneration.incrementAndGet()
         activeService = service
         mode = "running"
         taskName = task.name
         message = t("正在启动 ${task.name}…", "Launching ${task.name}…")
         service.setEdgeOverlaysSuspended(true)
-        showPill(service, message)
+        showPill(service, runToken, message)
 
         workerHandler.post {
             var verifiedText: String? = null
@@ -243,7 +252,7 @@ object AccessibilityAutomationRunner {
                                 "${loopPrefix}步骤 ${index + 1}/${task.steps.size}：${step.label}",
                                 "${loopPrefix}Step ${index + 1}/${task.steps.size}: ${step.label}",
                             )
-                        updateStatus(stepLabel)
+                        updateStatus(runToken, stepLabel)
 
                         if (step.delayMs > 0) {
                             sleepInterruptible(service, step.delayMs)
@@ -270,6 +279,7 @@ object AccessibilityAutomationRunner {
                                         (match.centerY + dy).coerceIn(1f, screenH - 1f),
                                     )
                                     updateStatus(
+                                        runToken,
                                         t(
                                             "$stepLabel（已点「${match.matchedText.take(12)}」）",
                                             "$stepLabel (tapped \"${match.matchedText.take(12)}\")",
@@ -296,7 +306,7 @@ object AccessibilityAutomationRunner {
                                 for (i in 1..totalSwipes) {
                                     checkAbort(service)
                                     ensureForeground(service, task.packageName)
-                                    updateStatus(t("${loopPrefix}刷视频 $i/$totalSwipes", "${loopPrefix}Feed swipe $i/$totalSwipes"))
+                                    updateStatus(runToken, t("${loopPrefix}刷视频 $i/$totalSwipes", "${loopPrefix}Feed swipe $i/$totalSwipes"))
                                     if (step.dismissPopups) {
                                         val popup = findNodeOnce(service, AutomationStep.DEFAULT_POPUP_KEYWORDS, screenW, screenH)
                                         if (popup != null) {
@@ -317,7 +327,10 @@ object AccessibilityAutomationRunner {
                                 val match = pollForNode(service, step.targetText, screenW, screenH, step.timeoutMs)
                                 if (match != null) {
                                     verifiedText = match.matchedText
-                                    updateStatus(t("已验证：${match.matchedText.take(18)}", "Verified: ${match.matchedText.take(18)}"))
+                                    updateStatus(
+                                        runToken,
+                                        t("已验证：${match.matchedText.take(18)}", "Verified: ${match.matchedText.take(18)}"),
+                                    )
                                 } else if (!step.optional) {
                                     throw IllegalStateException(
                                         t("校验失败：未出现 ${step.targetText}", "Verification failed: missing ${step.targetText}"),
@@ -358,9 +371,11 @@ object AccessibilityAutomationRunner {
                 message = resultMessage
                 mode = "idle"
                 taskName = ""
-                hidePill(service, confirmed = !failed && !interrupted.get())
+                hidePill(service, runToken, confirmed = !failed && !interrupted.get())
                 service.setEdgeOverlaysSuspended(false)
-                activeService = null
+                if (activeService === service) {
+                    activeService = null
+                }
                 running.set(false)
                 if (failed) {
                     DebugLog.info("autox finished with failure: $resultMessage")
@@ -532,21 +547,28 @@ object AccessibilityAutomationRunner {
         latch.await(duration + 1_500L, TimeUnit.MILLISECONDS)
     }
 
-    private fun updateStatus(text: String) {
+    private fun updateStatus(
+        token: Int,
+        text: String,
+    ) {
         message = text
         mainHandler.post {
+            if (token != pillGeneration.get()) return@post
             pillText?.text = text
         }
     }
 
     private fun showPill(
         service: EdgeAccessibilityService,
+        token: Int,
         initialText: String,
     ) {
         mainHandler.post {
-            hidePillInternal(service)
+            if (token != pillGeneration.get()) return@post
+            hidePillInternal(service, immediate = true)
             val density = service.resources.displayMetrics.density
             val wm = service.getSystemService(WindowManager::class.java) ?: return@post
+            val screenW = VersionCompat.getScreenBounds(wm).width().coerceAtLeast((240 * density).toInt())
 
             val container =
                 LinearLayout(service).apply {
@@ -567,14 +589,16 @@ object AccessibilityAutomationRunner {
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = (screenW - (116 * density).toInt()).coerceAtLeast((120 * density).toInt())
                 }
-            pillText = label
 
             val stopBtn =
                 TextView(service).apply {
                     text = t("停止", "Stop")
                     setTextColor(Color.rgb(255, 180, 171))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    maxLines = 1
                     setPadding((12 * density).toInt(), (2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt())
                     setOnClickListener {
                         stop(t("用户点击停止", "Stopped by user"))
@@ -602,8 +626,11 @@ object AccessibilityAutomationRunner {
             runCatching {
                 wm.addView(container, params)
                 pillView = container
+                pillText = label
                 OverlayMotion.animateOverlayAppear(container, slideOffsetYPx = -12f * density)
             }.onFailure {
+                pillView = null
+                pillText = null
                 DebugLog.info("autox indicator show failed: ${it.message}")
             }
         }
@@ -611,9 +638,13 @@ object AccessibilityAutomationRunner {
 
     private fun hidePill(
         service: EdgeAccessibilityService,
+        token: Int,
         confirmed: Boolean = false,
     ) {
-        mainHandler.post { hidePillInternal(service, confirmed = confirmed) }
+        mainHandler.post {
+            if (token != pillGeneration.get()) return@post
+            hidePillInternal(service, confirmed = confirmed)
+        }
     }
 
     private fun hidePillInternal(
@@ -625,7 +656,7 @@ object AccessibilityAutomationRunner {
         pillView = null
         pillText = null
         val wm = service.getSystemService(WindowManager::class.java) ?: return
-        if (immediate) {
+        if (immediate || !v.isAttachedToWindow) {
             v.animate().cancel()
             runCatching { wm.removeView(v) }
             return

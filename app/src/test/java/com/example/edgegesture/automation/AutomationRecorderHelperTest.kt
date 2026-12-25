@@ -107,4 +107,35 @@ class AutomationRecorderHelperTest {
         assertNull(AutomationEngine.parseExcludedRect("100,100,50,200"))
         assertNull(AutomationEngine.parseExcludedRect("a,b,c,d"))
     }
+
+    @Test
+    fun buildStepsFromMarkersHandlesInvalidDimensionsBlankTextAndClamping() {
+        val markers =
+            listOf(
+                RecordedMarker.FindTextMarker(id = 1, x = 100f, y = 100f, targetText = "   "),
+                RecordedMarker.TapMarker(id = 2, x = -200f, y = 5000f, delayMs = 99_999L),
+            )
+        assertTrue(buildStepsFromMarkers(markers, screenW = 0, screenH = 2400).isEmpty())
+        assertTrue(buildStepsFromMarkers(markers, screenW = 1080, screenH = -10).isEmpty())
+
+        val steps = buildStepsFromMarkers(markers, screenW = 1080, screenH = 2400)
+        assertEquals(1, steps.size)
+        assertEquals(60_000L, steps.first().delayMs)
+        assertEquals(0f, steps.first().points.first().x, 0.0001f)
+        assertEquals(1f, steps.first().points.first().y, 0.0001f)
+    }
+
+    @Test
+    fun pickBestNodeAtPointIgnoresDegenerateBoxesAndTruncatesLongLabels() {
+        val longLabel = "x".repeat(90)
+        val candidates =
+            listOf(
+                AccessibilityNodeFinder.CandidateBox("零宽度", 500, 1000, 500, 1100),
+                AccessibilityNodeFinder.CandidateBox("反向矩形", 600, 1000, 400, 1100),
+                AccessibilityNodeFinder.CandidateBox(longLabel, 400, 1000, 600, 1100),
+            )
+        val match = AccessibilityNodeFinder.pickBestNodeAtPoint(candidates, 500f, 1050f)
+        assertNotNull(match)
+        assertEquals(60, match!!.matchedText.length)
+    }
 }

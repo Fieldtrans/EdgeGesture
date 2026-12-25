@@ -72,16 +72,18 @@ object AccessibilityNodeFinder {
                 val (node, depth) = queue.removeFirst()
                 visited++
 
-                if (node.isVisibleToUser) {
-                    node.getBoundsInScreen(bounds)
+                val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+                if (visible) {
+                    val hasBounds = runCatching { node.getBoundsInScreen(bounds) }.isSuccess
                     val contains =
-                        !bounds.isEmpty &&
+                        hasBounds &&
+                            !bounds.isEmpty &&
                             x >= bounds.left && x <= bounds.right &&
                             y >= bounds.top && y <= bounds.bottom
                     if (contains) {
                         val label =
-                            node.text?.toString()?.takeIf { it.isNotBlank() }
-                                ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                            runCatching { node.text?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
+                                ?: runCatching { node.contentDescription?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
                         if (label != null) {
                             candidates.add(
                                 CandidateBox(
@@ -97,7 +99,7 @@ object AccessibilityNodeFinder {
                 }
 
                 if (depth < MAX_DEPTH) {
-                    val childCount = node.childCount
+                    val childCount = runCatching { node.childCount }.getOrDefault(0).coerceAtLeast(0)
                     for (i in 0 until childCount) {
                         if (visited + queue.size >= MAX_NODES) break
                         val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
@@ -155,16 +157,19 @@ object AccessibilityNodeFinder {
                 val (node, depth) = queue.removeFirst()
                 visited++
 
+                val nodeText = runCatching { node.text }.getOrNull()
+                val nodeDesc = runCatching { node.contentDescription }.getOrNull()
                 val matchedLabel =
                     when {
-                        matchesKeywords(node.text, keywords) -> node.text?.toString().orEmpty()
-                        matchesKeywords(node.contentDescription, keywords) -> node.contentDescription?.toString().orEmpty()
+                        matchesKeywords(nodeText, keywords) -> nodeText?.toString().orEmpty()
+                        matchesKeywords(nodeDesc, keywords) -> nodeDesc?.toString().orEmpty()
                         else -> null
                     }
 
-                if (matchedLabel != null && node.isVisibleToUser) {
-                    node.getBoundsInScreen(bounds)
-                    val targetBounds = resolveBounds(node, bounds)
+                val visible = matchedLabel != null && runCatching { node.isVisibleToUser }.getOrDefault(false)
+                if (matchedLabel != null && visible) {
+                    val hasBounds = runCatching { node.getBoundsInScreen(bounds) }.isSuccess
+                    val targetBounds = if (hasBounds) resolveBounds(node, bounds) else Rect()
                     if (!targetBounds.isEmpty && targetBounds.width() > 2 && targetBounds.height() > 2) {
                         val maxX = (screenWidth - SCREEN_MARGIN_PX).coerceAtLeast(SCREEN_MARGIN_PX)
                         val maxY = (screenHeight - SCREEN_MARGIN_PX).coerceAtLeast(SCREEN_MARGIN_PX)
@@ -179,7 +184,7 @@ object AccessibilityNodeFinder {
                 }
 
                 if (depth < MAX_DEPTH) {
-                    val childCount = node.childCount
+                    val childCount = runCatching { node.childCount }.getOrDefault(0).coerceAtLeast(0)
                     for (i in 0 until childCount) {
                         if (visited + queue.size >= MAX_NODES) break
                         val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
@@ -209,8 +214,10 @@ object AccessibilityNodeFinder {
         var depth = 0
         try {
             while (current != null && depth < MIN_CLICKABLE_PARENT_DEPTH) {
-                current.getBoundsInScreen(parentBounds)
-                if ((current.isClickable || depth == MIN_CLICKABLE_PARENT_DEPTH - 1) &&
+                val hasBounds = runCatching { current.getBoundsInScreen(parentBounds) }.isSuccess
+                val clickable = runCatching { current.isClickable }.getOrDefault(false)
+                if (hasBounds &&
+                    (clickable || depth == MIN_CLICKABLE_PARENT_DEPTH - 1) &&
                     !parentBounds.isEmpty && parentBounds.width() > 4 && parentBounds.height() > 4
                 ) {
                     return Rect(parentBounds)
