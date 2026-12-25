@@ -1,6 +1,9 @@
 package com.example.edgegesture
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
@@ -35,12 +38,26 @@ private const val MAX_IMPORT_BYTES = 512 * 1024
 
 class MainActivity : ComponentActivity() {
     private var latestState: SettingsState? = null
+    private var settingsState by mutableStateOf(SettingsState.default())
     private var hookStatusState by mutableStateOf(HookStatus.default())
     private var appLanguageState by mutableStateOf(AppLanguage.SYSTEM)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingSaveRunnable: Runnable? = null
     private var pendingSaveState: SettingsState? = null
     private var statusRefreshRunnable: Runnable? = null
+    private var configReceiverRegistered: Boolean = false
+
+    private val configChangedReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action != GestureConfig.ACTION_CONFIG_CHANGED) return
+                syncExternalConfigState()
+                hookStatusState = readHookStatus()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +68,7 @@ class MainActivity : ComponentActivity() {
         appLanguageState = AppLanguageManager.sync(this)
         val initialState = loadState()
         latestState = initialState
+        settingsState = initialState
         hookStatusState = readHookStatus()
         syncDeviceProtectedConfig(initialState)
         val initialIntent = buildConfigIntent(initialState)
@@ -58,7 +76,6 @@ class MainActivity : ComponentActivity() {
         sendBroadcast(initialIntent)
 
         setContent {
-            var settings by remember { mutableStateOf(initialState) }
             val prefs = remember { getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE) }
             var showGuide by remember {
                 mutableStateOf(!prefs.getBoolean(KEY_NEW_USER_GUIDE_SHOWN, false))
@@ -67,18 +84,18 @@ class MainActivity : ComponentActivity() {
             key(appLanguageState) {
                 EdgeGestureTheme {
                     SettingsScreen(
-                        settings = settings,
+                        settings = settingsState,
                         onSettingsChange = { next ->
-                            settings = next
+                            settingsState = next
                             latestState = next
                             scheduleSaveConfig(next)
                         },
                         onExport = { uri ->
-                            exportConfig(uri, settings)
+                            exportConfig(uri, settingsState)
                         },
                         onImport = { uri ->
                             importConfigAsync(uri) { imported ->
-                                settings = imported
+                                settingsState = imported
                                 latestState = imported
                                 flushSaveConfig(imported)
                                 Toast.makeText(this, t("配置已导入", "Config imported"), Toast.LENGTH_SHORT).show()
@@ -107,9 +124,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        registerConfigReceiver()
+    }
+
+    override fun onStop() {
+        unregisterConfigReceiver()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         appLanguageState = AppLanguageManager.sync(this)
+        syncExternalConfigState()
         hookStatusState = readHookStatus()
         val current = latestState
         if (current != null && current.enabled && !hookStatusState.enhancedActive && hookStatusState.lsposedLoaded) {
@@ -146,12 +174,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun registerConfigReceiver() {
+        if (configReceiverRegistered) return
+        val filter = IntentFilter(GestureConfig.ACTION_CONFIG_CHANGED)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(configChangedReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(configChangedReceiver, filter)
+            }
+            configReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterConfigReceiver() {
+        if (!configReceiverRegistered) return
+        runCatching { unregisterReceiver(configChangedReceiver) }
+        configReceiverRegistered = false
+    }
+
+    private fun syncExternalConfigState() {
+        if (pendingSaveState != null) return
+        val fresh = loadState()
+        if (fresh != latestState) {
+            settingsState = fresh
+            latestState = fresh
+        }
+    }
+
     private fun loadState(): SettingsState {
-        val normalPrefs = getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE)
-        val devicePrefs =
-            createDeviceProtectedStorageContext()
-                .getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE)
-        val prefs = chooseConfigPrefs(devicePrefs, normalPrefs)
+        val prefs = SavedConfigBroadcaster.chooseConfigPrefs(this)
 
         // 配置版本迁移：检查是否需要更新默认值
         val configVersion = prefs.getInt("config_schema_version", 0)
@@ -171,7 +224,13 @@ class MainActivity : ComponentActivity() {
                         val savedAction =
                             prefs.getString(key, GestureConfig.defaultAction(edge, gesture))
                                 ?: GestureConfig.defaultAction(edge, gesture)
-                        put(key, GestureConfig.sanitizeAction(gesture, savedAction))
+                        val baseAction = GestureConfig.sanitizeAction(gesture, savedAction)
+                        put(key, baseAction)
+                        GestureConfig.zones.forEach { zone ->
+                            val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                            val savedZone = if (prefs.contains(zoneKey)) prefs.getString(zoneKey, null) else null
+                            put(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: baseAction))
+                        }
                     }
                 }
             }
@@ -184,6 +243,26 @@ class MainActivity : ComponentActivity() {
         val rawTriggerEnd =
             prefs.getInt(
                 GestureConfig.KEY_TRIGGER_REGION_END_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+            ).coerceIn(0, 100)
+        val rawLeftStart =
+            prefs.getInt(
+                GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+            ).coerceIn(0, 100)
+        val rawLeftEnd =
+            prefs.getInt(
+                GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+            ).coerceIn(0, 100)
+        val rawRightStart =
+            prefs.getInt(
+                GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+            ).coerceIn(0, 100)
+        val rawRightEnd =
+            prefs.getInt(
+                GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT,
                 GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
             ).coerceIn(0, 100)
         val rawHotspotStart =
@@ -271,22 +350,28 @@ class MainActivity : ComponentActivity() {
                     GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED,
                 ),
             actionByKey = actionByKey,
+            pointerDwellMode =
+                GestureConfig.sanitizePointerDwellMode(
+                    prefs.getString(GestureConfig.KEY_POINTER_DWELL_MODE, GestureConfig.DEFAULT_POINTER_DWELL_MODE),
+                ),
+            pointerDwellMs =
+                prefs.getInt(GestureConfig.KEY_POINTER_DWELL_MS, GestureConfig.DEFAULT_POINTER_DWELL_MS)
+                    .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS),
+            pauseInLandscape =
+                prefs.getBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE),
+            blockedPackages = SceneGuard.parseBlockedPackages(prefs.getString(GestureConfig.KEY_BLOCKED_PACKAGES, "")),
+            independentEdgeRegions =
+                prefs.getBoolean(
+                    GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS,
+                    GestureConfig.DEFAULT_INDEPENDENT_EDGE_REGIONS,
+                ),
+            leftTriggerStartPercent = minOf(rawLeftStart, rawLeftEnd),
+            leftTriggerEndPercent = maxOf(rawLeftStart, rawLeftEnd),
+            rightTriggerStartPercent = minOf(rawRightStart, rawRightEnd),
+            rightTriggerEndPercent = maxOf(rawRightStart, rawRightEnd),
+            zoneActionsEnabled =
+                prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED),
         )
-    }
-
-    private fun chooseConfigPrefs(
-        devicePrefs: SharedPreferences,
-        normalPrefs: SharedPreferences,
-    ): SharedPreferences {
-        val deviceHasConfig = devicePrefs.contains(GestureConfig.KEY_ENABLED)
-        val normalHasConfig = normalPrefs.contains(GestureConfig.KEY_ENABLED)
-
-        if (!deviceHasConfig && normalHasConfig) return normalPrefs
-        if (deviceHasConfig && !normalHasConfig) return devicePrefs
-
-        val deviceUpdatedAt = devicePrefs.getLong(GestureConfig.KEY_CONFIG_UPDATED_AT, 0L)
-        val normalUpdatedAt = normalPrefs.getLong(GestureConfig.KEY_CONFIG_UPDATED_AT, 0L)
-        return if (normalUpdatedAt >= deviceUpdatedAt) normalPrefs else devicePrefs
     }
 
     private fun syncDeviceProtectedConfig(state: SettingsState) {
@@ -364,44 +449,59 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildConfigIntent(state: SettingsState): Intent {
-        return GestureConfig.putConfigExtras(
-            Intent(GestureConfig.ACTION_CONFIG_CHANGED),
-            state.enabled,
-            state.edgeWidthDp,
-            state.swipeDistanceDp,
-            state.triggerRegionStartPercent,
-            state.triggerRegionEndPercent,
-            state.swipeAngleDegrees,
-            state.doubleTapTimeoutMs,
-            state.notificationShadeMode,
-            state.notificationTopEdgeDp,
-            state.notificationHotspotStartPercent,
-            state.notificationHotspotEndPercent,
-            state.pointerRadiusDp,
-            state.pointerControlAlpha,
-            state.pointerSensitivity,
-            state.pointerArrowDp,
-            state.pointerTouchAreaDp,
-            state.pointerLineDp,
-            state.pointerMarginDp,
-            state.pointerCancelDistanceDp,
-            state.pointerTimeoutMs,
-            state.pointerSmoothing,
-            state.pointerMaxSpeed,
-            state.pointerCurve,
-            GestureConfig.DEFAULT_POINTER_MAPPING_MODE,
-            state.pointerControlStyle,
-            state.trackerBallDp,
-            state.trackerCursorDp,
-            state.trackerCancelRadiusDp,
-            state.trackerSensitivity,
-            state.trackerMaxSpeed,
-            state.trackerSmoothing,
-            state.pointerColorRed,
-            state.pointerColorGreen,
-            state.pointerColorBlue,
-            state.hapticFeedbackEnabled,
-            state.actionByKey,
+        val intent =
+            GestureConfig.putConfigExtras(
+                Intent(GestureConfig.ACTION_CONFIG_CHANGED),
+                state.enabled,
+                state.edgeWidthDp,
+                state.swipeDistanceDp,
+                state.triggerRegionStartPercent,
+                state.triggerRegionEndPercent,
+                state.swipeAngleDegrees,
+                state.doubleTapTimeoutMs,
+                state.notificationShadeMode,
+                state.notificationTopEdgeDp,
+                state.notificationHotspotStartPercent,
+                state.notificationHotspotEndPercent,
+                state.pointerRadiusDp,
+                state.pointerControlAlpha,
+                state.pointerSensitivity,
+                state.pointerArrowDp,
+                state.pointerTouchAreaDp,
+                state.pointerLineDp,
+                state.pointerMarginDp,
+                state.pointerCancelDistanceDp,
+                state.pointerTimeoutMs,
+                state.pointerSmoothing,
+                state.pointerMaxSpeed,
+                state.pointerCurve,
+                GestureConfig.DEFAULT_POINTER_MAPPING_MODE,
+                state.pointerControlStyle,
+                state.trackerBallDp,
+                state.trackerCursorDp,
+                state.trackerCancelRadiusDp,
+                state.trackerSensitivity,
+                state.trackerMaxSpeed,
+                state.trackerSmoothing,
+                state.pointerColorRed,
+                state.pointerColorGreen,
+                state.pointerColorBlue,
+                state.hapticFeedbackEnabled,
+                state.actionByKey,
+            )
+        return GestureConfig.putExtendedConfigExtras(
+            intent = intent,
+            pointerDwellMode = state.pointerDwellMode,
+            pointerDwellMs = state.pointerDwellMs,
+            pauseInLandscape = state.pauseInLandscape,
+            blockedPackages = state.blockedPackages,
+            independentEdgeRegions = state.independentEdgeRegions,
+            leftTriggerStartPercent = state.leftTriggerStartPercent,
+            leftTriggerEndPercent = state.leftTriggerEndPercent,
+            rightTriggerStartPercent = state.rightTriggerStartPercent,
+            rightTriggerEndPercent = state.rightTriggerEndPercent,
+            zoneActionsEnabled = state.zoneActionsEnabled,
+            actionByKey = state.actionByKey,
         )
     }
 
@@ -542,6 +642,31 @@ class MainActivity : ComponentActivity() {
             .putInt(GestureConfig.KEY_POINTER_COLOR_GREEN, state.pointerColorGreen)
             .putInt(GestureConfig.KEY_POINTER_COLOR_BLUE, state.pointerColorBlue)
             .putBoolean(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, state.hapticFeedbackEnabled)
+            .putString(GestureConfig.KEY_POINTER_DWELL_MODE, GestureConfig.sanitizePointerDwellMode(state.pointerDwellMode))
+            .putInt(
+                GestureConfig.KEY_POINTER_DWELL_MS,
+                state.pointerDwellMs.coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS),
+            )
+            .putBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, state.pauseInLandscape)
+            .putString(GestureConfig.KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(state.blockedPackages))
+            .putBoolean(GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS, state.independentEdgeRegions)
+            .putInt(
+                GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT,
+                minOf(state.leftTriggerStartPercent.coerceIn(0, 100), state.leftTriggerEndPercent.coerceIn(0, 100)),
+            )
+            .putInt(
+                GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT,
+                maxOf(state.leftTriggerStartPercent.coerceIn(0, 100), state.leftTriggerEndPercent.coerceIn(0, 100)),
+            )
+            .putInt(
+                GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT,
+                minOf(state.rightTriggerStartPercent.coerceIn(0, 100), state.rightTriggerEndPercent.coerceIn(0, 100)),
+            )
+            .putInt(
+                GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT,
+                maxOf(state.rightTriggerStartPercent.coerceIn(0, 100), state.rightTriggerEndPercent.coerceIn(0, 100)),
+            )
+            .putBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, state.zoneActionsEnabled)
 
         state.actionByKey.forEach { (key, value) ->
             editor.putString(key, GestureConfig.sanitizeActionKey(key, value))

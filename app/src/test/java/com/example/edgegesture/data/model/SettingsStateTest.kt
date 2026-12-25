@@ -1,5 +1,6 @@
 package com.example.edgegesture.data.model
 
+import com.example.edgegesture.GestureConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -182,5 +183,115 @@ class SettingsStateTest {
         assertEquals(1f, color.red, 0.001f)
         assertEquals(0f, color.green, 0.001f)
         assertEquals(128f / 255f, color.blue, 0.001f)
+    }
+
+    @Test
+    fun `roundtrip preserves extended track A B C fields and zone automation actions`() {
+        val base = SettingsState.default()
+        val updatedActions =
+            base.actionByKey.toMutableMap().apply {
+                put("action_left_swipe_up", "automation:task_01")
+                put("action_left_top_swipe_up", GestureConfig.ACTION_QUICK_SETTINGS)
+                put("action_right_bottom_double_click", "automation:task_02")
+                put("action_right_mid_double_click", GestureConfig.ACTION_LOCK_SCREEN)
+            }
+        val original =
+            base.copy(
+                actionByKey = updatedActions,
+                pointerDwellMode = GestureConfig.POINTER_DWELL_LONG_PRESS,
+                pointerDwellMs = 680,
+                pauseInLandscape = true,
+                blockedPackages = setOf("com.game.alpha", "com.video.beta"),
+                independentEdgeRegions = true,
+                leftTriggerStartPercent = 15,
+                leftTriggerEndPercent = 65,
+                rightTriggerStartPercent = 30,
+                rightTriggerEndPercent = 90,
+                zoneActionsEnabled = true,
+            )
+        val json = original.toJsonString()
+        val restored = SettingsState.fromJsonString(json)
+
+        assertEquals(GestureConfig.POINTER_DWELL_LONG_PRESS, restored.pointerDwellMode)
+        assertEquals(680, restored.pointerDwellMs)
+        assertEquals(true, restored.pauseInLandscape)
+        assertEquals(setOf("com.game.alpha", "com.video.beta"), restored.blockedPackages)
+        assertEquals(true, restored.independentEdgeRegions)
+        assertEquals(15, restored.leftTriggerStartPercent)
+        assertEquals(65, restored.leftTriggerEndPercent)
+        assertEquals(30, restored.rightTriggerStartPercent)
+        assertEquals(90, restored.rightTriggerEndPercent)
+        assertEquals(true, restored.zoneActionsEnabled)
+        assertEquals("automation:task_01", restored.actionByKey["action_left_swipe_up"])
+        assertEquals(GestureConfig.ACTION_QUICK_SETTINGS, restored.actionByKey["action_left_top_swipe_up"])
+        assertEquals("automation:task_02", restored.actionByKey["action_right_bottom_double_click"])
+        assertEquals(GestureConfig.ACTION_LOCK_SCREEN, restored.actionByKey["action_right_mid_double_click"])
+    }
+
+    @Test
+    fun `fromJsonString sanitizes extended fields and invalid automation ids`() {
+        val json =
+            """
+            {
+              "schemaVersion": 1,
+              "pointerDwellMode": "bad_mode",
+              "pointerDwellMs": 9999,
+              "blockedPackages": ["com.valid.app", "android", "com.example.edgegesture", "bad"],
+              "leftTriggerStartPercent": 80,
+              "leftTriggerEndPercent": 20,
+              "rightTriggerStartPercent": -10,
+              "rightTriggerEndPercent": 150,
+              "actionByKey": {
+                "action_left_swipe_up": "automation:has space",
+                "action_left_top_swipe_up": "back",
+                "action_right_top_double_click": "one_hand_tap"
+              }
+            }
+            """.trimIndent()
+        val restored = SettingsState.fromJsonString(json)
+
+        assertEquals(GestureConfig.DEFAULT_POINTER_DWELL_MODE, restored.pointerDwellMode)
+        assertEquals(GestureConfig.POINTER_DWELL_MAX_MS, restored.pointerDwellMs)
+        assertEquals(setOf("com.valid.app"), restored.blockedPackages)
+        assertEquals(20, restored.leftTriggerStartPercent)
+        assertEquals(80, restored.leftTriggerEndPercent)
+        assertEquals(0, restored.rightTriggerStartPercent)
+        assertEquals(100, restored.rightTriggerEndPercent)
+        assertEquals(GestureConfig.ACTION_ONE_HAND_TAP, restored.actionByKey["action_left_swipe_up"])
+        assertEquals(GestureConfig.ACTION_BACK, restored.actionByKey["action_left_top_swipe_up"])
+        assertEquals(GestureConfig.ACTION_NONE, restored.actionByKey["action_right_top_double_click"])
+    }
+
+    @Test
+    fun `fromJsonString falls back missing zone actions to base action`() {
+        val json =
+            """
+            {
+              "schemaVersion": 1,
+              "actionByKey": {
+                "action_left_swipe_up": "screenshot",
+                "action_right_double_click": "last_app"
+              }
+            }
+            """.trimIndent()
+        val restored = SettingsState.fromJsonString(json)
+
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, restored.actionByKey["action_left_top_swipe_up"])
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, restored.actionByKey["action_left_mid_swipe_up"])
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, restored.actionByKey["action_left_bottom_swipe_up"])
+        assertEquals(GestureConfig.ACTION_LAST_APP, restored.actionByKey["action_right_top_double_click"])
+        assertEquals(GestureConfig.ACTION_LAST_APP, restored.actionByKey["action_right_mid_double_click"])
+        assertEquals(GestureConfig.ACTION_LAST_APP, restored.actionByKey["action_right_bottom_double_click"])
+    }
+
+    @Test
+    fun `automation task action validation enforces prefix length and characters`() {
+        assertEquals(true, GestureConfig.isAutomationTaskAction("automation:abc-123"))
+        assertEquals(true, GestureConfig.isAutomationTaskAction("automation:" + "a".repeat(80)))
+        assertEquals(false, GestureConfig.isAutomationTaskAction("automation:"))
+        assertEquals(false, GestureConfig.isAutomationTaskAction("automation:" + "a".repeat(81)))
+        assertEquals(false, GestureConfig.isAutomationTaskAction("automation:bad id"))
+        assertEquals(false, GestureConfig.isAutomationTaskAction("automation:bad\nid"))
+        assertEquals(false, GestureConfig.isAutomationTaskAction("other:abc"))
     }
 }

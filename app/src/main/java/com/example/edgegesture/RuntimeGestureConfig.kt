@@ -72,16 +72,59 @@ object RuntimeGestureConfig {
 
     @Volatile var pointerColorBlue: Int = GestureConfig.DEFAULT_POINTER_COLOR_BLUE
 
+    @Volatile var pointerDwellMode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE
+
+    @Volatile var pointerDwellMs: Int = GestureConfig.DEFAULT_POINTER_DWELL_MS
+
+    @Volatile var pauseInLandscape: Boolean = GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE
+
+    @Volatile var blockedPackages: Set<String> = emptySet()
+
+    @Volatile var independentEdgeRegions: Boolean = GestureConfig.DEFAULT_INDEPENDENT_EDGE_REGIONS
+
+    @Volatile var leftTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
+
+    @Volatile var leftTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
+
+    @Volatile var rightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
+
+    @Volatile var rightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
+
+    @Volatile var zoneActionsEnabled: Boolean = GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED
+
     @Volatile var hapticFeedbackEnabled: Boolean = GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED
     private val actionByKey =
         mutableMapOf<String, String>().apply {
             GestureConfig.edges.forEach { edge ->
                 GestureConfig.gestures.forEach { gesture ->
                     val key = GestureConfig.actionKey(edge, gesture)
-                    put(key, GestureConfig.defaultAction(edge, gesture))
+                    val default = GestureConfig.defaultAction(edge, gesture)
+                    put(key, default)
+                    GestureConfig.zones.forEach { zone ->
+                        val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                        put(zoneKey, GestureConfig.defaultZoneAction(edge, zone, gesture))
+                    }
                 }
             }
         }
+
+    fun triggerRangeFor(edge: EdgeGestureDetector.Edge): Pair<Int, Int> {
+        val (rawStart, rawEnd) =
+            if (independentEdgeRegions) {
+                when (edge) {
+                    EdgeGestureDetector.Edge.LEFT -> leftTriggerStartPercent to leftTriggerEndPercent
+                    EdgeGestureDetector.Edge.RIGHT -> rightTriggerStartPercent to rightTriggerEndPercent
+                    EdgeGestureDetector.Edge.TOP,
+                    EdgeGestureDetector.Edge.BOTTOM,
+                    -> triggerRegionStartPercent to triggerRegionEndPercent
+                }
+            } else {
+                triggerRegionStartPercent to triggerRegionEndPercent
+            }
+        val start = rawStart.coerceIn(0, 100)
+        val end = rawEnd.coerceIn(0, 100)
+        return minOf(start, end) to maxOf(start, end)
+    }
 
     @Synchronized
     fun actionFor(
@@ -90,6 +133,33 @@ object RuntimeGestureConfig {
     ): String {
         val key = GestureConfig.actionKey(edge.name.lowercase(), gesture)
         return actionByKey[key] ?: GestureConfig.ACTION_NONE
+    }
+
+    @Synchronized
+    fun actionFor(
+        edge: EdgeGestureDetector.Edge,
+        zone: String,
+        gesture: String,
+    ): String {
+        if (!zoneActionsEnabled) {
+            return actionFor(edge, gesture)
+        }
+        val normalizedZone = zone.takeIf { it in GestureConfig.zones } ?: return actionFor(edge, gesture)
+        val zoneKey = GestureConfig.zoneActionKey(edge.name.lowercase(), normalizedZone, gesture)
+        return actionByKey[zoneKey] ?: actionFor(edge, gesture)
+    }
+
+    @Synchronized
+    fun hasAnyActionFor(
+        edge: EdgeGestureDetector.Edge,
+        gesture: String,
+    ): Boolean {
+        if (!zoneActionsEnabled) {
+            return actionFor(edge, gesture) != GestureConfig.ACTION_NONE
+        }
+        return GestureConfig.zones.any { zone ->
+            actionFor(edge, zone, gesture) != GestureConfig.ACTION_NONE
+        }
     }
 
     @Synchronized
@@ -143,14 +213,51 @@ object RuntimeGestureConfig {
         pointerColorRed = intent.getIntExtra(GestureConfig.KEY_POINTER_COLOR_RED, pointerColorRed)
         pointerColorGreen = intent.getIntExtra(GestureConfig.KEY_POINTER_COLOR_GREEN, pointerColorGreen)
         pointerColorBlue = intent.getIntExtra(GestureConfig.KEY_POINTER_COLOR_BLUE, pointerColorBlue)
+        pointerDwellMode =
+            GestureConfig.sanitizePointerDwellMode(
+                intent.getStringExtra(GestureConfig.KEY_POINTER_DWELL_MODE) ?: pointerDwellMode,
+            )
+        pointerDwellMs =
+            intent.getIntExtra(GestureConfig.KEY_POINTER_DWELL_MS, pointerDwellMs)
+                .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+        pauseInLandscape = intent.getBooleanExtra(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
+        if (intent.hasExtra(GestureConfig.KEY_BLOCKED_PACKAGES)) {
+            blockedPackages = SceneGuard.parseBlockedPackages(intent.getStringExtra(GestureConfig.KEY_BLOCKED_PACKAGES))
+        }
+        independentEdgeRegions =
+            intent.getBooleanExtra(GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
+        val rawLeftStart =
+            intent.getIntExtra(GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT, leftTriggerStartPercent).coerceIn(0, 100)
+        val rawLeftEnd =
+            intent.getIntExtra(GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT, leftTriggerEndPercent).coerceIn(0, 100)
+        leftTriggerStartPercent = minOf(rawLeftStart, rawLeftEnd)
+        leftTriggerEndPercent = maxOf(rawLeftStart, rawLeftEnd)
+        val rawRightStart =
+            intent.getIntExtra(GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT, rightTriggerStartPercent).coerceIn(0, 100)
+        val rawRightEnd =
+            intent.getIntExtra(GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT, rightTriggerEndPercent).coerceIn(0, 100)
+        rightTriggerStartPercent = minOf(rawRightStart, rawRightEnd)
+        rightTriggerEndPercent = maxOf(rawRightStart, rawRightEnd)
+        zoneActionsEnabled = intent.getBooleanExtra(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, zoneActionsEnabled)
         hapticFeedbackEnabled = intent.getBooleanExtra(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->
             GestureConfig.gestures.forEach { gesture ->
                 val key = GestureConfig.actionKey(edge, gesture)
                 val action = intent.getStringExtra(key)
+                val baseUpdated = action != null
                 if (action != null) {
                     actionByKey[key] = GestureConfig.sanitizeAction(gesture, action)
+                }
+                val baseAction = actionByKey[key] ?: GestureConfig.defaultAction(edge, gesture)
+                GestureConfig.zones.forEach { zone ->
+                    val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                    val zoneAction = intent.getStringExtra(zoneKey)
+                    if (zoneAction != null) {
+                        actionByKey[zoneKey] = GestureConfig.sanitizeAction(gesture, zoneAction)
+                    } else if (baseUpdated || !actionByKey.containsKey(zoneKey)) {
+                        actionByKey[zoneKey] = baseAction
+                    }
                 }
             }
         }
@@ -207,6 +314,32 @@ object RuntimeGestureConfig {
         pointerColorRed = prefs.getInt(GestureConfig.KEY_POINTER_COLOR_RED, pointerColorRed)
         pointerColorGreen = prefs.getInt(GestureConfig.KEY_POINTER_COLOR_GREEN, pointerColorGreen)
         pointerColorBlue = prefs.getInt(GestureConfig.KEY_POINTER_COLOR_BLUE, pointerColorBlue)
+        pointerDwellMode =
+            GestureConfig.sanitizePointerDwellMode(
+                prefs.getString(GestureConfig.KEY_POINTER_DWELL_MODE, pointerDwellMode),
+            )
+        pointerDwellMs =
+            prefs.getInt(GestureConfig.KEY_POINTER_DWELL_MS, pointerDwellMs)
+                .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+        pauseInLandscape = prefs.getBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
+        if (prefs.contains(GestureConfig.KEY_BLOCKED_PACKAGES)) {
+            blockedPackages = SceneGuard.parseBlockedPackages(prefs.getString(GestureConfig.KEY_BLOCKED_PACKAGES, ""))
+        }
+        independentEdgeRegions =
+            prefs.getBoolean(GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
+        val rawLeftStart =
+            prefs.getInt(GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT, leftTriggerStartPercent).coerceIn(0, 100)
+        val rawLeftEnd =
+            prefs.getInt(GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT, leftTriggerEndPercent).coerceIn(0, 100)
+        leftTriggerStartPercent = minOf(rawLeftStart, rawLeftEnd)
+        leftTriggerEndPercent = maxOf(rawLeftStart, rawLeftEnd)
+        val rawRightStart =
+            prefs.getInt(GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT, rightTriggerStartPercent).coerceIn(0, 100)
+        val rawRightEnd =
+            prefs.getInt(GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT, rightTriggerEndPercent).coerceIn(0, 100)
+        rightTriggerStartPercent = minOf(rawRightStart, rawRightEnd)
+        rightTriggerEndPercent = maxOf(rawRightStart, rawRightEnd)
+        zoneActionsEnabled = prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, zoneActionsEnabled)
         hapticFeedbackEnabled = prefs.getBoolean(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->
@@ -215,7 +348,13 @@ object RuntimeGestureConfig {
                 val savedAction =
                     prefs.getString(key, actionByKey[key])
                         ?: GestureConfig.defaultAction(edge, gesture)
-                actionByKey[key] = GestureConfig.sanitizeAction(gesture, savedAction)
+                val sanitizedBase = GestureConfig.sanitizeAction(gesture, savedAction)
+                actionByKey[key] = sanitizedBase
+                GestureConfig.zones.forEach { zone ->
+                    val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                    val savedZone = if (prefs.contains(zoneKey)) prefs.getString(zoneKey, null) else null
+                    actionByKey[zoneKey] = GestureConfig.sanitizeAction(gesture, savedZone ?: sanitizedBase)
+                }
             }
         }
     }
