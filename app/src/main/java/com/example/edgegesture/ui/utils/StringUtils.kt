@@ -34,11 +34,39 @@ fun gestureLabel(gesture: String): String {
 }
 
 fun actionLabel(action: String): String {
-    return when (action) {
-        GestureConfig.ACTION_NONE -> t("无动作", "No Action")
-        GestureConfig.ACTION_ONE_HAND_TAP -> t("单手点击屏幕", "One-Hand Tap")
-        GestureConfig.ACTION_RECENTS -> t("最近任务", "Recents")
+    return when {
+        action == GestureConfig.ACTION_NONE -> t("无动作", "No Action")
+        action == GestureConfig.ACTION_ONE_HAND_TAP -> t("单手点击屏幕", "One-Hand Tap")
+        action == GestureConfig.ACTION_BACK -> t("返回", "Back")
+        action == GestureConfig.ACTION_HOME -> t("主屏幕", "Home")
+        action == GestureConfig.ACTION_RECENTS -> t("最近任务", "Recents")
+        action == GestureConfig.ACTION_LAST_APP -> t("上一个应用", "Last App")
+        action == GestureConfig.ACTION_NOTIFICATIONS -> t("通知栏", "Notifications")
+        action == GestureConfig.ACTION_QUICK_SETTINGS -> t("快捷设置", "Quick Settings")
+        action == GestureConfig.ACTION_SCREENSHOT -> t("截屏", "Screenshot")
+        action == GestureConfig.ACTION_LOCK_SCREEN -> t("锁屏", "Lock Screen")
+        action == GestureConfig.ACTION_SPLIT_SCREEN -> t("分屏", "Split Screen")
+        action == GestureConfig.ACTION_OPEN_AUTOMATION -> t("打开自动化", "Open Automation")
+        action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> t("运行自动化", "Run Automation")
         else -> action
+    }
+}
+
+fun zoneLabel(zone: String): String {
+    return when (zone) {
+        "top" -> t("上区", "Top Zone")
+        "mid" -> t("中区", "Middle Zone")
+        "bottom" -> t("下区", "Bottom Zone")
+        else -> zone
+    }
+}
+
+fun pointerDwellModeLabel(mode: String): String {
+    return when (mode) {
+        GestureConfig.POINTER_DWELL_OFF -> t("关闭", "Off")
+        GestureConfig.POINTER_DWELL_LONG_PRESS -> t("停顿长按", "Dwell Long Press")
+        GestureConfig.POINTER_DWELL_LONG_PRESS_DRAG -> t("停顿长按并拖动", "Dwell Long Press & Drag")
+        else -> mode
     }
 }
 

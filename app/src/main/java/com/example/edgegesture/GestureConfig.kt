@@ -40,6 +40,16 @@ object GestureConfig {
     const val KEY_POINTER_COLOR_RED = "pointer_color_red"
     const val KEY_POINTER_COLOR_GREEN = "pointer_color_green"
     const val KEY_POINTER_COLOR_BLUE = "pointer_color_blue"
+    const val KEY_POINTER_DWELL_MODE = "pointer_dwell_mode"
+    const val KEY_POINTER_DWELL_MS = "pointer_dwell_ms"
+    const val KEY_PAUSE_IN_LANDSCAPE = "pause_in_landscape"
+    const val KEY_BLOCKED_PACKAGES = "blocked_packages"
+    const val KEY_INDEPENDENT_EDGE_REGIONS = "independent_edge_regions"
+    const val KEY_LEFT_TRIGGER_START_PERCENT = "left_trigger_start_percent"
+    const val KEY_LEFT_TRIGGER_END_PERCENT = "left_trigger_end_percent"
+    const val KEY_RIGHT_TRIGGER_START_PERCENT = "right_trigger_start_percent"
+    const val KEY_RIGHT_TRIGGER_END_PERCENT = "right_trigger_end_percent"
+    const val KEY_ZONE_ACTIONS_ENABLED = "zone_actions_enabled"
     const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val STATUS_PREFS_NAME = "hook_status"
@@ -52,12 +62,23 @@ object GestureConfig {
     const val ACTION_BACK = "back"
     const val ACTION_HOME = "home"
     const val ACTION_RECENTS = "recents"
+    const val ACTION_LAST_APP = "last_app"
     const val ACTION_NOTIFICATIONS = "notifications"
+    const val ACTION_QUICK_SETTINGS = "quick_settings"
     const val ACTION_ONE_HAND_TAP = "one_hand_tap"
     const val ACTION_LAUNCH_APP = "launch_app"
     const val ACTION_SCREENSHOT = "screenshot"
+    const val ACTION_LOCK_SCREEN = "lock_screen"
     const val ACTION_SPLIT_SCREEN = "split_screen"
+    const val ACTION_OPEN_AUTOMATION = "open_automation"
     const val ACTION_POWER_MENU = "power_menu"
+    const val ACTION_AUTOMATION_PREFIX = "automation:"
+    const val ACTION_TRIGGER_AUTOMATION = "com.example.edgegesture.TRIGGER_AUTOMATION"
+    const val EXTRA_AUTOMATION_TASK_ID = "automation_task_id"
+
+    const val POINTER_DWELL_OFF = "off"
+    const val POINTER_DWELL_LONG_PRESS = "long_press"
+    const val POINTER_DWELL_LONG_PRESS_DRAG = "long_press_drag"
 
     const val POINTER_MAPPING_PRECISION = "precision"
     const val POINTER_STYLE_LINE_ARROW = "line_arrow"
@@ -99,6 +120,13 @@ object GestureConfig {
     const val DEFAULT_POINTER_COLOR_RED = 0
     const val DEFAULT_POINTER_COLOR_GREEN = 220
     const val DEFAULT_POINTER_COLOR_BLUE = 80
+    const val DEFAULT_POINTER_DWELL_MODE = POINTER_DWELL_LONG_PRESS_DRAG
+    const val DEFAULT_POINTER_DWELL_MS = 520
+    const val POINTER_DWELL_MIN_MS = 350
+    const val POINTER_DWELL_MAX_MS = 900
+    const val DEFAULT_PAUSE_IN_LANDSCAPE = false
+    const val DEFAULT_INDEPENDENT_EDGE_REGIONS = false
+    const val DEFAULT_ZONE_ACTIONS_ENABLED = false
     const val DEFAULT_HAPTIC_FEEDBACK_ENABLED = true
 
     const val ACCESSIBILITY_MIN_EDGE_WIDTH_DP = 8
@@ -133,6 +161,13 @@ object GestureConfig {
             "Tracker + Cursor",
         )
 
+    val pointerDwellModes =
+        listOf(
+            POINTER_DWELL_OFF,
+            POINTER_DWELL_LONG_PRESS,
+            POINTER_DWELL_LONG_PRESS_DRAG,
+        )
+
     val notificationShadeModes =
         listOf(
             NOTIFICATION_SHADE_RELEASE,
@@ -140,6 +175,7 @@ object GestureConfig {
         )
 
     val edges = listOf("left", "right")
+    val zones = listOf("top", "mid", "bottom")
     val gestures =
         listOf(
             "double_click",
@@ -149,14 +185,37 @@ object GestureConfig {
         listOf(
             ACTION_NONE,
             ACTION_ONE_HAND_TAP,
+            ACTION_BACK,
+            ACTION_HOME,
             ACTION_RECENTS,
+            ACTION_LAST_APP,
+            ACTION_NOTIFICATIONS,
+            ACTION_QUICK_SETTINGS,
+            ACTION_SCREENSHOT,
+            ACTION_LOCK_SCREEN,
+            ACTION_SPLIT_SCREEN,
+            ACTION_OPEN_AUTOMATION,
         )
-    val actionLabels = listOf("无动作", "单手点击屏幕", "最近任务")
+    val actionLabels =
+        listOf(
+            "无动作",
+            "单手点击屏幕",
+            "返回",
+            "主屏幕",
+            "最近任务",
+            "上一个应用",
+            "通知栏",
+            "快捷设置",
+            "截屏",
+            "锁屏",
+            "分屏",
+            "打开自动化",
+        )
 
     fun actionValuesForGesture(gesture: String): List<String> {
         return when (gesture) {
-            "swipe_up" -> listOf(ACTION_NONE, ACTION_ONE_HAND_TAP)
-            "double_click" -> listOf(ACTION_NONE, ACTION_RECENTS)
+            "swipe_up" -> actionValues
+            "double_click" -> actionValues.filter { it != ACTION_ONE_HAND_TAP }
             else -> listOf(ACTION_NONE)
         }
     }
@@ -166,6 +225,31 @@ object GestureConfig {
         gesture: String,
     ): String {
         return "action_${edge}_$gesture"
+    }
+
+    fun zoneActionKey(
+        edge: String,
+        zone: String,
+        gesture: String,
+    ): String {
+        return "action_${edge}_${zone}_$gesture"
+    }
+
+    fun allActionKeys(): List<String> {
+        return buildList {
+            edges.forEach { edge ->
+                gestures.forEach { gesture ->
+                    add(actionKey(edge, gesture))
+                }
+            }
+            edges.forEach { edge ->
+                zones.forEach { zone ->
+                    gestures.forEach { gesture ->
+                        add(zoneActionKey(edge, zone, gesture))
+                    }
+                }
+            }
+        }
     }
 
     fun defaultAction(
@@ -179,10 +263,27 @@ object GestureConfig {
         }
     }
 
+    fun defaultZoneAction(
+        edge: String,
+        zone: String,
+        gesture: String,
+    ): String {
+        return defaultAction(edge, gesture)
+    }
+
+    fun isAutomationTaskAction(action: String): Boolean {
+        if (!action.startsWith(ACTION_AUTOMATION_PREFIX)) return false
+        val id = action.removePrefix(ACTION_AUTOMATION_PREFIX)
+        return id.length in 1..80 && id.none { it.isWhitespace() || it.isISOControl() }
+    }
+
     fun sanitizeAction(
         gesture: String,
         action: String,
     ): String {
+        if ((gesture == "swipe_up" || gesture == "double_click") && isAutomationTaskAction(action)) {
+            return action
+        }
         return action.takeIf { it in actionValuesForGesture(gesture) } ?: ACTION_NONE
     }
 
@@ -196,6 +297,10 @@ object GestureConfig {
 
     fun sanitizeNotificationShadeMode(mode: String?): String {
         return mode?.takeIf { it in notificationShadeModes } ?: DEFAULT_NOTIFICATION_SHADE_MODE
+    }
+
+    fun sanitizePointerDwellMode(mode: String?): String {
+        return mode?.takeIf { it in pointerDwellModes } ?: DEFAULT_POINTER_DWELL_MODE
     }
 
     fun putConfigExtras(
@@ -286,6 +391,48 @@ object GestureConfig {
         intent.putExtra(KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
         actionByKey.forEach { (key, value) ->
             intent.putExtra(key, sanitizeActionKey(key, value))
+        }
+        return intent
+    }
+
+    fun putExtendedConfigExtras(
+        intent: Intent,
+        pointerDwellMode: String,
+        pointerDwellMs: Int,
+        pauseInLandscape: Boolean,
+        blockedPackages: Set<String>,
+        independentEdgeRegions: Boolean,
+        leftTriggerStartPercent: Int,
+        leftTriggerEndPercent: Int,
+        rightTriggerStartPercent: Int,
+        rightTriggerEndPercent: Int,
+        zoneActionsEnabled: Boolean,
+        actionByKey: Map<String, String>,
+    ): Intent {
+        val leftStart = leftTriggerStartPercent.coerceIn(0, 100)
+        val leftEnd = leftTriggerEndPercent.coerceIn(0, 100)
+        val rightStart = rightTriggerStartPercent.coerceIn(0, 100)
+        val rightEnd = rightTriggerEndPercent.coerceIn(0, 100)
+        intent.putExtra(KEY_POINTER_DWELL_MODE, sanitizePointerDwellMode(pointerDwellMode))
+        intent.putExtra(KEY_POINTER_DWELL_MS, pointerDwellMs.coerceIn(POINTER_DWELL_MIN_MS, POINTER_DWELL_MAX_MS))
+        intent.putExtra(KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
+        intent.putExtra(KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(blockedPackages))
+        intent.putExtra(KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
+        intent.putExtra(KEY_LEFT_TRIGGER_START_PERCENT, minOf(leftStart, leftEnd))
+        intent.putExtra(KEY_LEFT_TRIGGER_END_PERCENT, maxOf(leftStart, leftEnd))
+        intent.putExtra(KEY_RIGHT_TRIGGER_START_PERCENT, minOf(rightStart, rightEnd))
+        intent.putExtra(KEY_RIGHT_TRIGGER_END_PERCENT, maxOf(rightStart, rightEnd))
+        intent.putExtra(KEY_ZONE_ACTIONS_ENABLED, zoneActionsEnabled)
+        edges.forEach { edge ->
+            zones.forEach { zone ->
+                gestures.forEach { gesture ->
+                    val key = zoneActionKey(edge, zone, gesture)
+                    val value = actionByKey[key]
+                    if (value != null) {
+                        intent.putExtra(key, sanitizeAction(gesture, value))
+                    }
+                }
+            }
         }
         return intent
     }

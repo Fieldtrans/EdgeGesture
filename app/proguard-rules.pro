@@ -24,6 +24,10 @@
 -keep class com.example.edgegesture.AccessibilityPointerController { *; }
 -keep class com.example.edgegesture.EdgeAccessibilityService { *; }
 -keep class com.example.edgegesture.AccessibilityActionDispatcher { *; }
+-keep class com.example.edgegesture.SceneGuard { *; }
+-keep class com.example.edgegesture.PointerDwellMachine { *; }
+-keep class com.example.edgegesture.PointerDwellMachine$* { *; }
+-keep class com.example.edgegesture.EdgeTileService { *; }
 -keep class com.example.edgegesture.compat.VersionCompat { *; }
 
 # Keep only hook/IPC-facing automation classes so AutomationActivity Compose UI can shrink

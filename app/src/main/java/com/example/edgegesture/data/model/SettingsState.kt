@@ -3,6 +3,8 @@ package com.example.edgegesture.data.model
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.SceneGuard
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -48,6 +50,16 @@ data class SettingsState(
     val pointerColorBlue: Int,
     val hapticFeedbackEnabled: Boolean,
     val actionByKey: Map<String, String>,
+    val pointerDwellMode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE,
+    val pointerDwellMs: Int = GestureConfig.DEFAULT_POINTER_DWELL_MS,
+    val pauseInLandscape: Boolean = GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE,
+    val blockedPackages: Set<String> = emptySet(),
+    val independentEdgeRegions: Boolean = GestureConfig.DEFAULT_INDEPENDENT_EDGE_REGIONS,
+    val leftTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+    val leftTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+    val rightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+    val rightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+    val zoneActionsEnabled: Boolean = GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED,
 ) {
     /**
      * Get pointer color as Compose Color
@@ -76,6 +88,10 @@ data class SettingsState(
         val actions = JSONObject()
         actionByKey.toSortedMap().forEach { (key, value) ->
             actions.put(key, value)
+        }
+        val blockedArray = JSONArray()
+        blockedPackages.sorted().forEach { pkg ->
+            blockedArray.put(pkg)
         }
 
         return JSONObject()
@@ -115,6 +131,16 @@ data class SettingsState(
             .put("pointerColorGreen", pointerColorGreen)
             .put("pointerColorBlue", pointerColorBlue)
             .put("hapticFeedbackEnabled", hapticFeedbackEnabled)
+            .put("pointerDwellMode", pointerDwellMode)
+            .put("pointerDwellMs", pointerDwellMs)
+            .put("pauseInLandscape", pauseInLandscape)
+            .put("blockedPackages", blockedArray)
+            .put("independentEdgeRegions", independentEdgeRegions)
+            .put("leftTriggerStartPercent", leftTriggerStartPercent)
+            .put("leftTriggerEndPercent", leftTriggerEndPercent)
+            .put("rightTriggerStartPercent", rightTriggerStartPercent)
+            .put("rightTriggerEndPercent", rightTriggerEndPercent)
+            .put("zoneActionsEnabled", zoneActionsEnabled)
             .put("actionByKey", actions)
             .toString(2)
     }
@@ -130,6 +156,10 @@ data class SettingsState(
                         GestureConfig.gestures.forEach { gesture ->
                             val key = GestureConfig.actionKey(edge, gesture)
                             put(key, GestureConfig.defaultAction(edge, gesture))
+                            GestureConfig.zones.forEach { zone ->
+                                val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                                put(zoneKey, GestureConfig.defaultZoneAction(edge, zone, gesture))
+                            }
                         }
                     }
                 }
@@ -214,17 +244,76 @@ data class SettingsState(
                                 } else {
                                     ""
                                 }
-                            put(
-                                key,
-                                GestureConfig.sanitizeAction(
-                                    gesture,
-                                    imported.takeIf { it in GestureConfig.actionValues }
-                                        ?: GestureConfig.defaultAction(edge, gesture),
-                                ),
-                            )
+                            val baseAction =
+                                if (imported.isNotEmpty() &&
+                                    (imported in GestureConfig.actionValues || GestureConfig.isAutomationTaskAction(imported))
+                                ) {
+                                    GestureConfig.sanitizeAction(gesture, imported)
+                                } else {
+                                    GestureConfig.defaultAction(edge, gesture)
+                                }
+                            put(key, baseAction)
+                            GestureConfig.zones.forEach { zone ->
+                                val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                                val importedZone =
+                                    if (actionsJson != null && !actionsJson.isNull(zoneKey)) {
+                                        actionsJson.optString(zoneKey, "")
+                                    } else {
+                                        ""
+                                    }
+                                val zoneAction =
+                                    if (importedZone.isNotEmpty() &&
+                                        (
+                                            importedZone in GestureConfig.actionValues ||
+                                                GestureConfig.isAutomationTaskAction(importedZone)
+                                        )
+                                    ) {
+                                        GestureConfig.sanitizeAction(gesture, importedZone)
+                                    } else {
+                                        baseAction
+                                    }
+                                put(zoneKey, zoneAction)
+                            }
                         }
                     }
                 }
+            val rawPointerDwellMode =
+                if (!json.isNull("pointerDwellMode")) {
+                    json.optString("pointerDwellMode", GestureConfig.DEFAULT_POINTER_DWELL_MODE)
+                } else {
+                    GestureConfig.DEFAULT_POINTER_DWELL_MODE
+                }
+            val blockedPackages =
+                when {
+                    json.isNull("blockedPackages") -> emptySet()
+                    json.optJSONArray("blockedPackages") != null -> {
+                        val arr = json.optJSONArray("blockedPackages")
+                        val tokens =
+                            buildList {
+                                if (arr != null) {
+                                    for (i in 0 until arr.length()) {
+                                        if (!arr.isNull(i)) {
+                                            add(arr.optString(i, ""))
+                                        }
+                                    }
+                                }
+                            }
+                        SceneGuard.parseBlockedPackages(tokens.joinToString(","))
+                    }
+                    else -> SceneGuard.parseBlockedPackages(json.optString("blockedPackages", ""))
+                }
+            val rawLeftTriggerStart =
+                json.optInt("leftTriggerStartPercent", GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT)
+                    .coerceIn(0, 100)
+            val rawLeftTriggerEnd =
+                json.optInt("leftTriggerEndPercent", GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT)
+                    .coerceIn(0, 100)
+            val rawRightTriggerStart =
+                json.optInt("rightTriggerStartPercent", GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT)
+                    .coerceIn(0, 100)
+            val rawRightTriggerEnd =
+                json.optInt("rightTriggerEndPercent", GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT)
+                    .coerceIn(0, 100)
             val rawPointerStyle =
                 if (!json.isNull("pointerControlStyle")) {
                     json.optString("pointerControlStyle", GestureConfig.DEFAULT_POINTER_CONTROL_STYLE)
@@ -387,6 +476,20 @@ data class SettingsState(
                         GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED,
                     ),
                 actionByKey = actionByKey,
+                pointerDwellMode = GestureConfig.sanitizePointerDwellMode(rawPointerDwellMode),
+                pointerDwellMs =
+                    json.optInt("pointerDwellMs", GestureConfig.DEFAULT_POINTER_DWELL_MS)
+                        .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS),
+                pauseInLandscape = json.optBoolean("pauseInLandscape", GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE),
+                blockedPackages = blockedPackages,
+                independentEdgeRegions =
+                    json.optBoolean("independentEdgeRegions", GestureConfig.DEFAULT_INDEPENDENT_EDGE_REGIONS),
+                leftTriggerStartPercent = minOf(rawLeftTriggerStart, rawLeftTriggerEnd),
+                leftTriggerEndPercent = maxOf(rawLeftTriggerStart, rawLeftTriggerEnd),
+                rightTriggerStartPercent = minOf(rawRightTriggerStart, rawRightTriggerEnd),
+                rightTriggerEndPercent = maxOf(rawRightTriggerStart, rawRightTriggerEnd),
+                zoneActionsEnabled =
+                    json.optBoolean("zoneActionsEnabled", GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED),
             )
         }
     }
