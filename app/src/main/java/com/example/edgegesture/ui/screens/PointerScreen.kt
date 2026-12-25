@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
+import com.example.edgegesture.ui.components.GlideOption
+import com.example.edgegesture.ui.components.GlideSelect
 import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SettingsDivider
@@ -53,6 +56,7 @@ import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
+import com.example.edgegesture.ui.utils.pointerDwellModeLabel
 import com.example.edgegesture.ui.utils.t
 import java.util.Locale
 
@@ -221,6 +225,8 @@ private fun LinePointerPage(
             onValueChange = { onSettingsChange(settings.copy(pointerMarginDp = it)) },
         )
     }
+
+    AdvancedPointerActionsSection(settings, onSettingsChange)
 }
 
 @Composable
@@ -293,6 +299,74 @@ private fun TrackerPointerPage(
             range = 5..90,
             onValueChange = { onSettingsChange(settings.copy(trackerSmoothing = it)) },
         )
+    }
+
+    AdvancedPointerActionsSection(settings, onSettingsChange)
+}
+
+@Composable
+private fun AdvancedPointerActionsSection(
+    settings: SettingsState,
+    onSettingsChange: (SettingsState) -> Unit,
+) {
+    val dwellOptions =
+        GestureConfig.pointerDwellModes.map { mode ->
+            GlideOption(
+                value = mode,
+                label = pointerDwellModeLabel(mode),
+            )
+        }
+
+    SettingsSection(t("单手进阶操作", "Advanced Pointer Actions"), Icons.Rounded.TouchApp) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = t("悬停触发模式", "Dwell Action"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text =
+                        t(
+                            "指针停顿蓄力后松手可触发长按或拖拽。",
+                            "Pause to charge, then release to long press or drag.",
+                        ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            GlideSelect(
+                options = dwellOptions,
+                selectedValue = settings.pointerDwellMode,
+                onSelect = { mode -> onSettingsChange(settings.copy(pointerDwellMode = mode)) },
+                showTags = false,
+                menuWidth = 220.dp,
+                alignEnd = true,
+            )
+        }
+
+        if (settings.pointerDwellMode != GestureConfig.POINTER_DWELL_OFF) {
+            SettingsDivider()
+            SettingSlider(
+                title = t("悬停蓄力时间", "Dwell Hold Time"),
+                valueText = "${settings.pointerDwellMs}ms",
+                description = t("停顿多久后蓄满并进入长按状态。", "How long to hold still before arming long press."),
+                value = settings.pointerDwellMs,
+                defaultValue = GestureConfig.DEFAULT_POINTER_DWELL_MS,
+                range = GestureConfig.POINTER_DWELL_MIN_MS..GestureConfig.POINTER_DWELL_MAX_MS,
+                onValueChange = { onSettingsChange(settings.copy(pointerDwellMs = it)) },
+            )
+        }
     }
 }
 
