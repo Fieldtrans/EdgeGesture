@@ -3,11 +3,116 @@ package com.example.edgegesture
 import android.content.SharedPreferences
 import io.mockk.every
 import io.mockk.mockk
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class RuntimeGestureConfigTest {
+    private var prevEnabled: Boolean = false
+    private var prevNotificationShadeMode: String = GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE
+    private var prevNotificationTopEdgeDp: Int = GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP
+    private var prevNotificationHotspotStartPercent: Int = GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT
+    private var prevNotificationHotspotEndPercent: Int = GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT
+    private var prevPointerTouchAreaDp: Int = GestureConfig.DEFAULT_POINTER_TOUCH_AREA_DP
+    private var prevPointerDwellMode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE
+    private var prevPointerDwellMs: Int = GestureConfig.DEFAULT_POINTER_DWELL_MS
+    private var prevPauseInLandscape: Boolean = false
+    private var prevBlockedPackages: Set<String> = emptySet()
+    private var prevIndependentEdgeRegions: Boolean = false
+    private var prevLeftTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
+    private var prevLeftTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
+    private var prevRightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
+    private var prevRightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
+    private var prevZoneActionsEnabled: Boolean = false
+    private val prevActions = mutableMapOf<String, String>()
+
+    @Before
+    fun saveConfig() {
+        prevEnabled = RuntimeGestureConfig.enabled
+        prevNotificationShadeMode = RuntimeGestureConfig.notificationShadeMode
+        prevNotificationTopEdgeDp = RuntimeGestureConfig.notificationTopEdgeDp
+        prevNotificationHotspotStartPercent = RuntimeGestureConfig.notificationHotspotStartPercent
+        prevNotificationHotspotEndPercent = RuntimeGestureConfig.notificationHotspotEndPercent
+        prevPointerTouchAreaDp = RuntimeGestureConfig.pointerTouchAreaDp
+        prevPointerDwellMode = RuntimeGestureConfig.pointerDwellMode
+        prevPointerDwellMs = RuntimeGestureConfig.pointerDwellMs
+        prevPauseInLandscape = RuntimeGestureConfig.pauseInLandscape
+        prevBlockedPackages = RuntimeGestureConfig.blockedPackages
+        prevIndependentEdgeRegions = RuntimeGestureConfig.independentEdgeRegions
+        prevLeftTriggerStartPercent = RuntimeGestureConfig.leftTriggerStartPercent
+        prevLeftTriggerEndPercent = RuntimeGestureConfig.leftTriggerEndPercent
+        prevRightTriggerStartPercent = RuntimeGestureConfig.rightTriggerStartPercent
+        prevRightTriggerEndPercent = RuntimeGestureConfig.rightTriggerEndPercent
+        prevZoneActionsEnabled = RuntimeGestureConfig.zoneActionsEnabled
+        prevActions.clear()
+        GestureConfig.edges.forEach { edgeName ->
+            val edge = EdgeGestureDetector.Edge.valueOf(edgeName.uppercase())
+            GestureConfig.gestures.forEach { gesture ->
+                prevActions[GestureConfig.actionKey(edgeName, gesture)] =
+                    RuntimeGestureConfig.actionFor(edge, gesture)
+                GestureConfig.zones.forEach { zone ->
+                    prevActions[GestureConfig.zoneActionKey(edgeName, zone, gesture)] =
+                        withZoneEnabled { RuntimeGestureConfig.actionFor(edge, zone, gesture) }
+                }
+            }
+        }
+    }
+
+    @After
+    fun restoreConfig() {
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.contains(any()) } answers {
+            val key = firstArg<String>()
+            key == GestureConfig.KEY_BLOCKED_PACKAGES || key in prevActions
+        }
+        every { prefs.getBoolean(any(), any()) } answers {
+            when (firstArg<String>()) {
+                GestureConfig.KEY_ENABLED -> prevEnabled
+                GestureConfig.KEY_PAUSE_IN_LANDSCAPE -> prevPauseInLandscape
+                GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS -> prevIndependentEdgeRegions
+                GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> prevZoneActionsEnabled
+                else -> secondArg()
+            }
+        }
+        every { prefs.getInt(any(), any()) } answers {
+            when (firstArg<String>()) {
+                GestureConfig.KEY_NOTIFICATION_TOP_EDGE_DP -> prevNotificationTopEdgeDp
+                GestureConfig.KEY_NOTIFICATION_HOTSPOT_START_PERCENT -> prevNotificationHotspotStartPercent
+                GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT -> prevNotificationHotspotEndPercent
+                GestureConfig.KEY_POINTER_TOUCH_AREA_DP -> prevPointerTouchAreaDp
+                GestureConfig.KEY_POINTER_DWELL_MS -> prevPointerDwellMs
+                GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT -> prevLeftTriggerStartPercent
+                GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT -> prevLeftTriggerEndPercent
+                GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT -> prevRightTriggerStartPercent
+                GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT -> prevRightTriggerEndPercent
+                else -> secondArg()
+            }
+        }
+        every { prefs.getString(any(), any()) } answers {
+            val key = firstArg<String>()
+            when (key) {
+                GestureConfig.KEY_NOTIFICATION_SHADE_MODE -> prevNotificationShadeMode
+                GestureConfig.KEY_POINTER_DWELL_MODE -> prevPointerDwellMode
+                GestureConfig.KEY_BLOCKED_PACKAGES -> prevBlockedPackages.joinToString(",")
+                else -> prevActions[key] ?: secondArg()
+            }
+        }
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+        RuntimeGestureConfig.blockedPackages = prevBlockedPackages
+    }
+
+    private fun <T> withZoneEnabled(block: () -> T): T {
+        val saved = RuntimeGestureConfig.zoneActionsEnabled
+        RuntimeGestureConfig.zoneActionsEnabled = true
+        return try {
+            block()
+        } finally {
+            RuntimeGestureConfig.zoneActionsEnabled = saved
+        }
+    }
+
     @Test
     fun updateFromPreferencesClampsRangesAndSanitizesActions() {
         val prefs = mockk<SharedPreferences>(relaxed = true)

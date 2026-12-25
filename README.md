@@ -10,66 +10,46 @@
 
 **语言 / Language:** 中文 | [English](#english)
 
-[下载 APK](https://github.com/Fieldtrans/EdgeGesture/releases/latest) | [文档目录](docs/README.md) | [安装指南](docs/INSTALL.zh-CN.md) | [排错指南](docs/TROUBLESHOOTING.zh-CN.md)
+[下载 APK](https://github.com/Fieldtrans/EdgeGesture/releases/latest) | [安装指南](docs/INSTALL.zh-CN.md) | [自动化指南](docs/AUTOMATION.zh-CN.md) | [排错指南](docs/TROUBLESHOOTING.zh-CN.md) | [更新日志](CHANGELOG.md)
 
-EdgeGesture 是一个单手边缘手势工具，用来解决大屏手机单手点不到屏幕上方或远处区域的问题。它支持免 Root 的无障碍模式，也支持 LSPosed/Xposed 增强模式。
+EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量自动化工具，帮助你轻松操作屏幕上方或远处区域。应用采用 **免 Root 无障碍模式** 与 **Root + LSPosed 增强模式** 双引擎架构，支持 Android 8.0+（`minSdk 26`，`compileSdk 36` / Android 16）。
 
-![EdgeGesture 演示](docs/edgegesture-homepage-demo.gif)
+## 双引擎对比
 
+| 对比项 | 免 Root 无障碍模式 | Root + LSPosed 增强模式 |
+| --- | --- | --- |
+| 权限要求 | 无需 Root，开启系统无障碍服务即可 | 需要 Root 并启用 LSPosed（推荐作用域：Android 系统/框架） |
+| 输入路径 | 无障碍服务边缘触发层 + 手势注入 | Hook `system_server` 输入过滤器（`IInputFilter`） |
+| 悬浮层占用 | 仅左右/顶部触发条 + 指针显示层 | 无透明全屏触摸层，视觉 Overlay 不拦截触摸 |
+| 自动化能力 | AutoX（找字点击、自动关弹窗、刷视频循环、签到结果校验）+ 悬浮标点 | 系统级实时触摸录制/回放 + 结合无障碍执行 AutoX 复合步骤 |
+| 重启要求 | 无需重启，开启即用 | 首次启用或更新模块后需重启手机 |
 
-## 功能亮点
+当两种模式同时开启时，LSPosed 增强模式会自动优先接管输入并暂停无障碍触摸层，避免重复触发。
 
-- 从边缘上划或双击触发丰富系统动作：单手点击、返回、主页、最近任务、切换上一个应用、下拉通知栏、快捷设置、截图、锁屏、分屏、打开自动化页或直接运行指定自动化任务。
-- 支持左右边缘独立垂直触发范围，并可选开启每条边缘「上 / 中 / 下」三段独立动作。
-- 支持免 Root 无障碍模式，也支持 Root + LSPosed 增强模式。
-- 直线箭头模式与 Tracker + Cursor 摇杆光标模式，均支持悬停蓄力长按与远程拖拽/滑动（可切换关闭 / 仅长按 / 长按+拖拽，并可调蓄力时长）。
-- 场景防误触与快捷开关：横屏自动暂停、按应用配置黑名单，并提供系统控制中心快捷设置磁贴（Quick Settings Tile）。
-- 自动化增强：支持按星期几定时（每天 / 工作日 / 周末 / 自定义）、锁屏解锁后 5 秒可跳过补跑倒计时，以及单任务 JSON 导入/导出/剪贴板分享。
-- 完整中英双语界面：应用内可切换「跟随系统 / 简体中文 / English」，并支持 Android 13+ 应用级语言设置。
-- 双击等待时间可调，方便在点击穿透速度和双击识别稳定性之间取舍。
-- 可调触发区域、控制圆、指针速度、平滑度、颜色、取消时间和取消距离。
-- 支持顶部触发通知栏下拉，并带轻量无框羽化预动画。
-- 支持全局配置导入和导出。
+## 核心特性
 
-## 使用要求
+- **单手指针与悬停进阶操作**：支持 **直线箭头** 与 **Tracker + Cursor 摇杆光标** 两种模式；松手即点，并支持悬停蓄力长按与远程拖拽/滑动（可切换「关闭 / 停顿长按 / 停顿长按并拖动」，蓄力时长 `350–900ms` 可调，带径向蓄力进度环与拖拽轨迹箭头）。
+- **扩展系统动作与分区触发**：左右边缘上划与双击支持单手点击、返回、主页、最近任务、切换上一个应用、下拉通知栏、快捷设置、截图、锁屏、分屏、打开自动化页或直接运行指定自动化任务；支持左右边缘独立垂直触发范围，以及可选的每侧「上 / 中 / 下」三段独立动作；顶部通知栏触发带无框羽化雾面预动画。
+- **场景防误触与快捷磁贴**：支持横屏自动暂停、可搜索的应用黑名单，以及系统下拉控制中心「边缘手势」快捷磁贴（Android 13+ 支持一键请求添加）。
+- **AutoX + 触摸录制自动化**：提供可拖动悬浮标点/滑动/文本录制器（免 Root）与 LSPosed 实时触摸录制；支持找字点击、自动关弹窗、拟人化刷视频循环与文本校验；支持按星期定时（每天 / 工作日 / 周末 / 自定义）、锁屏错过后解锁 5 秒可跳过补跑倒计时，以及单任务 JSON 导入/导出/剪贴板分享。
+- **Material 3 Expressive Bento 界面与中英双语**：内置统一触感反馈（`HapticEngine`）、卡片物理按压动效、滑块长按弹性重置，全面支持简体中文与 English（应用内切换「跟随系统 / 简体中文 / English」，兼容 Android 13+ 应用级语言）。
 
-- 普通模式：无需 Root，需要开启 EdgeGesture 无障碍服务。
-- 增强模式：需要 Root，并安装启用 LSPosed。
-- 支持 Android 8.0+ (API 26+)，目标 Android 16 (API 36)。
-- 使用 LSPosed 增强模式时，推荐作用域会标记 Android 系统/框架。
+## 安装与上手
 
-## 安装方法
+1. 前往 [Releases](https://github.com/Fieldtrans/EdgeGesture/releases/latest) 下载最新版 APK 并安装。
+2. **免 Root 使用**：打开 EdgeGesture，在首页**双引擎状态/切换卡片**中点击前往系统无障碍设置并启用 EdgeGesture。
+3. **LSPosed 增强使用**：在 LSPosed 中启用 EdgeGesture，勾选带推荐标记的 **Android 系统/框架** 作用域后重启手机。
+4. 打开首页顶部的**总开关**启用边缘手势。所有设置修改后均会自动保存并实时生效，无需手动点击保存按钮。
 
-1. 在 [Releases](https://github.com/Fieldtrans/EdgeGesture/releases/latest) 下载最新版 APK。
-2. 安装 APK。
-3. 免 Root 使用：打开 EdgeGesture，进入系统无障碍设置并启用 EdgeGesture。
-4. LSPosed 增强使用：在 LSPosed 中启用 EdgeGesture，并勾选带推荐标记的 Android 系统/框架作用域。
-5. 使用 LSPosed 增强模式时，重启手机。
-6. 打开 EdgeGesture，启用你需要的手势模式并保存配置。
+如遇无响应问题，请参阅 [安装指南](docs/INSTALL.zh-CN.md)、[自动化指南](docs/AUTOMATION.zh-CN.md) 与 [排错指南](docs/TROUBLESHOOTING.zh-CN.md)。
 
-如果手势没有反应，请在 LSPosed 日志中搜索 `EdgeGesture`。
+## 编译与验证
 
-更详细的步骤见 [安装指南](docs/INSTALL.zh-CN.md) 和 [排错指南](docs/TROUBLESHOOTING.zh-CN.md)。
-
-### 直线箭头
-
-从右侧边缘上划后出现绿色箭头。拇指只需要在小范围里移动，箭头会映射到更大的屏幕范围。松手后点击箭头尖所在位置。
-
-### Tracker + Cursor
-
-从右侧边缘上划后出现摇杆球和光标。通过摇杆区域控制光标移动，松手时如果不在取消圆内，就会执行点击。
-
-## 编译
+需要 **JDK 21** 与 Android SDK（API 36）。
 
 ```bash
-# 构建 Release 版本
-./gradlew :app:assembleRelease
-
-# 运行测试
-./gradlew test
-
-# 代码质量检查
-./gradlew detekt ktlintCheck
+# 代码规范检查、单元测试与 Release 构建
+./gradlew :app:ktlintCheck :app:testDebugUnitTest :app:assembleRelease
 ```
 
 Release APK 输出位置：
@@ -78,81 +58,57 @@ Release APK 输出位置：
 app/build/outputs/apk/release/EdgeGesture-v1.4.2.apk
 ```
 
-开发者请参考 [文档目录](docs/README.md)。
+更多文档与发布流程请查看 [文档目录](docs/README.md) 与 [更新日志](CHANGELOG.md)。
 
-## 当前状态
-
-`v1.4.2` 在 `v1.4.1` Bento 仪表盘、物理卡片微交互与双引擎架构基础上，补齐了以下核心能力：
-
-- **单手指针进阶操作**：直线箭头与 Tracker + Cursor 模式均支持悬停蓄力长按与锁定起点后的远程拖拽/滑动（含蓄力进度环与轨迹箭头提示）。
-- **场景防误触与快捷磁贴**：新增横屏自动暂停、可搜索的应用黑名单，以及系统控制中心快捷设置磁贴（Android 13+ 支持一键请求添加）。
-- **扩展系统动作与分区触发**：动作扩展至返回、主页、最近任务、上一个应用、通知栏、快捷设置、截图、锁屏、分屏、打开自动化与运行指定自动化任务；支持左右独立垂直触发区间与可选「上 / 中 / 下」三段独立动作。
-- **自动化调度与分享**：支持星期掩码定时（每天 / 工作日 / 周末 / 自定义）、锁屏错过后解锁 5 秒倒计时补跑（可点击跳过），以及单任务 JSON 导入/导出/剪贴板分享；使用方法与限制见 [自动化指南](docs/AUTOMATION.zh-CN.md)。
-- **双语支持**：全面支持简体中文与 English（应用内「跟随系统 / 简体中文 / English」切换，兼容 Android 13+ 应用级语言）。
-
-当前版本：`1.4.2`。
-
-详见 [更新日志](CHANGELOG.md) 和 [文档目录](docs/README.md)。
-
-该模块会 hook `system_server` 的输入处理逻辑，请谨慎使用，并在测试自定义版本前保留可恢复手段。
+> **安全提示**：LSPosed 增强模式会 hook `system_server` 的输入处理逻辑，请谨慎使用，并在测试自定义构建前保留可恢复手段。
 
 开源协议：[GPL-3.0](LICENSE)。
+
+---
 
 ## English
 
 **Language / 语言:** [中文](#edgegesture) | English
 
-[Download APK](https://github.com/Fieldtrans/EdgeGesture/releases/latest) | [Docs](docs/README.md) | [Install Guide](docs/INSTALL.zh-CN.md) | [Troubleshooting](docs/TROUBLESHOOTING.zh-CN.md)
+[Download APK](https://github.com/Fieldtrans/EdgeGesture/releases/latest) | [Docs](docs/README.md) | [Install Guide](docs/INSTALL.zh-CN.md) | [Automation Guide](docs/AUTOMATION.zh-CN.md) | [Troubleshooting](docs/TROUBLESHOOTING.zh-CN.md) | [Changelog](CHANGELOG.md)
 
-One-handed edge gestures for large phones. EdgeGesture helps you tap hard-to-reach areas of the screen and supports both a no-root Accessibility mode and an LSPosed/Xposed enhanced mode.
+EdgeGesture is a one-handed edge gesture and lightweight automation utility for large Android phones. It ships with a dual-engine architecture—**No-Root Accessibility** and **Root + LSPosed Enhanced**—supporting Android 8.0+ (`minSdk 26`, `compileSdk 36` / Android 16).
 
-## Highlights
+## Dual-Engine Comparison
 
-- Edge swipe up and double tap support expanded actions: One-hand Tap, Back, Home, Recents, Last App, Notification Shade, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation, or Run a specific Automation Task.
-- Independent Left/Right vertical trigger ranges with optional Top / Mid / Bottom 3-zone actions per edge.
-- Supports no-root Accessibility mode and Root + LSPosed enhanced mode.
-- Line Arrow and Tracker + Cursor modes with pointer dwell long-press and remote drag/swipe (selectable Off / Long Press / Long Press + Drag, with adjustable hold duration).
-- Scene guard and Quick Settings tile: landscape auto-pause, searchable per-app blacklist, and a control center Quick Settings tile.
-- Automation upgrades: weekday schedules (Daily / Weekdays / Weekends / custom days), post-unlock 5-second catch-up countdown with Skip, and single-task JSON import/export/clipboard sharing.
-- Full bilingual English and Simplified Chinese UI (`Follow System` / `简体中文` / `English`), including Android 13+ per-app language support.
-- Configurable double-tap wait time for balancing tap pass-through latency and double-tap recognition.
-- Adjustable trigger area, control circle, pointer speed, smoothing, color, cancel timeout, and cancel distance.
-- Top notification shade trigger with a borderless feathered mist pre-animation.
-- Global configuration import and export.
-- No transparent full-screen touch layer in the enhanced path; the visual overlay does not consume touches.
+| Item | No-Root Accessibility | Root + LSPosed Enhanced |
+| --- | --- | --- |
+| Requirements | No root; enable Accessibility service | Root + LSPosed (scope: Android System Framework) |
+| Input Path | Accessibility edge trigger strip + gesture dispatch | Hooks `system_server` `IInputFilter` |
+| Overlay Footprint | Lightweight edge/top trigger strip + pointer visual | No transparent full-screen touch layer; visuals do not consume touches |
+| Automation | AutoX (Find & Tap, popup dismissal, video feed loop, text check) + floating pin recorder | Live system touch recording/replay + Accessibility AutoX step support |
+| Reboot Required | No | Yes, after first enable or module update |
 
-## Requirements
+When both engines are enabled, LSPosed Enhanced automatically takes priority and pauses the Accessibility touch layer to prevent duplicate triggers.
 
-- Standard mode: no root required, but the EdgeGesture Accessibility service must be enabled.
-- Enhanced mode: rooted Android device with LSPosed installed and enabled.
-- Android 16 / API 36 target build.
-- For enhanced mode, LSPosed marks Android system/framework as the recommended scope.
+## Key Features
+
+- **One-Hand Pointer & Dwell Actions**: Both **Line Arrow** and **Tracker + Cursor** support release-to-tap plus hover dwell long-press and remote drag/swipe (`Off` / `Dwell Long Press` / `Dwell Long Press & Drag`, `350–900ms` configurable hold time, radial charge arc, and drag trajectory arrow).
+- **Expanded Actions & Zoned Triggers**: Map left/right edge swipe-up and double-tap to One-hand Tap, Back, Home, Recents, Last App, Notification Shade, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation, or Run a saved Automation Task; independent Left/Right vertical ranges with optional Top / Mid / Bottom 3-zone actions per edge; borderless feathered mist top notification hotspot.
+- **Scene Guard & Quick Settings Tile**: Landscape auto-pause, searchable per-app blacklist, and a system Quick Settings tile (one-tap add prompt on Android 13+).
+- **AutoX + Touch Recording Automation**: Floating draggable pin/swipe/text recorder overlay (rootless) plus LSPosed live touch recording; Find & Tap, Auto Popup Dismissal, Humanized Video Feed Loop, and Text Verification; weekday schedules (Daily / Weekdays / Weekends / custom days), post-unlock 5-second skippable catch-up countdown, and single-task JSON import/export/clipboard sharing.
+- **Material 3 Expressive Bento UI & Bilingual Support**: Tactile haptics (`HapticEngine`), physical card press motion, elastic long-press-to-default sliders, and full Simplified Chinese & English support (`Follow System` / `简体中文` / `English`, including Android 13+ per-app language).
 
 ## Installation
 
-1. Download the latest APK from [Releases](https://github.com/Fieldtrans/EdgeGesture/releases/latest).
-2. Install the APK.
-3. For no-root use, open EdgeGesture, go to Android Accessibility settings, and enable EdgeGesture.
-4. For LSPosed enhanced use, enable EdgeGesture in LSPosed and select the recommended Android system/framework scope.
-5. Reboot the phone when using LSPosed enhanced mode.
-6. Open EdgeGesture, enable the gesture mode you want, and save the config.
+1. Download and install the latest APK from [Releases](https://github.com/Fieldtrans/EdgeGesture/releases/latest).
+2. **No-Root mode**: Open EdgeGesture, use the **Dual-Engine** card on the home dashboard to open Android Accessibility settings, and enable EdgeGesture.
+3. **LSPosed Enhanced mode**: Enable EdgeGesture in LSPosed, select the recommended **Android System / Framework** scope, and reboot.
+4. Turn on the **Hero master switch** at the top of the home screen. All settings save automatically and take effect immediately—no manual save step is needed.
 
-If gestures do not respond, open LSPosed logs and search for `EdgeGesture`.
+See [Install Guide](docs/INSTALL.zh-CN.md), [Automation Guide](docs/AUTOMATION.zh-CN.md), and [Troubleshooting](docs/TROUBLESHOOTING.zh-CN.md) for detailed instructions.
 
-For detailed setup and troubleshooting, see [安装指南](docs/INSTALL.zh-CN.md) and [排错指南](docs/TROUBLESHOOTING.zh-CN.md).
+## Build & Verification
 
-### Line Pointer
-
-Swipe up from the right edge to show a green arrow. Move your thumb inside a small control area; the arrow maps that movement to a larger screen range. Releasing taps at the arrow tip.
-
-### Tracker + Cursor
-
-Swipe up to show a tracker ball and cursor. Move the tracker in a joystick-like area to control the cursor. Releasing outside the cancel circle performs a tap.
-
-## Build
+Requires **JDK 21** and Android SDK (API 36).
 
 ```bash
-./gradlew :app:assembleRelease
+./gradlew :app:ktlintCheck :app:testDebugUnitTest :app:assembleRelease
 ```
 
 Release APK output:
@@ -161,22 +117,6 @@ Release APK output:
 app/build/outputs/apk/release/EdgeGesture-v1.4.2.apk
 ```
 
-## Status
-
-`v1.4.2` builds on `v1.4.1`'s Bento dashboard, tactile micro-interactions, and dual-engine architecture with:
-
-- **Advanced Pointer Actions**: Pointer dwell long-press and remote drag/swipe for both Line Arrow and Tracker + Cursor modes (with radial charge ring and drag trajectory arrow feedback).
-- **Scene Guard & Quick Settings Tile**: Landscape auto-pause, searchable per-app blacklist, and a system Quick Settings tile (with one-tap add prompt on Android 13+).
-- **Expanded Actions & Zoned Triggers**: Back, Home, Recents, Last App, Notification Shade, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation, and direct Automation Task triggers; independent Left/Right vertical trigger bounds and optional Top / Mid / Bottom 3-zone actions.
-- **Automation Scheduling & Sharing**: Weekday schedules (Daily / Weekdays / Weekends / custom days), post-unlock 5s catch-up countdown with Skip, and single-task JSON import/export/clipboard sharing.
-- **Bilingual Support**: English and Simplified Chinese (`Follow System` / `简体中文` / `English`, plus Android 13+ per-app language config).
-
-Current version: `1.4.2`.
-
-This module hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.
+> **Safety Notice**: The LSPosed enhanced engine hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.
 
 License: [GPL-3.0](LICENSE).
-
-## Contributors
-
-See [CONTRIBUTORS.md](CONTRIBUTORS.md).
