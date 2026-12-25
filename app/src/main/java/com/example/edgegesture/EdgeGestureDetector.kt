@@ -93,6 +93,8 @@ class EdgeGestureDetector(
         }
     }
 
+    fun hasActiveSession(): Boolean = session != null
+
     fun reset() {
         session = null
         pendingDoubleTap = null
@@ -103,16 +105,21 @@ class EdgeGestureDetector(
         event: MotionEvent,
     ): Decision {
         if (!RuntimeGestureConfig.enabled) {
-            session = null
+            reset()
             return Decision.FORWARD
         }
 
         if (!DeviceState.canRunGestures(context)) {
-            session = null
+            reset()
             return Decision.FORWARD
         }
 
         val bounds = screenBounds(context)
+        if (bounds.first <= 0f || bounds.second <= 0f) {
+            session = null
+            clearExpiredDoubleTap(event.eventTime)
+            return Decision.FORWARD
+        }
         val density = density(context)
         val edgeWidth = RuntimeGestureConfig.edgeWidthDp * density
         val edge = resolveEdge(bounds.first, bounds.second, edgeWidth, event.rawX, event.rawY)
@@ -397,7 +404,12 @@ class EdgeGestureDetector(
         eventTime: Long,
     ): Boolean {
         val pending = pendingDoubleTap ?: return false
-        return pending.edge == edge && eventTime - pending.eventTime <= doubleTapTimeoutMs()
+        return isPendingDoubleTapValid(
+            pendingEdge = pending.edge,
+            currentEdge = edge,
+            deltaTimeMs = eventTime - pending.eventTime,
+            timeoutMs = doubleTapTimeoutMs(),
+        )
     }
 
     private fun isMatchingDoubleTap(
@@ -426,7 +438,8 @@ class EdgeGestureDetector(
 
     private fun clearExpiredDoubleTap(eventTime: Long) {
         val pending = pendingDoubleTap ?: return
-        if (eventTime - pending.eventTime > doubleTapTimeoutMs()) {
+        val delta = eventTime - pending.eventTime
+        if (delta < 0L || delta > doubleTapTimeoutMs()) {
             pendingDoubleTap = null
         }
     }
@@ -520,22 +533,26 @@ class EdgeGestureDetector(
         return vertical >= POSSIBLE_UP_DISTANCE_DP * density && vertical > horizontal * 0.9f
     }
 
-    private fun screenBounds(context: Context): Pair<Float, Float> {
+    private fun ensureMetrics(context: Context) {
         val configHash = context.resources.configuration.hashCode()
-        if (cachedScreenWidth > 0f && cachedScreenHeight > 0f && configHash == lastConfigurationHash) {
-            return cachedScreenWidth to cachedScreenHeight
+        if (cachedScreenWidth > 0f && cachedScreenHeight > 0f && cachedDensity > 0f && configHash == lastConfigurationHash) {
+            return
         }
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val bounds = VersionCompat.getScreenBounds(windowManager)
         cachedScreenWidth = bounds.width().toFloat()
         cachedScreenHeight = bounds.height().toFloat()
+        cachedDensity = context.resources.displayMetrics.density
         lastConfigurationHash = configHash
+    }
+
+    private fun screenBounds(context: Context): Pair<Float, Float> {
+        ensureMetrics(context)
         return cachedScreenWidth to cachedScreenHeight
     }
 
     private fun density(context: Context): Float {
-        if (cachedDensity > 0f) return cachedDensity
-        cachedDensity = context.resources.displayMetrics.density
+        ensureMetrics(context)
         return cachedDensity
     }
 
@@ -551,6 +568,15 @@ class EdgeGestureDetector(
         const val POSSIBLE_UP_DISTANCE_DP = 10f
         const val TAP_SLOP_DP = 14f
         const val DOUBLE_TAP_SLOP_DP = 64f
+
+        internal fun isPendingDoubleTapValid(
+            pendingEdge: Edge,
+            currentEdge: Edge,
+            deltaTimeMs: Long,
+            timeoutMs: Long,
+        ): Boolean {
+            return pendingEdge == currentEdge && deltaTimeMs in 0L..timeoutMs
+        }
 
         internal fun isDoubleTapMatch(
             pendingEdge: Edge,

@@ -485,14 +485,24 @@ class MainHook : IXposedHookLoadPackage {
             recycleHeldTouchEvents()
         }
         val context = systemContext ?: return EdgeGestureDetector.Decision.FORWARD
-        if (!DeviceState.canRunGestures(context)) {
-            resetInputState()
-            return EdgeGestureDetector.Decision.FORWARD
+        val isDown = event.actionMasked == MotionEvent.ACTION_DOWN
+        val pointerActive = OneHandPointer.isActive()
+        val hasDetectorSession = synchronized(inputLock) { detector.hasActiveSession() }
+        if (isDown || pointerActive || hasDetectorSession) {
+            if (!DeviceState.canRunGestures(context)) {
+                resetInputState()
+                return EdgeGestureDetector.Decision.FORWARD
+            }
         }
 
         return try {
-            if (OneHandPointer.isActive() && OneHandPointer.handleMotion(context, event)) {
-                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            if (pointerActive && OneHandPointer.handleMotion(context, event)) {
+                if (
+                    event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                    event.actionMasked == MotionEvent.ACTION_POINTER_DOWN ||
+                    !OneHandPointer.isActive()
+                ) {
                     synchronized(inputLock) { detector.reset() }
                 }
                 EdgeGestureDetector.Decision.CONSUME

@@ -114,23 +114,38 @@ class SavedConfigProvider : ContentProvider() {
         const val EXTRA_STATUS_BOOT_COUNT = "status_boot_count"
         const val EXTRA_STATUS_MESSAGE = "status_message"
 
-        @Volatile private var lastLoadedAt: Long = 0L
+        @Volatile private var statusSnapshot =
+            StatusSnapshot(
+                loadedAt = 0L,
+                startedAt = 0L,
+                bootCount = -1,
+                message = "",
+                hasData = false,
+            )
 
-        @Volatile private var lastStartedAt: Long = 0L
+        fun readCachedStatus(): StatusSnapshot = statusSnapshot
 
-        @Volatile private var lastBootCount: Int = -1
+        internal fun isValidStatusKey(key: String): Boolean {
+            return key == GestureConfig.KEY_STATUS_LOADED_AT || key == GestureConfig.KEY_STATUS_STARTED_AT
+        }
 
-        @Volatile private var lastMessage: String = ""
-
-        @Volatile private var hasInMemoryStatus: Boolean = false
-
-        fun readCachedStatus(): StatusSnapshot {
+        internal fun nextStatusSnapshot(
+            previous: StatusSnapshot,
+            key: String,
+            value: Long,
+            bootCount: Int,
+            message: String,
+        ): StatusSnapshot {
+            val bootRolledOver = bootCount >= 0 && previous.bootCount >= 0 && bootCount != previous.bootCount
+            val baseLoadedAt = if (bootRolledOver) 0L else previous.loadedAt
+            val baseStartedAt = if (bootRolledOver) 0L else previous.startedAt
+            val nextBootCount = if (bootCount >= 0) bootCount else previous.bootCount
             return StatusSnapshot(
-                loadedAt = lastLoadedAt,
-                startedAt = lastStartedAt,
-                bootCount = lastBootCount,
-                message = lastMessage,
-                hasData = hasInMemoryStatus,
+                loadedAt = if (key == GestureConfig.KEY_STATUS_LOADED_AT) value else baseLoadedAt,
+                startedAt = if (key == GestureConfig.KEY_STATUS_STARTED_AT) value else baseStartedAt,
+                bootCount = nextBootCount,
+                message = message,
+                hasData = true,
             )
         }
 
@@ -141,15 +156,10 @@ class SavedConfigProvider : ContentProvider() {
             bootCount: Int,
             message: String,
         ) {
-            when (key) {
-                GestureConfig.KEY_STATUS_LOADED_AT -> lastLoadedAt = value
-                GestureConfig.KEY_STATUS_STARTED_AT -> lastStartedAt = value
+            if (!isValidStatusKey(key)) return
+            synchronized(this) {
+                statusSnapshot = nextStatusSnapshot(statusSnapshot, key, value, bootCount, message)
             }
-            if (bootCount >= 0) {
-                lastBootCount = bootCount
-            }
-            lastMessage = message
-            hasInMemoryStatus = true
 
             runCatching {
                 context.createDeviceProtectedStorageContext()
@@ -158,7 +168,7 @@ class SavedConfigProvider : ContentProvider() {
                     .putLong(key, value)
                     .putInt(GestureConfig.KEY_STATUS_BOOT_COUNT, bootCount)
                     .putString(GestureConfig.KEY_STATUS_LAST_MESSAGE, message)
-                    .commit()
+                    .apply()
             }
         }
     }
