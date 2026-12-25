@@ -1,6 +1,6 @@
 # EdgeGesture
 
-[![Release](https://img.shields.io/badge/release-v1.4.1-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.4.2-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Android CI](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml/badge.svg)](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml)
 [![Download APK](https://img.shields.io/badge/download-APK-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fieldtrans/EdgeGesture/total?label=downloads)](https://github.com/Fieldtrans/EdgeGesture/releases)

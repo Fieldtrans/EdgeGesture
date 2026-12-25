@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2 - 2026-12-25
+
+- Added full English + Simplified Chinese language support with an in-app `GlideSelect` language switcher (`Follow System` / `简体中文` / `English`) and Android 13+ per-app language config (`locales_config.xml`).
+- Localized the entire `automation/` module (Automation UI, floating recorder overlay, AutoX runner, and system-side engine messages) and added unit tests (`AppLanguageTest`, bilingual `AutomationTaskTest`).
+- Upgraded GitHub Actions Android CI to Node 24-compatible actions and preinstalled runner SDK, and added automated tag-triggered signed GitHub Release publishing (`release.yml`).
+
 ## 1.4.1 - 2026-12-24
 
 - Added physical card press motion (`PhysicalPressMotion`) with 0ms press haptics, continuous finger-follow 3D tilt, and a single expanding circular disc (fixing `DOWN` event cancellation inside `clickable`/`toggleable` cards).
