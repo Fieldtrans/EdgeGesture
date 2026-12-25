@@ -59,7 +59,13 @@ class EdgeAccessibilityService : AccessibilityService() {
         DebugLog.always("accessibility service connected")
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (SceneGuard.updateAccessibilityForegroundPackage(this, event.packageName?.toString())) {
+                refreshEdgeOverlays()
+            }
+        }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -155,14 +161,26 @@ class EdgeAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (SceneGuard.isBlockedInAccessibility(this)) {
+            removeEdgeOverlays()
+            overlaySignature = OverlaySignature.disabled()
+            DebugLog.info("accessibility overlay paused by scene guard")
+            return
+        }
+
         val bounds = VersionCompat.getScreenBounds(windowManager)
         val screenWidth = bounds.width()
         val screenHeight = bounds.height()
         val edgeWidthPx = accessibilityEdgeWidthPx(screenWidth)
         val systemGestureGapPx = systemGestureGapPx(screenWidth)
-        val top = activeRegionTop(screenHeight)
-        val bottom = activeRegionBottom(screenHeight)
-        val height = (bottom - top).coerceAtLeast(1)
+        val leftRange = RuntimeGestureConfig.triggerRangeFor(EdgeGestureDetector.Edge.LEFT)
+        val rightRange = RuntimeGestureConfig.triggerRangeFor(EdgeGestureDetector.Edge.RIGHT)
+        val leftTop = (screenHeight * leftRange.first / 100f).toInt()
+        val leftBottom = (screenHeight * leftRange.second / 100f).toInt()
+        val leftHeight = (leftBottom - leftTop).coerceAtLeast(1)
+        val rightTop = (screenHeight * rightRange.first / 100f).toInt()
+        val rightBottom = (screenHeight * rightRange.second / 100f).toInt()
+        val rightHeight = (rightBottom - rightTop).coerceAtLeast(1)
         val leftSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.LEFT)
         val rightSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.RIGHT)
         val nextSignature =
@@ -170,8 +188,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                 enabled = true,
                 edgeWidthPx = edgeWidthPx,
                 systemGestureGapPx = systemGestureGapPx,
-                top = top,
-                height = height,
+                leftTop = leftTop,
+                leftHeight = leftHeight,
+                rightTop = rightTop,
+                rightHeight = rightHeight,
                 screenWidth = screenWidth,
                 screenHeight = screenHeight,
                 leftSupported = leftSupported,
@@ -187,8 +207,8 @@ class EdgeAccessibilityService : AccessibilityService() {
             addEdgeOverlay(
                 EdgeGestureDetector.Edge.LEFT,
                 edgeWidthPx,
-                height,
-                top,
+                leftHeight,
+                leftTop,
                 screenWidth,
                 screenHeight,
                 systemGestureGapPx,
@@ -198,8 +218,8 @@ class EdgeAccessibilityService : AccessibilityService() {
             addEdgeOverlay(
                 EdgeGestureDetector.Edge.RIGHT,
                 edgeWidthPx,
-                height,
-                top,
+                rightHeight,
+                rightTop,
                 screenWidth,
                 screenHeight,
                 systemGestureGapPx,
@@ -208,7 +228,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         overlaySignature = nextSignature
 
         DebugLog.info(
-            "accessibility overlays refreshed width=${edgeWidthPx}px height=${height}px top=${top}px",
+            "accessibility overlays refreshed width=${edgeWidthPx}px " +
+                "left=$leftTop..${leftTop + leftHeight} right=$rightTop..${rightTop + rightHeight}",
         )
     }
 
@@ -312,8 +333,10 @@ class EdgeAccessibilityService : AccessibilityService() {
         val enabled: Boolean,
         val edgeWidthPx: Int,
         val systemGestureGapPx: Int,
-        val top: Int,
-        val height: Int,
+        val leftTop: Int,
+        val leftHeight: Int,
+        val rightTop: Int,
+        val rightHeight: Int,
         val screenWidth: Int,
         val screenHeight: Int,
         val leftSupported: Boolean,
@@ -325,8 +348,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                     enabled = false,
                     edgeWidthPx = 0,
                     systemGestureGapPx = 0,
-                    top = 0,
-                    height = 0,
+                    leftTop = 0,
+                    leftHeight = 0,
+                    rightTop = 0,
+                    rightHeight = 0,
                     screenWidth = 0,
                     screenHeight = 0,
                     leftSupported = false,
@@ -336,10 +361,8 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     private fun hasSupportedAccessibilityAction(edge: EdgeGestureDetector.Edge): Boolean {
-        val swipeAction = RuntimeGestureConfig.actionFor(edge, "swipe_up")
-        val doubleAction = RuntimeGestureConfig.actionFor(edge, "double_click")
-        return swipeAction in ACCESSIBILITY_SUPPORTED_SWIPE_ACTIONS ||
-            doubleAction in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
+        return RuntimeGestureConfig.hasAnyActionFor(edge, "swipe_up") ||
+            RuntimeGestureConfig.hasAnyActionFor(edge, "double_click")
     }
 
     internal fun isEnhancedEngineActive(): Boolean {
@@ -391,24 +414,6 @@ class EdgeAccessibilityService : AccessibilityService() {
             .coerceAtMost(screenWidth * GestureConfig.ACCESSIBILITY_MAX_SYSTEM_GESTURE_GAP_SCREEN_PERCENT)
             .toInt()
             .coerceAtLeast(0)
-    }
-
-    private fun activeRegionTop(screenHeight: Int): Int {
-        val start =
-            minOf(
-                RuntimeGestureConfig.triggerRegionStartPercent,
-                RuntimeGestureConfig.triggerRegionEndPercent,
-            ).coerceIn(0, 100)
-        return (screenHeight * start / 100f).toInt()
-    }
-
-    private fun activeRegionBottom(screenHeight: Int): Int {
-        val end =
-            maxOf(
-                RuntimeGestureConfig.triggerRegionStartPercent,
-                RuntimeGestureConfig.triggerRegionEndPercent,
-            ).coerceIn(0, 100)
-        return (screenHeight * end / 100f).toInt()
     }
 
     private val windowManager: WindowManager
@@ -495,10 +500,8 @@ class EdgeAccessibilityService : AccessibilityService() {
                 current.swipeUpConfirmed = true
                 pendingTap?.let { service.cancelPassThroughTap(it.passThroughTap) }
                 pendingTap = null
-                val action = RuntimeGestureConfig.actionFor(edge, "swipe_up")
-                if (action == GestureConfig.ACTION_ONE_HAND_TAP ||
-                    action == GestureConfig.ACTION_NOTIFICATIONS
-                ) {
+                val action = RuntimeGestureConfig.actionFor(edge, current.zone, "swipe_up")
+                if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
                     current.pointerController =
                         AccessibilityPointerController(
                             service = service,
@@ -507,13 +510,13 @@ class EdgeAccessibilityService : AccessibilityService() {
                             screenHeight = screenHeight,
                             downX = current.downX,
                             downY = current.downY,
-                            notificationOnly = action == GestureConfig.ACTION_NOTIFICATIONS,
+                            notificationOnly = false,
                         ).also {
                             it.start(event.rawX, event.rawY)
                         }
-                    DebugLog.info("accessibility pointer started edge=$edge")
+                    DebugLog.info("accessibility pointer started edge=$edge zone=${current.zone}")
                 } else {
-                    DebugLog.info("accessibility swipe confirmed edge=$edge")
+                    DebugLog.info("accessibility swipe confirmed edge=$edge zone=${current.zone}")
                 }
             }
         }
@@ -554,7 +557,8 @@ class EdgeAccessibilityService : AccessibilityService() {
             event: MotionEvent,
         ) {
             val pending = pendingTap
-            if (pending != null && isMatchingDoubleTap(pending, event)) {
+            val currentAction = RuntimeGestureConfig.actionFor(edge, current.zone, "double_click")
+            if (pending != null && isMatchingDoubleTap(pending, currentAction, event)) {
                 service.cancelPassThroughTap(pending.passThroughTap)
                 pendingTap = null
                 AccessibilityActionDispatcher.perform(
@@ -568,9 +572,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                     y = event.rawY,
                 )
             } else {
-                val doubleTapEnabled =
-                    RuntimeGestureConfig.actionFor(edge, "double_click") in
-                        ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
+                val doubleTapEnabled = currentAction != GestureConfig.ACTION_NONE
                 val passThroughTap =
                     service.schedulePassThroughTap(
                         event.rawX,
@@ -583,6 +585,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                             x = event.rawX,
                             y = event.rawY,
                             eventTime = event.eventTime,
+                            action = currentAction,
                             passThroughTap = passThroughTap,
                         )
                     } else {
@@ -604,10 +607,11 @@ class EdgeAccessibilityService : AccessibilityService() {
 
         private fun isMatchingDoubleTap(
             pending: PendingTap,
+            currentAction: String,
             event: MotionEvent,
         ): Boolean {
             val density = service.resources.displayMetrics.density
-            return RuntimeGestureConfig.actionFor(edge, "double_click") in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS &&
+            return EdgeGestureDetector.isDoubleTapActionMatch(pending.action, currentAction) &&
                 EdgeGestureDetector.isDoubleTapMatch(
                     pendingEdge = edge,
                     currentEdge = edge,
@@ -641,11 +645,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         }
 
         private fun verticalZone(rawY: Float): String {
-            return when {
-                rawY < screenHeight * 0.33f -> "top"
-                rawY < screenHeight * 0.66f -> "mid"
-                else -> "bottom"
-            }
+            val (startPercent, endPercent) = RuntimeGestureConfig.triggerRangeFor(edge)
+            return EdgeGestureDetector.verticalZoneForRange(rawY, screenHeight.toFloat(), startPercent, endPercent)
         }
 
         private data class TouchSession(
@@ -661,6 +662,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             val x: Float,
             val y: Float,
             val eventTime: Long,
+            val action: String,
             val passThroughTap: Runnable?,
         )
     }

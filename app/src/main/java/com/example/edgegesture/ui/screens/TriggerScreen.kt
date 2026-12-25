@@ -31,6 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -53,11 +57,15 @@ import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
+import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingSlider
+import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
+import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
+import com.example.edgegesture.ui.utils.edgeLabel
 import com.example.edgegesture.ui.utils.notificationShadeModeLabel
 import com.example.edgegesture.ui.utils.t
 
@@ -70,6 +78,7 @@ fun TriggerPage(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalAppHaptics.current
+    var selectedRangeEdge by remember { mutableStateOf("right") }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -119,6 +128,140 @@ fun TriggerPage(
                         range = 5..85,
                         onValueChange = { onSettingsChange(settings.copy(swipeAngleDegrees = it)) },
                     )
+                }
+            }
+
+            item(key = "trigger_range") {
+                SettingsSection(t("触发范围（高度区间）", "Vertical Trigger Range"), Icons.Rounded.Tune) {
+                    SettingSwitch(
+                        title = t("左右边缘独立范围", "Independent Left / Right Ranges"),
+                        description =
+                            t(
+                                "开启后可分别为左、右边缘设置不同的纵向触发区间。",
+                                "Configure separate vertical trigger regions for the left and right edges.",
+                            ),
+                        checked = settings.independentEdgeRegions,
+                        onCheckedChange = { enabled ->
+                            if (enabled &&
+                                settings.leftTriggerStartPercent == 0 &&
+                                settings.leftTriggerEndPercent == 100 &&
+                                settings.rightTriggerStartPercent == 0 &&
+                                settings.rightTriggerEndPercent == 100
+                            ) {
+                                val start = minOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent).coerceIn(0, 100)
+                                val end = maxOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent).coerceIn(0, 100)
+                                onSettingsChange(
+                                    settings.copy(
+                                        independentEdgeRegions = true,
+                                        leftTriggerStartPercent = start,
+                                        leftTriggerEndPercent = end,
+                                        rightTriggerStartPercent = start,
+                                        rightTriggerEndPercent = end,
+                                    ),
+                                )
+                            } else {
+                                onSettingsChange(settings.copy(independentEdgeRegions = enabled))
+                            }
+                        },
+                    )
+                    SettingsDivider()
+                    if (!settings.independentEdgeRegions) {
+                        SettingSlider(
+                            title = t("触发起点", "Range Start"),
+                            valueText = "${settings.triggerRegionStartPercent}%",
+                            description = t("从屏幕顶部开始计算的触发起始位置。", "Start of the active edge zone from the top."),
+                            value = settings.triggerRegionStartPercent,
+                            defaultValue = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+                            range = 0..100,
+                            onValueChange = {
+                                val nextStart = minOf(it, settings.triggerRegionEndPercent)
+                                val nextEnd = maxOf(it, settings.triggerRegionEndPercent)
+                                onSettingsChange(
+                                    settings.copy(
+                                        triggerRegionStartPercent = nextStart,
+                                        triggerRegionEndPercent = nextEnd,
+                                    ),
+                                )
+                            },
+                        )
+                        SettingsDivider()
+                        SettingSlider(
+                            title = t("触发终点", "Range End"),
+                            valueText = "${settings.triggerRegionEndPercent}%",
+                            description = t("从屏幕顶部开始计算的触发结束位置。", "End of the active edge zone from the top."),
+                            value = settings.triggerRegionEndPercent,
+                            defaultValue = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+                            range = 0..100,
+                            onValueChange = {
+                                val nextStart = minOf(settings.triggerRegionStartPercent, it)
+                                val nextEnd = maxOf(settings.triggerRegionStartPercent, it)
+                                onSettingsChange(
+                                    settings.copy(
+                                        triggerRegionStartPercent = nextStart,
+                                        triggerRegionEndPercent = nextEnd,
+                                    ),
+                                )
+                            },
+                        )
+                    } else {
+                        SlidingSegmentedControl(
+                            options = GestureConfig.edges.map { edge -> SegmentedOption(edge, edgeLabel(edge)) },
+                            selectedValue = selectedRangeEdge,
+                            onSelect = { selectedRangeEdge = it },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                        SettingsDivider()
+                        val isLeft = selectedRangeEdge == "left"
+                        val currentStart = if (isLeft) settings.leftTriggerStartPercent else settings.rightTriggerStartPercent
+                        val currentEnd = if (isLeft) settings.leftTriggerEndPercent else settings.rightTriggerEndPercent
+                        SettingSlider(
+                            title = t("触发起点", "Range Start"),
+                            valueText = "$currentStart%",
+                            description =
+                                t(
+                                    "当前正在编辑${edgeLabel(selectedRangeEdge)}的起始位置。",
+                                    "Start of the active region for ${edgeLabel(selectedRangeEdge)}.",
+                                ),
+                            value = currentStart,
+                            defaultValue = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+                            range = 0..100,
+                            onValueChange = {
+                                val nextStart = minOf(it, currentEnd)
+                                val nextEnd = maxOf(it, currentEnd)
+                                onSettingsChange(
+                                    if (isLeft) {
+                                        settings.copy(leftTriggerStartPercent = nextStart, leftTriggerEndPercent = nextEnd)
+                                    } else {
+                                        settings.copy(rightTriggerStartPercent = nextStart, rightTriggerEndPercent = nextEnd)
+                                    },
+                                )
+                            },
+                        )
+                        SettingsDivider()
+                        SettingSlider(
+                            title = t("触发终点", "Range End"),
+                            valueText = "$currentEnd%",
+                            description =
+                                t(
+                                    "当前正在编辑${edgeLabel(selectedRangeEdge)}的结束位置。",
+                                    "End of the active region for ${edgeLabel(selectedRangeEdge)}.",
+                                ),
+                            value = currentEnd,
+                            defaultValue = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+                            range = 0..100,
+                            onValueChange = {
+                                val nextStart = minOf(currentStart, it)
+                                val nextEnd = maxOf(currentStart, it)
+                                onSettingsChange(
+                                    if (isLeft) {
+                                        settings.copy(leftTriggerStartPercent = nextStart, leftTriggerEndPercent = nextEnd)
+                                    } else {
+                                        settings.copy(rightTriggerStartPercent = nextStart, rightTriggerEndPercent = nextEnd)
+                                    },
+                                )
+                            },
+                        )
+                    }
                 }
             }
 
@@ -248,15 +391,12 @@ fun LiveTriggerPreview(
     Canvas(
         modifier = Modifier.fillMaxSize(),
     ) {
-        val startPercent =
-            minOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
-                .coerceIn(0, 100) / 100f
-        val endPercent =
-            maxOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
-                .coerceIn(0, 100) / 100f
-        val top = size.height * startPercent
-        val bottom = size.height * endPercent
-        val activeHeight = (bottom - top).coerceAtLeast(1f)
+        val (leftStartPercent, leftEndPercent) = edgeRangeRatios(settings, isLeft = true)
+        val (rightStartPercent, rightEndPercent) = edgeRangeRatios(settings, isLeft = false)
+        val leftTop = size.height * leftStartPercent
+        val leftHeight = (size.height * (leftEndPercent - leftStartPercent)).coerceAtLeast(1f)
+        val rightTop = size.height * rightStartPercent
+        val rightHeight = (size.height * (rightEndPercent - rightStartPercent)).coerceAtLeast(1f)
         val edgeWidth =
             settings.edgeWidthDp.dp.toPx()
                 .coerceAtLeast(GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP.dp.toPx())
@@ -299,8 +439,8 @@ fun LiveTriggerPreview(
                     startX = systemGap,
                     endX = systemGap + mistEdgeWidth,
                 ),
-            topLeft = Offset(systemGap, top),
-            size = Size(mistEdgeWidth, activeHeight),
+            topLeft = Offset(systemGap, leftTop),
+            size = Size(mistEdgeWidth, leftHeight),
         )
         // Right feathered mist trigger zone
         drawRect(
@@ -315,8 +455,8 @@ fun LiveTriggerPreview(
                     startX = size.width - systemGap - mistEdgeWidth,
                     endX = size.width - systemGap,
                 ),
-            topLeft = Offset(size.width - systemGap - mistEdgeWidth, top),
-            size = Size(mistEdgeWidth, activeHeight),
+            topLeft = Offset(size.width - systemGap - mistEdgeWidth, rightTop),
+            size = Size(mistEdgeWidth, rightHeight),
         )
         // Top borderless feathered mist hotspot
         val rx = (topHotspotWidth * 0.5f).coerceAtLeast(1f)
@@ -410,15 +550,14 @@ fun EdgeRangePreview(
                                         GestureConfig.ACCESSIBILITY_SYSTEM_GESTURE_GAP_DP.dp.toPx()
                                             .coerceAtMost(phoneW * GestureConfig.ACCESSIBILITY_MAX_SYSTEM_GESTURE_GAP_SCREEN_PERCENT)
                                     }
-                                val start =
-                                    minOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
-                                        .coerceIn(0, 100) / 100f
-                                val end =
-                                    maxOf(settings.triggerRegionStartPercent, settings.triggerRegionEndPercent)
-                                        .coerceIn(0, 100) / 100f
-                                val activeTop = top + phoneH * start
-                                val activeBottom = top + phoneH * end
-                                val triggerY = activeTop + (activeBottom - activeTop).coerceAtLeast(1f) * 0.72f
+                                val (leftStart, leftEnd) = edgeRangeRatios(settings, isLeft = true)
+                                val (rightStart, rightEnd) = edgeRangeRatios(settings, isLeft = false)
+                                val leftActiveTop = top + phoneH * leftStart
+                                val leftActiveBottom = top + phoneH * leftEnd
+                                val rightActiveTop = top + phoneH * rightStart
+                                val rightActiveBottom = top + phoneH * rightEnd
+                                val triggerY =
+                                    rightActiveTop + (rightActiveBottom - rightActiveTop).coerceAtLeast(1f) * 0.72f
                                 val triggerX = sideRight - systemGapPx - edgePx / 2f
                                 val distancePx = settings.swipeDistanceDp.dp.toPx().coerceAtMost(phoneW * 0.6f)
                                 val endPoint =
@@ -447,6 +586,17 @@ fun EdgeRangePreview(
                                             ),
                                         startX = sideRight - systemGapPx - edgePx,
                                         endX = sideRight - systemGapPx,
+                                    )
+                                val leftActiveBrush =
+                                    Brush.horizontalGradient(
+                                        colors =
+                                            listOf(
+                                                edgeColor.copy(alpha = 0.58f),
+                                                edgeColor.copy(alpha = 0.22f),
+                                                Color.Transparent,
+                                            ),
+                                        startX = sideLeft + systemGapPx,
+                                        endX = sideLeft + systemGapPx + edgePx,
                                     )
                                 val rightActiveBrush =
                                     Brush.horizontalGradient(
@@ -533,14 +683,19 @@ fun EdgeRangePreview(
                                             size = Size(edgePx, phoneH),
                                         )
                                         drawRect(
+                                            brush = leftActiveBrush,
+                                            topLeft = Offset(sideLeft + systemGapPx, leftActiveTop),
+                                            size = Size(edgePx, (leftActiveBottom - leftActiveTop).coerceAtLeast(1f)),
+                                        )
+                                        drawRect(
                                             brush = rightMistBrush,
                                             topLeft = Offset(sideRight - systemGapPx - edgePx, top),
                                             size = Size(edgePx, phoneH),
                                         )
                                         drawRect(
                                             brush = rightActiveBrush,
-                                            topLeft = Offset(sideRight - systemGapPx - edgePx, activeTop),
-                                            size = Size(edgePx, activeBottom - activeTop),
+                                            topLeft = Offset(sideRight - systemGapPx - edgePx, rightActiveTop),
+                                            size = Size(edgePx, (rightActiveBottom - rightActiveTop).coerceAtLeast(1f)),
                                         )
                                         drawArrow(
                                             start = Offset(triggerX, triggerY),
@@ -660,4 +815,23 @@ private fun PreviewModeLabel(
             softWrap = false,
         )
     }
+}
+
+private fun edgeRangeRatios(
+    settings: SettingsState,
+    isLeft: Boolean,
+): Pair<Float, Float> {
+    val (rawStart, rawEnd) =
+        if (settings.independentEdgeRegions) {
+            if (isLeft) {
+                settings.leftTriggerStartPercent to settings.leftTriggerEndPercent
+            } else {
+                settings.rightTriggerStartPercent to settings.rightTriggerEndPercent
+            }
+        } else {
+            settings.triggerRegionStartPercent to settings.triggerRegionEndPercent
+        }
+    val start = minOf(rawStart, rawEnd).coerceIn(0, 100) / 100f
+    val end = maxOf(rawStart, rawEnd).coerceIn(0, 100) / 100f
+    return start to end
 }

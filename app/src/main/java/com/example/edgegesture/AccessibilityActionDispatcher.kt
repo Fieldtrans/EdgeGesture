@@ -2,10 +2,18 @@ package com.example.edgegesture
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Intent
 import android.graphics.Path
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
+import com.example.edgegesture.ui.utils.t
 
 object AccessibilityActionDispatcher {
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
     fun tap(
         service: AccessibilityService,
         x: Float,
@@ -62,7 +70,7 @@ object AccessibilityActionDispatcher {
         x: Float,
         y: Float,
     ) {
-        val action = RuntimeGestureConfig.actionFor(edge, gesture)
+        val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
         DebugLog.info("accessibility dispatch edge=$edge zone=$zone gesture=$gesture action=$action")
 
         if (!DeviceState.canRunGestures(service)) {
@@ -70,8 +78,8 @@ object AccessibilityActionDispatcher {
             return
         }
 
-        when (action) {
-            GestureConfig.ACTION_BACK -> {
+        when {
+            action == GestureConfig.ACTION_BACK -> {
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 runGlobalAction(
                     service,
@@ -80,7 +88,7 @@ object AccessibilityActionDispatcher {
                 )
             }
 
-            GestureConfig.ACTION_HOME -> {
+            action == GestureConfig.ACTION_HOME -> {
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 runGlobalAction(
                     service,
@@ -89,13 +97,11 @@ object AccessibilityActionDispatcher {
                 )
             }
 
-            GestureConfig.ACTION_RECENTS -> {
-                val now = SystemClock.uptimeMillis()
-                if (lastRecentsTriggerMs >= 0L && now - lastRecentsTriggerMs in 0L until RECENTS_COOLDOWN_MS) {
+            action == GestureConfig.ACTION_RECENTS -> {
+                if (!tryAcquireRecentsSlot()) {
                     DebugLog.info("accessibility recents ignored due to cooldown")
                     return
                 }
-                lastRecentsTriggerMs = now
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 runGlobalAction(
                     service,
@@ -104,14 +110,132 @@ object AccessibilityActionDispatcher {
                 )
             }
 
-            GestureConfig.ACTION_NOTIFICATIONS -> expandNotifications(service)
+            action == GestureConfig.ACTION_LAST_APP -> {
+                if (!tryAcquireRecentsSlot()) {
+                    DebugLog.info("accessibility last app ignored due to cooldown")
+                    return
+                }
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                triggerLastApp(service)
+            }
 
-            GestureConfig.ACTION_ONE_HAND_TAP ->
+            action == GestureConfig.ACTION_NOTIFICATIONS -> expandNotifications(service)
+
+            action == GestureConfig.ACTION_QUICK_SETTINGS -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                runGlobalAction(
+                    service,
+                    AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS,
+                    "quickSettings",
+                )
+            }
+
+            action == GestureConfig.ACTION_SCREENSHOT -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runGlobalAction(
+                        service,
+                        AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT,
+                        "screenshot",
+                    )
+                } else {
+                    showUnsupportedToast(service, t("当前系统版本不支持截屏", "Screenshot requires Android 9+"))
+                }
+            }
+
+            action == GestureConfig.ACTION_LOCK_SCREEN -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runGlobalAction(
+                        service,
+                        AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN,
+                        "lockScreen",
+                    )
+                } else {
+                    showUnsupportedToast(service, t("当前系统版本不支持锁屏", "Lock screen requires Android 9+"))
+                }
+            }
+
+            action == GestureConfig.ACTION_SPLIT_SCREEN -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                runGlobalAction(
+                    service,
+                    AccessibilityService.GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN,
+                    "splitScreen",
+                )
+            }
+
+            action == GestureConfig.ACTION_OPEN_AUTOMATION -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                openAutomation(service)
+            }
+
+            GestureConfig.isAutomationTaskAction(action) -> {
+                val taskId = action.removePrefix(GestureConfig.ACTION_AUTOMATION_PREFIX)
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                triggerAutomationTask(service, taskId)
+            }
+
+            action == GestureConfig.ACTION_ONE_HAND_TAP ->
                 DebugLog.info(
                     "accessibility one-hand tap deferred to pointer layer",
                 )
 
             else -> DebugLog.info("accessibility no action mapped")
+        }
+    }
+
+    private fun tryAcquireRecentsSlot(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (lastRecentsTriggerMs >= 0L && now - lastRecentsTriggerMs in 0L until RECENTS_COOLDOWN_MS) {
+            return false
+        }
+        lastRecentsTriggerMs = now
+        return true
+    }
+
+    private fun triggerLastApp(service: AccessibilityService) {
+        runGlobalAction(service, AccessibilityService.GLOBAL_ACTION_RECENTS, "lastApp:pulse1")
+        mainHandler.postDelayed({
+            if (!DeviceState.canRunGestures(service)) return@postDelayed
+            lastRecentsTriggerMs = SystemClock.uptimeMillis()
+            runGlobalAction(service, AccessibilityService.GLOBAL_ACTION_RECENTS, "lastApp:pulse2")
+        }, LAST_APP_SECOND_PULSE_DELAY_MS)
+    }
+
+    private fun openAutomation(service: AccessibilityService) {
+        runCatching {
+            val intent =
+                Intent()
+                    .setClassName(APP_PACKAGE, AUTOMATION_ACTIVITY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            service.startActivity(intent)
+        }.onFailure {
+            DebugLog.info("accessibility openAutomation failed: ${it.message}")
+        }
+    }
+
+    private fun triggerAutomationTask(
+        service: AccessibilityService,
+        taskId: String,
+    ) {
+        runCatching {
+            val intent =
+                Intent(GestureConfig.ACTION_TRIGGER_AUTOMATION)
+                    .setPackage(APP_PACKAGE)
+                    .putExtra(GestureConfig.EXTRA_AUTOMATION_TASK_ID, taskId)
+            service.sendBroadcast(intent)
+        }.onFailure {
+            DebugLog.info("accessibility triggerAutomationTask failed: ${it.message}")
+        }
+    }
+
+    private fun showUnsupportedToast(
+        service: AccessibilityService,
+        message: String,
+    ) {
+        runCatching {
+            Toast.makeText(service, message, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -139,6 +263,9 @@ object AccessibilityActionDispatcher {
 
     @Volatile private var lastRecentsTriggerMs: Long = -1L
 
+    private const val APP_PACKAGE = "com.example.edgegesture"
+    private const val AUTOMATION_ACTIVITY = "com.example.edgegesture.automation.AutomationActivity"
+    private const val LAST_APP_SECOND_PULSE_DELAY_MS = 140L
     private const val RECENTS_COOLDOWN_MS = 350L
     private const val TAP_DURATION_MS = 45L
     private const val TAP_MOVE_EPSILON_PX = 0.1f

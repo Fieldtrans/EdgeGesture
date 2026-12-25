@@ -71,7 +71,19 @@ class MainHook : IXposedHookLoadPackage {
                     x: Float,
                     y: Float,
                 ) {
-                    if (gesture == "double_click" || RuntimeGestureConfig.actionFor(edge, gesture) == GestureConfig.ACTION_RECENTS) {
+                    val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
+                    if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                        GestureActionDispatcher.perform(
+                            context = context,
+                            edge = edge,
+                            zone = zone,
+                            gesture = gesture,
+                            startX = startX,
+                            startY = startY,
+                            x = x,
+                            y = y,
+                        )
+                    } else {
                         mainHandler.post {
                             GestureActionDispatcher.perform(
                                 context = context,
@@ -84,17 +96,6 @@ class MainHook : IXposedHookLoadPackage {
                                 y = y,
                             )
                         }
-                    } else {
-                        GestureActionDispatcher.perform(
-                            context = context,
-                            edge = edge,
-                            zone = zone,
-                            gesture = gesture,
-                            startX = startX,
-                            startY = startY,
-                            x = x,
-                            y = y,
-                        )
                     }
                 }
             },
@@ -573,6 +574,13 @@ class MainHook : IXposedHookLoadPackage {
                         GestureConfig.ACTION_CONFIG_CHANGED -> {
                             reloadSavedConfigAndApply(receiverContext, "config changed")
                         }
+
+                        GestureConfig.ACTION_TRIGGER_AUTOMATION -> {
+                            val taskId = intent.getStringExtra(GestureConfig.EXTRA_AUTOMATION_TASK_ID)
+                            if (!taskId.isNullOrBlank()) {
+                                automation?.triggerById(taskId)
+                            }
+                        }
                     }
                 }
             }
@@ -581,6 +589,7 @@ class MainHook : IXposedHookLoadPackage {
             val filter =
                 IntentFilter().apply {
                     addAction(GestureConfig.ACTION_CONFIG_CHANGED)
+                    addAction(GestureConfig.ACTION_TRIGGER_AUTOMATION)
                     addAction(Intent.ACTION_BOOT_COMPLETED)
                     addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
                     addAction(Intent.ACTION_USER_UNLOCKED)

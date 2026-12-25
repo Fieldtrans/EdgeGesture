@@ -129,7 +129,14 @@ class EdgeGestureDetector(
             return Decision.FORWARD
         }
 
-        if (!hasSwipeUpActionForEdge(edge) && !hasDoubleTapRecentsForEdge(edge)) {
+        if (SceneGuard.isBlockedInSystemServer(context)) {
+            reset()
+            return Decision.FORWARD
+        }
+
+        val zone = resolveZone(bounds.first, bounds.second, edge, event.rawX, event.rawY)
+
+        if (!hasSwipeUpActionForZone(edge, zone) && !hasDoubleTapActionForZone(edge, zone)) {
             session = null
             clearExpiredDoubleTap(event.eventTime)
             return Decision.FORWARD
@@ -138,7 +145,7 @@ class EdgeGestureDetector(
         session =
             Session(
                 edge = edge,
-                zone = resolveZone(bounds.first, bounds.second, edge, event.rawX, event.rawY),
+                zone = zone,
                 downX = event.rawX,
                 downY = event.rawY,
                 thresholdPx = RuntimeGestureConfig.swipeDistanceDp * density,
@@ -175,7 +182,7 @@ class EdgeGestureDetector(
             pendingDoubleTap = null
             DebugLog.info("claim pointer swipe edge=${current.edge} dx=$dx dy=$dy")
 
-            if (shouldDispatchImmediately(current.edge)) {
+            if (shouldDispatchImmediately(current.edge, current.zone)) {
                 current.actionDispatched = true
                 callbacks.onGesture(
                     context = context,
@@ -222,13 +229,16 @@ class EdgeGestureDetector(
         }
         if (current.claimed) return Decision.CONSUME
         if (current.yielded) {
-            if (!current.yieldedBySwipe && hasDoubleTapRecentsForEdge(current.edge) && isTap(current, event, density(context))) {
+            if (!current.yieldedBySwipe &&
+                hasDoubleTapActionForZone(current.edge, current.zone) &&
+                isTap(current, event, density(context))
+            ) {
                 recordPendingDoubleTap(current, event)
             }
             return Decision.FORWARD
         }
 
-        return if (handleDoubleTapRecents(context, current, event)) {
+        return if (handleDoubleTap(context, current, event)) {
             Decision.DROP_HELD_AND_CONSUME
         } else {
             Decision.REPLAY_HELD_THEN_FORWARD
@@ -253,7 +263,7 @@ class EdgeGestureDetector(
             return false
         }
         val tapSlop = TAP_SLOP_DP * density
-        if (hasMatchingPendingDoubleTap(current.edge, event.eventTime) &&
+        if (hasMatchingPendingDoubleTap(current.edge, current.zone, event.eventTime) &&
             abs(dx) <= tapSlop &&
             abs(dy) <= tapSlop &&
             holdTime < TAP_MAX_HOLD_MS
@@ -290,7 +300,7 @@ class EdgeGestureDetector(
         return when (edge) {
             Edge.LEFT,
             Edge.RIGHT,
-            -> verticalZone(y, height)
+            -> verticalZone(y, height, edge)
             Edge.TOP,
             Edge.BOTTOM,
             -> horizontalZone(x, width)
@@ -300,12 +310,10 @@ class EdgeGestureDetector(
     private fun verticalZone(
         y: Float,
         height: Float,
+        edge: Edge,
     ): String {
-        return when {
-            y < height * 0.33f -> "top"
-            y < height * 0.66f -> "mid"
-            else -> "bottom"
-        }
+        val (startPercent, endPercent) = RuntimeGestureConfig.triggerRangeFor(edge)
+        return verticalZoneForRange(y, height, startPercent, endPercent)
     }
 
     private fun horizontalZone(
@@ -319,26 +327,33 @@ class EdgeGestureDetector(
         }
     }
 
-    private fun hasSwipeUpActionForEdge(edge: Edge): Boolean {
-        return RuntimeGestureConfig.actionFor(edge, "swipe_up") != GestureConfig.ACTION_NONE
+    private fun hasSwipeUpActionForZone(
+        edge: Edge,
+        zone: String,
+    ): Boolean {
+        return RuntimeGestureConfig.actionFor(edge, zone, "swipe_up") != GestureConfig.ACTION_NONE
     }
 
-    private fun hasDoubleTapRecentsForEdge(edge: Edge): Boolean {
-        return RuntimeGestureConfig.actionFor(edge, "double_click") == GestureConfig.ACTION_RECENTS
+    private fun hasDoubleTapActionForZone(
+        edge: Edge,
+        zone: String,
+    ): Boolean {
+        return RuntimeGestureConfig.actionFor(edge, zone, "double_click") != GestureConfig.ACTION_NONE
     }
 
-    private fun shouldDispatchImmediately(edge: Edge): Boolean {
-        val action = RuntimeGestureConfig.actionFor(edge, "swipe_up")
-        return action == GestureConfig.ACTION_ONE_HAND_TAP ||
-            action == GestureConfig.ACTION_NOTIFICATIONS
+    private fun shouldDispatchImmediately(
+        edge: Edge,
+        zone: String,
+    ): Boolean {
+        return RuntimeGestureConfig.actionFor(edge, zone, "swipe_up") == GestureConfig.ACTION_ONE_HAND_TAP
     }
 
-    private fun handleDoubleTapRecents(
+    private fun handleDoubleTap(
         context: Context,
         current: Session,
         event: MotionEvent,
     ): Boolean {
-        if (!hasDoubleTapRecentsForEdge(current.edge)) {
+        if (!hasDoubleTapActionForZone(current.edge, current.zone)) {
             clearExpiredDoubleTap(event.eventTime)
             return false
         }
@@ -350,6 +365,7 @@ class EdgeGestureDetector(
 
         val pending = pendingDoubleTap
         if (pending != null && isMatchingDoubleTap(context, pending, current, event)) {
+            val action = RuntimeGestureConfig.actionFor(current.edge, current.zone, "double_click")
             pendingDoubleTap = null
             lastDoubleTapTriggeredAt = event.eventTime
             callbacks.onGesture(
@@ -362,7 +378,7 @@ class EdgeGestureDetector(
                 x = event.rawX,
                 y = event.rawY,
             )
-            DebugLog.info("double tap recents edge=${current.edge}")
+            DebugLog.info("double tap edge=${current.edge} zone=${current.zone} action=$action")
             return true
         } else {
             recordPendingDoubleTap(current, event)
@@ -401,9 +417,13 @@ class EdgeGestureDetector(
 
     private fun hasMatchingPendingDoubleTap(
         edge: Edge,
+        zone: String,
         eventTime: Long,
     ): Boolean {
         val pending = pendingDoubleTap ?: return false
+        val pendingAction = RuntimeGestureConfig.actionFor(pending.edge, pending.zone, "double_click")
+        val currentAction = RuntimeGestureConfig.actionFor(edge, zone, "double_click")
+        if (!isDoubleTapActionMatch(pendingAction, currentAction)) return false
         return isPendingDoubleTapValid(
             pendingEdge = pending.edge,
             currentEdge = edge,
@@ -418,6 +438,9 @@ class EdgeGestureDetector(
         current: Session,
         event: MotionEvent,
     ): Boolean {
+        val pendingAction = RuntimeGestureConfig.actionFor(pending.edge, pending.zone, "double_click")
+        val currentAction = RuntimeGestureConfig.actionFor(current.edge, current.zone, "double_click")
+        if (!isDoubleTapActionMatch(pendingAction, currentAction)) return false
         val sinceLastTriggerMs =
             if (lastDoubleTapTriggeredAt < 0L || event.eventTime < lastDoubleTapTriggeredAt) {
                 Long.MAX_VALUE
@@ -458,10 +481,9 @@ class EdgeGestureDetector(
         x: Float,
         y: Float,
     ): Boolean {
-        val startPercent = RuntimeGestureConfig.triggerRegionStartPercent.coerceIn(0, 100)
-        val endPercent = RuntimeGestureConfig.triggerRegionEndPercent.coerceIn(0, 100)
-        val start = minOf(startPercent, endPercent) / 100f
-        val end = maxOf(startPercent, endPercent) / 100f
+        val (startPercent, endPercent) = RuntimeGestureConfig.triggerRangeFor(edge)
+        val start = startPercent / 100f
+        val end = endPercent / 100f
 
         val position =
             when (edge) {
@@ -568,6 +590,32 @@ class EdgeGestureDetector(
         const val POSSIBLE_UP_DISTANCE_DP = 10f
         const val TAP_SLOP_DP = 14f
         const val DOUBLE_TAP_SLOP_DP = 64f
+
+        internal fun verticalZoneForRange(
+            y: Float,
+            height: Float,
+            startPercent: Int,
+            endPercent: Int,
+        ): String {
+            if (height <= 0f) return "mid"
+            val lo = minOf(startPercent, endPercent).coerceIn(0, 100) / 100f
+            val hi = maxOf(startPercent, endPercent).coerceIn(0, 100) / 100f
+            val bandStart = height * lo
+            val bandHeight = (height * (hi - lo)).coerceAtLeast(1f)
+            val ratio = ((y - bandStart) / bandHeight).coerceIn(0f, 1f)
+            return when {
+                ratio < 1f / 3f -> "top"
+                ratio < 2f / 3f -> "mid"
+                else -> "bottom"
+            }
+        }
+
+        internal fun isDoubleTapActionMatch(
+            pendingAction: String,
+            currentAction: String,
+        ): Boolean {
+            return pendingAction != GestureConfig.ACTION_NONE && pendingAction == currentAction
+        }
 
         internal fun isPendingDoubleTapValid(
             pendingEdge: Edge,
