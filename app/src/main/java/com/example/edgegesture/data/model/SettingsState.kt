@@ -177,23 +177,27 @@ data class SettingsState(
          * Import settings from JSON string with strict validation
          */
         fun fromJsonString(text: String): SettingsState {
+            val normalized = text.removePrefix("\uFEFF").trim()
+            if (normalized.isEmpty()) {
+                throw IllegalArgumentException("Empty JSON content")
+            }
             val json =
                 try {
-                    JSONObject(text)
+                    JSONObject(normalized)
                 } catch (e: Exception) {
                     throw IllegalArgumentException("Invalid JSON format: ${e.message}")
                 }
 
             // Validate schema version
             val schemaVersion = json.optInt("schemaVersion", -1)
-            if (schemaVersion < 1 || schemaVersion > 1) {
+            if (schemaVersion != 1) {
                 throw IllegalArgumentException(
                     "Unsupported schema version: $schemaVersion (supported: 1)",
                 )
             }
 
             // Validate app identifier
-            val app = json.optString("app", "")
+            val app = if (!json.isNull("app")) json.optString("app", "") else ""
             if (app.isNotEmpty() && app != "EdgeGesture") {
                 throw IllegalArgumentException("Invalid app identifier: $app")
             }
@@ -204,7 +208,12 @@ data class SettingsState(
                     GestureConfig.edges.forEach { edge ->
                         GestureConfig.gestures.forEach { gesture ->
                             val key = GestureConfig.actionKey(edge, gesture)
-                            val imported = actionsJson?.optString(key).orEmpty()
+                            val imported =
+                                if (actionsJson != null && !actionsJson.isNull(key)) {
+                                    actionsJson.optString(key, "")
+                                } else {
+                                    ""
+                                }
                             put(
                                 key,
                                 GestureConfig.sanitizeAction(
@@ -216,11 +225,21 @@ data class SettingsState(
                         }
                     }
                 }
+            val rawPointerStyle =
+                if (!json.isNull("pointerControlStyle")) {
+                    json.optString("pointerControlStyle", GestureConfig.DEFAULT_POINTER_CONTROL_STYLE)
+                } else {
+                    GestureConfig.DEFAULT_POINTER_CONTROL_STYLE
+                }
             val pointerStyle =
-                json.optString(
-                    "pointerControlStyle",
-                    GestureConfig.DEFAULT_POINTER_CONTROL_STYLE,
-                ).takeIf { it in GestureConfig.pointerStyleValues } ?: GestureConfig.DEFAULT_POINTER_CONTROL_STYLE
+                rawPointerStyle.takeIf { it in GestureConfig.pointerStyleValues }
+                    ?: GestureConfig.DEFAULT_POINTER_CONTROL_STYLE
+            val rawNotificationMode =
+                if (!json.isNull("notificationShadeMode")) {
+                    json.optString("notificationShadeMode", GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE)
+                } else {
+                    GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE
+                }
 
             return SettingsState(
                 enabled = json.optBoolean("enabled", GestureConfig.DEFAULT_ENABLED),
@@ -248,13 +267,7 @@ data class SettingsState(
                         "doubleTapTimeoutMs",
                         GestureConfig.DEFAULT_DOUBLE_TAP_TIMEOUT_MS,
                     ).coerceIn(100, 500),
-                notificationShadeMode =
-                    GestureConfig.sanitizeNotificationShadeMode(
-                        json.optString(
-                            "notificationShadeMode",
-                            GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE,
-                        ),
-                    ),
+                notificationShadeMode = GestureConfig.sanitizeNotificationShadeMode(rawNotificationMode),
                 notificationTopEdgeDp =
                     json.optInt("notificationTopEdgeDp", GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP)
                         .coerceIn(GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP, GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP),

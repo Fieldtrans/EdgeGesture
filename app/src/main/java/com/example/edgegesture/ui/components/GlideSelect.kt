@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,11 +97,12 @@ fun <T> GlideSelect(
     var expanded by remember { mutableStateOf(false) }
     val selectedIndex = options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
     val selectedLabel = options.getOrNull(selectedIndex)?.label.orEmpty()
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(GLIDE_POP_DURATION_MS, easing = GlideEmphasizedEasing),
-        label = "glideSelectChevronRotation",
-    )
+    val chevronRotationState =
+        animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            animationSpec = tween(GLIDE_POP_DURATION_MS, easing = GlideEmphasizedEasing),
+            label = "glideSelectChevronRotation",
+        )
 
     Box(modifier = modifier) {
         Surface(
@@ -104,6 +111,7 @@ fun <T> GlideSelect(
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier =
                 Modifier
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(role = Role.DropdownList) {
                         haptics?.click()
@@ -121,6 +129,7 @@ fun <T> GlideSelect(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
@@ -128,7 +137,7 @@ fun <T> GlideSelect(
                     modifier =
                         Modifier
                             .size(18.dp)
-                            .graphicsLayer { rotationZ = chevronRotation },
+                            .graphicsLayer { rotationZ = chevronRotationState.value },
                 )
             }
         }
@@ -196,6 +205,8 @@ private fun <T> GlidePopupMenu(
     onSelect: (T) -> Unit,
 ) {
     val haptics = LocalAppHaptics.current
+    val latestHaptics by rememberUpdatedState(haptics)
+    val latestOnSelect by rememberUpdatedState(onSelect)
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val anchorOffsetPx = with(density) { anchorOffsetDp.roundToPx() }
@@ -215,16 +226,18 @@ private fun <T> GlidePopupMenu(
         )
     }
 
-    val highlightOffsetY by animateDpAsState(
-        targetValue = GLIDE_ROW_HEIGHT * activeIndex.coerceIn(0, options.lastIndex),
-        animationSpec = tween(durationMillis = GLIDE_MOVE_DURATION_MS, easing = GlideEmphasizedEasing),
-        label = "glideHighlightOffsetY",
-    )
-    val highlightAlpha by animateFloatAsState(
-        targetValue = if (highlightVisible) 1f else 0f,
-        animationSpec = tween(durationMillis = 140),
-        label = "glideHighlightAlpha",
-    )
+    val highlightOffsetYState =
+        animateDpAsState(
+            targetValue = GLIDE_ROW_HEIGHT * activeIndex.coerceIn(0, options.lastIndex),
+            animationSpec = tween(durationMillis = GLIDE_MOVE_DURATION_MS, easing = GlideEmphasizedEasing),
+            label = "glideHighlightOffsetY",
+        )
+    val highlightAlphaState =
+        animateFloatAsState(
+            targetValue = if (highlightVisible) 1f else 0f,
+            animationSpec = tween(durationMillis = 140),
+            label = "glideHighlightAlpha",
+        )
 
     Popup(
         alignment = if (alignEnd) Alignment.TopEnd else Alignment.TopStart,
@@ -267,9 +280,9 @@ private fun <T> GlidePopupMenu(
                                 highlightVisible = true
                                 if (downIndex != activeIndex) {
                                     activeIndex = downIndex
-                                    haptics?.sliderTick()
+                                    latestHaptics?.sliderTick()
                                 } else {
-                                    haptics?.press()
+                                    latestHaptics?.press()
                                 }
 
                                 var lastInside = true
@@ -289,21 +302,21 @@ private fun <T> GlidePopupMenu(
                                         releasedIndex = nextIndex
                                         if (nextIndex != activeIndex) {
                                             activeIndex = nextIndex
-                                            haptics?.sliderTick()
+                                            latestHaptics?.sliderTick()
                                         }
                                     }
                                     if (!change.pressed) break
                                 }
 
-                                if (lastInside) {
+                                if (lastInside && releasedIndex in options.indices) {
                                     isPicking = true
-                                    haptics?.confirm()
+                                    latestHaptics?.confirm()
                                     val chosen = options[releasedIndex].value
                                     scope.launch {
                                         if (movedOnDown) {
                                             delay(90L)
                                         }
-                                        onSelect(chosen)
+                                        latestOnSelect(chosen)
                                     }
                                 }
                             }
@@ -314,8 +327,8 @@ private fun <T> GlidePopupMenu(
                         Modifier
                             .fillMaxWidth()
                             .height(GLIDE_ROW_HEIGHT)
-                            .offset { IntOffset(0, highlightOffsetY.roundToPx()) }
-                            .graphicsLayer { alpha = highlightAlpha }
+                            .offset { IntOffset(0, highlightOffsetYState.value.roundToPx()) }
+                            .graphicsLayer { alpha = highlightAlphaState.value }
                             .background(
                                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
                                 shape = RoundedCornerShape(10.dp),
@@ -337,6 +350,18 @@ private fun <T> GlidePopupMenu(
                                 Modifier
                                     .fillMaxWidth()
                                     .height(GLIDE_ROW_HEIGHT)
+                                    .semantics(mergeDescendants = true) {
+                                        role = if (showCheckmark) Role.RadioButton else Role.Button
+                                        if (showCheckmark) selected = isCurrent
+                                        onClick(label = option.label) {
+                                            if (!isPicking) {
+                                                isPicking = true
+                                                latestHaptics?.confirm()
+                                                latestOnSelect(option.value)
+                                            }
+                                            true
+                                        }
+                                    }
                                     .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),

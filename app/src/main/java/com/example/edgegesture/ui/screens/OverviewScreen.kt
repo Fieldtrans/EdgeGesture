@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -160,7 +161,7 @@ fun OverviewPage(
                 BentoTile(
                     icon = Icons.Rounded.AccountTree,
                     title = t("手势动作", "Actions"),
-                    metric = t("左右边缘 · 上划/双击", "Left/Right · Swipe/Tap"),
+                    metric = t("左右边缘 · 上划/双击", "L/R · Swipe & Tap"),
                     iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onOpenActions,
@@ -169,7 +170,7 @@ fun OverviewPage(
                 BentoTile(
                     icon = Icons.Rounded.Schedule,
                     title = t("自动化任务", "Automation"),
-                    metric = t("AutoX 规则 · 悬浮标点", "AutoX · Floating Recorder"),
+                    metric = t("AutoX 规则 · 悬浮标点", "AutoX · Recorder"),
                     iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     iconContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     onClick = {
@@ -249,6 +250,7 @@ fun OverviewPage(
                         ),
                     selectedValue = appLanguage,
                     onSelect = onLanguageChange,
+                    modifier = Modifier.widthIn(max = 168.dp),
                 )
             }
         }

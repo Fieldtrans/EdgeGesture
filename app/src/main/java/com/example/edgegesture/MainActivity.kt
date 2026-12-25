@@ -176,20 +176,33 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+        val rawTriggerStart =
+            prefs.getInt(
+                GestureConfig.KEY_TRIGGER_REGION_START_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
+            ).coerceIn(0, 100)
+        val rawTriggerEnd =
+            prefs.getInt(
+                GestureConfig.KEY_TRIGGER_REGION_END_PERCENT,
+                GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
+            ).coerceIn(0, 100)
+        val rawHotspotStart =
+            prefs.getInt(
+                GestureConfig.KEY_NOTIFICATION_HOTSPOT_START_PERCENT,
+                GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
+            ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT)
+        val rawHotspotEnd =
+            prefs.getInt(
+                GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT,
+                GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
+            ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT)
+
         return SettingsState(
             enabled = prefs.getBoolean(GestureConfig.KEY_ENABLED, GestureConfig.DEFAULT_ENABLED),
             edgeWidthDp = prefs.getInt(GestureConfig.KEY_EDGE_WIDTH_DP, GestureConfig.DEFAULT_EDGE_WIDTH_DP),
             swipeDistanceDp = prefs.getInt(GestureConfig.KEY_SWIPE_DISTANCE_DP, GestureConfig.DEFAULT_SWIPE_DISTANCE_DP),
-            triggerRegionStartPercent =
-                prefs.getInt(
-                    GestureConfig.KEY_TRIGGER_REGION_START_PERCENT,
-                    GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
-                ),
-            triggerRegionEndPercent =
-                prefs.getInt(
-                    GestureConfig.KEY_TRIGGER_REGION_END_PERCENT,
-                    GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
-                ),
+            triggerRegionStartPercent = minOf(rawTriggerStart, rawTriggerEnd),
+            triggerRegionEndPercent = maxOf(rawTriggerStart, rawTriggerEnd),
             swipeAngleDegrees = prefs.getInt(GestureConfig.KEY_SWIPE_ANGLE_DEGREES, GestureConfig.DEFAULT_SWIPE_ANGLE_DEGREES),
             doubleTapTimeoutMs =
                 prefs.getInt(
@@ -208,16 +221,8 @@ class MainActivity : ComponentActivity() {
                     GestureConfig.KEY_NOTIFICATION_TOP_EDGE_DP,
                     GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP,
                 ).coerceIn(GestureConfig.NOTIFICATION_TOP_EDGE_MIN_DP, GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP),
-            notificationHotspotStartPercent =
-                prefs.getInt(
-                    GestureConfig.KEY_NOTIFICATION_HOTSPOT_START_PERCENT,
-                    GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_START_PERCENT,
-                ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
-            notificationHotspotEndPercent =
-                prefs.getInt(
-                    GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT,
-                    GestureConfig.DEFAULT_NOTIFICATION_HOTSPOT_END_PERCENT,
-                ).coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT),
+            notificationHotspotStartPercent = minOf(rawHotspotStart, rawHotspotEnd),
+            notificationHotspotEndPercent = maxOf(rawHotspotStart, rawHotspotEnd),
             pointerRadiusDp = prefs.getInt(GestureConfig.KEY_POINTER_RADIUS_DP, GestureConfig.DEFAULT_POINTER_RADIUS_DP),
             pointerControlAlpha =
                 prefs.getInt(
@@ -473,13 +478,25 @@ class MainActivity : ComponentActivity() {
         state: SettingsState,
         savedAt: Long,
     ) {
+        val triggerStart = state.triggerRegionStartPercent.coerceIn(0, 100)
+        val triggerEnd = state.triggerRegionEndPercent.coerceIn(0, 100)
+        val hotspotStart =
+            state.notificationHotspotStartPercent.coerceIn(
+                GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT,
+                GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
+            )
+        val hotspotEnd =
+            state.notificationHotspotEndPercent.coerceIn(
+                GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT,
+                GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
+            )
         editor
             .putLong(GestureConfig.KEY_CONFIG_UPDATED_AT, savedAt)
             .putBoolean(GestureConfig.KEY_ENABLED, state.enabled)
             .putInt(GestureConfig.KEY_EDGE_WIDTH_DP, state.edgeWidthDp)
             .putInt(GestureConfig.KEY_SWIPE_DISTANCE_DP, state.swipeDistanceDp)
-            .putInt(GestureConfig.KEY_TRIGGER_REGION_START_PERCENT, state.triggerRegionStartPercent)
-            .putInt(GestureConfig.KEY_TRIGGER_REGION_END_PERCENT, state.triggerRegionEndPercent)
+            .putInt(GestureConfig.KEY_TRIGGER_REGION_START_PERCENT, minOf(triggerStart, triggerEnd))
+            .putInt(GestureConfig.KEY_TRIGGER_REGION_END_PERCENT, maxOf(triggerStart, triggerEnd))
             .putInt(GestureConfig.KEY_SWIPE_ANGLE_DEGREES, state.swipeAngleDegrees)
             .putInt(GestureConfig.KEY_DOUBLE_TAP_TIMEOUT_MS, state.doubleTapTimeoutMs)
             .putString(
@@ -493,20 +510,8 @@ class MainActivity : ComponentActivity() {
                     GestureConfig.NOTIFICATION_TOP_EDGE_MAX_DP,
                 ),
             )
-            .putInt(
-                GestureConfig.KEY_NOTIFICATION_HOTSPOT_START_PERCENT,
-                state.notificationHotspotStartPercent.coerceIn(
-                    GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT,
-                    GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
-                ),
-            )
-            .putInt(
-                GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT,
-                state.notificationHotspotEndPercent.coerceIn(
-                    GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT,
-                    GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT,
-                ),
-            )
+            .putInt(GestureConfig.KEY_NOTIFICATION_HOTSPOT_START_PERCENT, minOf(hotspotStart, hotspotEnd))
+            .putInt(GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT, maxOf(hotspotStart, hotspotEnd))
             .putInt(GestureConfig.KEY_POINTER_RADIUS_DP, state.pointerRadiusDp)
             .putInt(GestureConfig.KEY_POINTER_CONTROL_ALPHA, state.pointerControlAlpha)
             .putInt(GestureConfig.KEY_POINTER_SENSITIVITY, state.pointerSensitivity)

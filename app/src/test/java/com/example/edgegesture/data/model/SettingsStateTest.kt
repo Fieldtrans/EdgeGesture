@@ -84,4 +84,103 @@ class SettingsStateTest {
         assertEquals(10, restored.notificationHotspotStartPercent)
         assertEquals(90, restored.notificationHotspotEndPercent)
     }
+
+    @Test
+    fun `fromJsonString strips UTF-8 BOM and whitespace`() {
+        val original = SettingsState.default().copy(enabled = true, edgeWidthDp = 24)
+        val bomJson = "\uFEFF  \n" + original.toJsonString() + "\n  "
+        val restored = SettingsState.fromJsonString(bomJson)
+        assertEquals(true, restored.enabled)
+        assertEquals(24, restored.edgeWidthDp)
+    }
+
+    @Test
+    fun `fromJsonString rejects blank and malformed JSON`() {
+        for (bad in listOf("", "   ", "\uFEFF", "{not valid json")) {
+            try {
+                SettingsState.fromJsonString(bad)
+                fail("Should throw for input: '$bad'")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun `fromJsonString rejects foreign app identifier`() {
+        val json = """{"schemaVersion": 1, "app": "OtherApp"}"""
+        try {
+            SettingsState.fromJsonString(json)
+            fail("Should throw on foreign app identifier")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message?.contains("app") == true)
+        }
+    }
+
+    @Test
+    fun `fromJsonString handles explicit JSON null fields safely`() {
+        val json =
+            """
+            {
+              "schemaVersion": 1,
+              "app": null,
+              "pointerControlStyle": null,
+              "notificationShadeMode": null,
+              "actionByKey": {
+                "action_left_swipe_up": null,
+                "action_right_double_click": "invalid_action"
+              }
+            }
+            """.trimIndent()
+        val restored = SettingsState.fromJsonString(json)
+        val defaults = SettingsState.default()
+        assertEquals(defaults.pointerControlStyle, restored.pointerControlStyle)
+        assertEquals(defaults.notificationShadeMode, restored.notificationShadeMode)
+        assertEquals(defaults.actionByKey["action_left_swipe_up"], restored.actionByKey["action_left_swipe_up"])
+        assertEquals(defaults.actionByKey["action_right_double_click"], restored.actionByKey["action_right_double_click"])
+    }
+
+    @Test
+    fun `fromJsonString supports legacy actions object and clamps out-of-range numbers`() {
+        val json =
+            """
+            {
+              "schemaVersion": 1,
+              "edgeWidthDp": 999,
+              "swipeDistanceDp": -50,
+              "swipeAngleDegrees": 180,
+              "pointerColorRed": 300,
+              "pointerColorGreen": -10,
+              "pointerControlStyle": "unknown_style",
+              "actions": {
+                "action_left_swipe_up": "none",
+                "action_right_double_click": "one_hand_tap"
+              }
+            }
+            """.trimIndent()
+        val restored = SettingsState.fromJsonString(json)
+        assertEquals(32, restored.edgeWidthDp)
+        assertEquals(20, restored.swipeDistanceDp)
+        assertEquals(85, restored.swipeAngleDegrees)
+        assertEquals(255, restored.pointerColorRed)
+        assertEquals(0, restored.pointerColorGreen)
+        assertEquals(SettingsState.default().pointerControlStyle, restored.pointerControlStyle)
+        assertEquals("none", restored.actionByKey["action_left_swipe_up"])
+        // one_hand_tap is invalid for double_click -> sanitized to none
+        assertEquals("none", restored.actionByKey["action_right_double_click"])
+    }
+
+    @Test
+    fun `pointerColor clamps out-of-range RGB components`() {
+        val state =
+            SettingsState.default().copy(
+                pointerColorRed = 500,
+                pointerColorGreen = -20,
+                pointerColorBlue = 128,
+            )
+        val color = state.pointerColor
+        assertEquals(1f, color.red, 0.001f)
+        assertEquals(0f, color.green, 0.001f)
+        assertEquals(128f / 255f, color.blue, 0.001f)
+    }
 }

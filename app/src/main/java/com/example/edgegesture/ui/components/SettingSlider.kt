@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
+import com.example.edgegesture.ui.utils.t
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -77,41 +79,47 @@ fun SettingSlider(
     val clampedValue = value.coerceIn(range.first, range.last)
     val clampedDefault = defaultValue?.coerceIn(range.first, range.last)
     val isModified = clampedDefault != null && clampedValue != clampedDefault
+    val latestHaptics by rememberUpdatedState(haptics)
     val latestValue by rememberUpdatedState(clampedValue)
     val latestDefault by rememberUpdatedState(clampedDefault)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
 
     val displayValue = remember { Animatable(clampedValue.toFloat()) }
+    var sliderValue by remember { mutableFloatStateOf(clampedValue.toFloat()) }
     var isResetting by remember { mutableStateOf(false) }
     var resetJob by remember { mutableStateOf<Job?>(null) }
+    var shakeJob by remember { mutableStateOf<Job?>(null) }
     val shakeOffset = remember { Animatable(0f) }
 
     LaunchedEffect(clampedValue) {
         if (!isResetting) {
-            displayValue.snapTo(clampedValue.toFloat())
+            sliderValue = clampedValue.toFloat()
         }
     }
 
     fun triggerReset(fromValue: Float) {
         val targetDefault = latestDefault ?: return
         if (latestValue == targetDefault) {
-            haptics?.reject()
-            scope.launch {
-                shakeOffset.snapTo(0f)
-                shakeOffset.animateTo(7f, tween(45))
-                shakeOffset.animateTo(-6f, tween(55))
-                shakeOffset.animateTo(4f, tween(45))
-                shakeOffset.animateTo(0f, tween(45))
-            }
+            latestHaptics?.reject()
+            shakeJob?.cancel()
+            shakeJob =
+                scope.launch {
+                    shakeOffset.snapTo(0f)
+                    shakeOffset.animateTo(7f, tween(45))
+                    shakeOffset.animateTo(-6f, tween(55))
+                    shakeOffset.animateTo(4f, tween(45))
+                    shakeOffset.animateTo(0f, tween(45))
+                }
             return
         }
-        haptics?.longPress()
+        latestHaptics?.longPress()
         resetJob?.cancel()
         isResetting = true
         resetJob =
             scope.launch {
                 try {
                     displayValue.snapTo(fromValue)
+                    sliderValue = targetDefault.toFloat()
                     latestOnValueChange(targetDefault)
                     displayValue.animateTo(
                         targetValue = targetDefault.toFloat(),
@@ -121,7 +129,7 @@ fun SettingSlider(
                                 stiffness = 210f,
                             ),
                     )
-                    haptics?.confirm()
+                    latestHaptics?.confirm()
                 } finally {
                     isResetting = false
                     resetJob = null
@@ -152,9 +160,10 @@ fun SettingSlider(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
+                        onLongClickLabel = if (clampedDefault != null) t("重置为默认值", "Reset to default") else null,
                         onLongClick =
                             if (clampedDefault != null) {
-                                { triggerReset(displayValue.value) }
+                                { triggerReset(if (isResetting) displayValue.value else sliderValue) }
                             } else {
                                 null
                             },
@@ -247,17 +256,17 @@ fun SettingSlider(
             }
         }
         Slider(
-            value = displayValue.value.coerceIn(range.first.toFloat(), range.last.toFloat()),
+            value = (if (isResetting) displayValue.value else sliderValue).coerceIn(range.first.toFloat(), range.last.toFloat()),
             onValueChange = { next ->
                 resetJob?.cancel()
                 resetJob = null
                 isResetting = false
                 val clamped = next.coerceIn(range.first.toFloat(), range.last.toFloat())
-                scope.launch { displayValue.snapTo(clamped) }
+                sliderValue = clamped
                 val rounded = clamped.roundToInt().coerceIn(range.first, range.last)
-                if (rounded != clampedValue) {
-                    haptics?.sliderTick()
-                    onValueChange(rounded)
+                if (rounded != latestValue) {
+                    latestHaptics?.sliderTick()
+                    latestOnValueChange(rounded)
                 }
             },
             valueRange = range.first.toFloat()..range.last.toFloat(),
@@ -290,7 +299,7 @@ fun SettingSlider(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             val downPos = down.position
-                            val startValue = displayValue.value
+                            val startValue = if (isResetting) displayValue.value else sliderValue
                             var longPressTriggered = false
                             val holdJob =
                                 scope.launch {
@@ -299,22 +308,25 @@ fun SettingSlider(
                                     triggerReset(startValue)
                                 }
 
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (longPressTriggered) {
-                                    change.consume()
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (longPressTriggered) {
+                                        change.consume()
+                                        if (!change.pressed) break
+                                        continue
+                                    }
                                     if (!change.pressed) break
-                                    continue
+                                    val dx = change.position.x - downPos.x
+                                    val dy = change.position.y - downPos.y
+                                    if (hypot(dx, dy) > touchSlop) {
+                                        holdJob.cancel()
+                                    }
                                 }
-                                if (!change.pressed) break
-                                val dx = change.position.x - downPos.x
-                                val dy = change.position.y - downPos.y
-                                if (hypot(dx, dy) > touchSlop) {
-                                    holdJob.cancel()
-                                }
+                            } finally {
+                                holdJob.cancel()
                             }
-                            holdJob.cancel()
                         }
                     },
         )

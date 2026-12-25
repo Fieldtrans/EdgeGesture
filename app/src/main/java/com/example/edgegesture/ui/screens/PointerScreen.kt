@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
@@ -50,6 +54,7 @@ import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.t
+import java.util.Locale
 
 private enum class PointerSubPage {
     Line,
@@ -99,12 +104,12 @@ fun PointerPage(
             contentPadding = PaddingValues(bottom = bottomSpacing),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item {
+            item(key = "style_selector") {
                 val options =
                     listOf(
                         SegmentedOption(PointerSubPage.Line, t("直线", "Line"), Icons.Rounded.NorthWest),
                         SegmentedOption(PointerSubPage.Tracker, t("摇杆", "Tracker"), Icons.Rounded.RadioButtonChecked),
-                        SegmentedOption(PointerSubPage.Appearance, t("外观", "Appearance"), Icons.Rounded.Palette),
+                        SegmentedOption(PointerSubPage.Appearance, t("外观", "Style"), Icons.Rounded.Palette),
                     )
                 SlidingSegmentedControl(
                     options = options,
@@ -122,7 +127,7 @@ fun PointerPage(
                 )
             }
 
-            item {
+            item(key = "style_settings") {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     when (subPage) {
                         PointerSubPage.Line -> LinePointerPage(settings, onSettingsChange)
@@ -300,12 +305,12 @@ private fun AppearancePage(
     val presetColors =
         remember {
             listOf(
-                Triple(46, 125, 50),
-                Triple(0, 172, 193),
-                Triple(30, 136, 229),
-                Triple(251, 140, 0),
-                Triple(229, 57, 53),
-                Triple(142, 36, 170),
+                Triple(46, 125, 50) to ("绿色" to "Green"),
+                Triple(0, 172, 193) to ("青色" to "Cyan"),
+                Triple(30, 136, 229) to ("蓝色" to "Blue"),
+                Triple(251, 140, 0) to ("橙色" to "Orange"),
+                Triple(229, 57, 53) to ("红色" to "Red"),
+                Triple(142, 36, 170) to ("紫色" to "Purple"),
             )
         }
 
@@ -342,37 +347,42 @@ private fun AppearancePage(
     }
 
     SettingsSection(t("颜色", "Color"), Icons.Rounded.Palette) {
-        ColorSwatch(settings.pointerColor)
+        ColorSwatch(
+            color = settings.pointerColor,
+            red = settings.pointerColorRed,
+            green = settings.pointerColorGreen,
+            blue = settings.pointerColorBlue,
+        )
         SettingsDivider()
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .selectableGroup()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            presetColors.forEach { (r, g, b) ->
-                val selected =
+            presetColors.forEach { (rgb, labelPair) ->
+                val (r, g, b) = rgb
+                val isSelected =
                     settings.pointerColorRed == r &&
                         settings.pointerColorGreen == g &&
                         settings.pointerColorBlue == b
                 val swatchColor = Color(r, g, b)
+                val label = t(labelPair.first, labelPair.second)
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier =
                         Modifier
-                            .size(34.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .border(
-                                width = if (selected) 2.5.dp else 0.dp,
-                                color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape = CircleShape,
-                            )
-                            .padding(if (selected) 3.dp else 0.dp)
-                            .clip(CircleShape)
-                            .background(swatchColor, CircleShape)
-                            .clickable(role = Role.Button) {
-                                if (!selected) {
+                            .semantics {
+                                contentDescription = label
+                                selected = isSelected
+                            }
+                            .clickable(role = Role.RadioButton) {
+                                if (!isSelected) {
                                     haptics?.click()
                                     onSettingsChange(
                                         settings.copy(
@@ -383,7 +393,20 @@ private fun AppearancePage(
                                     )
                                 }
                             },
-                )
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(34.dp)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 0.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    shape = CircleShape,
+                                )
+                                .padding(if (isSelected) 3.dp else 0.dp)
+                                .background(swatchColor, CircleShape),
+                    )
+                }
             }
         }
     }
@@ -505,7 +528,20 @@ fun PointerPreview(settings: SettingsState) {
 }
 
 @Composable
-private fun ColorSwatch(color: Color) {
+private fun ColorSwatch(
+    color: Color,
+    red: Int,
+    green: Int,
+    blue: Int,
+) {
+    val hex =
+        String.format(
+            Locale.ROOT,
+            "#%02X%02X%02X",
+            red.coerceIn(0, 255),
+            green.coerceIn(0, 255),
+            blue.coerceIn(0, 255),
+        )
     Row(
         modifier =
             Modifier
@@ -521,8 +557,17 @@ private fun ColorSwatch(color: Color) {
                     .background(color, CircleShape),
         )
         Text(
-            t("当前指针颜色", "Current Pointer Color"),
+            text = t("当前指针颜色", "Current Pointer Color"),
             style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = hex,
+            style =
+                MaterialTheme.typography.labelLarge.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -17,7 +17,10 @@ enum class AppLanguage(val tag: String) {
     ;
 
     companion object {
-        fun fromTag(tag: String?): AppLanguage = entries.firstOrNull { it.tag.equals(tag, ignoreCase = true) } ?: SYSTEM
+        fun fromTag(tag: String?): AppLanguage {
+            val normalized = tag?.trim() ?: return SYSTEM
+            return entries.firstOrNull { it.tag.equals(normalized, ignoreCase = true) } ?: SYSTEM
+        }
     }
 }
 
