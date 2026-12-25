@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.edgegesture.AppLanguage
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
@@ -83,6 +84,8 @@ fun SettingsScreen(
     hookStatus: HookStatus,
     onShowGuide: () -> Unit,
     initialDestination: SettingsDestination = SettingsDestination.Home,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onLanguageChange: (AppLanguage) -> Unit = {},
 ) {
     val haptics = rememberAppHaptics(settings.hapticFeedbackEnabled)
     var currentDestination by remember(initialDestination) { mutableStateOf(initialDestination) }
@@ -333,6 +336,8 @@ fun SettingsScreen(
                                         onOpenTrigger = { currentDestination = SettingsDestination.Trigger },
                                         onOpenPointer = { currentDestination = SettingsDestination.Pointer },
                                         onOpenActions = { currentDestination = SettingsDestination.Actions },
+                                        appLanguage = appLanguage,
+                                        onLanguageChange = onLanguageChange,
                                     )
                                 }
                             }

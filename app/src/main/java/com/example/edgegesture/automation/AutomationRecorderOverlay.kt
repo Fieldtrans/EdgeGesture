@@ -24,11 +24,13 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.DebugLog
 import com.example.edgegesture.EdgeAccessibilityService
 import com.example.edgegesture.HapticEngine
 import com.example.edgegesture.OverlayMotion
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.ui.utils.t
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -172,15 +174,16 @@ object AutomationRecorderOverlay {
         onFinished: (() -> Unit)? = null,
     ): Boolean {
         if (isActive || AccessibilityAutomationRunner.isRunning) return false
+        AppLanguageManager.sync(service)
         val session = RecorderSession(service, task, lsposedConnected, onFinished)
         activeSession = session
         isActive = true
-        statusText = "标点准备中…"
+        statusText = t("标点准备中…", "Preparing overlay…")
         mainHandler.post { session.show() }
         return true
     }
 
-    fun cancel(reason: String = "已取消") {
+    fun cancel(reason: String = t("已取消", "Cancelled")) {
         mainHandler.post {
             activeSession?.cancelSession(reason)
         }
@@ -190,8 +193,12 @@ object AutomationRecorderOverlay {
         if (!isActive) return
         mainHandler.post {
             if (!isActive) return@post
-            activeSession?.cancelSession("屏幕方向改变")
-            Toast.makeText(service, "屏幕方向改变，已取消本次标点", Toast.LENGTH_SHORT).show()
+            activeSession?.cancelSession(t("屏幕方向改变", "Orientation changed"))
+            Toast.makeText(
+                service,
+                t("屏幕方向改变，已取消本次标点", "Orientation changed; overlay cancelled"),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -264,7 +271,7 @@ object AutomationRecorderOverlay {
                                     if (msg.isNotBlank()) {
                                         updateStatus(msg)
                                     }
-                                    dismissAll(confirmed = msg.contains("保存"))
+                                    dismissAll(confirmed = msg.contains("保存") || msg.contains("saved", ignoreCase = true))
                                     return@post
                                 }
                                 refreshBarUi()
@@ -377,7 +384,7 @@ object AutomationRecorderOverlay {
 
             val collapse =
                 TextView(service).apply {
-                    text = "收起"
+                    text = t("收起", "Hide")
                     setTextColor(COLOR_MUTED)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                     setPadding(dp(10), dp(3), dp(6), dp(3))
@@ -397,12 +404,12 @@ object AutomationRecorderOverlay {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(2), 0, dp(4))
                 }
-            aRow.addView(makeChip("+点击", Color.WHITE, COLOR_BTN_BG) { addTapMarker() }, chipParams(endMargin = 6))
-            aRow.addView(makeChip("+滑动", COLOR_END, COLOR_BTN_BG) { addSwipeMarker() }, chipParams(endMargin = 6))
-            val pickBtn = makeChip("+取字", COLOR_TEXT_PICK, COLOR_BTN_BG) { togglePickTextReticle() }
+            aRow.addView(makeChip(t("+点击", "+Tap"), Color.WHITE, COLOR_BTN_BG) { addTapMarker() }, chipParams(endMargin = 6))
+            aRow.addView(makeChip(t("+滑动", "+Swipe"), COLOR_END, COLOR_BTN_BG) { addSwipeMarker() }, chipParams(endMargin = 6))
+            val pickBtn = makeChip(t("+取字", "+Text"), COLOR_TEXT_PICK, COLOR_BTN_BG) { togglePickTextReticle() }
             pickTextBtn = pickBtn
             aRow.addView(pickBtn, chipParams(endMargin = 6))
-            aRow.addView(makeChip("撤销", COLOR_MUTED, COLOR_BTN_BG) { undoLastMarker() }, chipParams(endMargin = 0))
+            aRow.addView(makeChip(t("撤销", "Undo"), COLOR_MUTED, COLOR_BTN_BG) { undoLastMarker() }, chipParams(endMargin = 0))
             rowAMode = aRow
 
             // Row 2: Option B live recording controls (shown only when LSPosed is active)
@@ -414,7 +421,7 @@ object AutomationRecorderOverlay {
                     visibility = if (lsposedConnected) View.VISIBLE else View.GONE
                 }
             val liveBtn =
-                makeChip("开始实录", COLOR_START, COLOR_BTN_PRIMARY_BG) {
+                makeChip(t("开始实录", "Start Live Record"), COLOR_START, COLOR_BTN_PRIMARY_BG) {
                     onLivePrimaryAction()
                 }
             livePrimaryBtn = liveBtn
@@ -429,13 +436,13 @@ object AutomationRecorderOverlay {
                     setPadding(0, dp(4), 0, 0)
                 }
             footer.addView(
-                makeChip("取消", COLOR_ERROR, Color.argb(38, 255, 180, 171)) {
-                    cancelSession("用户取消")
+                makeChip(t("取消", "Cancel"), COLOR_ERROR, Color.argb(38, 255, 180, 171)) {
+                    cancelSession(t("用户取消", "Cancelled by user"))
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
             )
             footer.addView(
-                makeChip("保存", Color.rgb(0, 57, 33), COLOR_START) {
+                makeChip(t("保存", "Save"), Color.rgb(0, 57, 33), COLOR_START) {
                     saveAndFinish()
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
@@ -542,40 +549,45 @@ object AutomationRecorderOverlay {
         private fun refreshBarUi() {
             val dotBg = statusDot?.background as? GradientDrawable
             val inLive = liveMode != "idle"
-            collapseBtn?.text = if (collapsed) "展开" else "收起"
+            collapseBtn?.text = if (collapsed) t("展开", "Show") else t("收起", "Hide")
             rowAMode?.visibility = if (collapsed || inLive) View.GONE else View.VISIBLE
             rowBMode?.visibility = if (!collapsed && lsposedConnected) View.VISIBLE else View.GONE
             rowFooter?.visibility = if (collapsed) View.GONE else View.VISIBLE
-            pickTextBtn?.text = if (pickReticleView != null) "取消取字" else "+取字"
+            pickTextBtn?.text = if (pickReticleView != null) t("取消取字", "Cancel") else t("+取字", "+Text")
 
             when (liveMode) {
                 "recording" -> {
                     dotBg?.setColor(COLOR_ERROR)
-                    livePrimaryBtn?.text = "暂停实录"
-                    updateStatus("实录中 · $liveSteps 步（可拖动此栏）")
+                    livePrimaryBtn?.text = t("暂停实录", "Pause Record")
+                    updateStatus(t("实录中 · $liveSteps 步（可拖动此栏）", "Recording · $liveSteps steps (drag bar)"))
                 }
 
                 "recording_paused" -> {
                     dotBg?.setColor(COLOR_TEXT_PICK)
-                    livePrimaryBtn?.text = "继续实录"
-                    updateStatus("已暂停 · $liveSteps 步")
+                    livePrimaryBtn?.text = t("继续实录", "Resume Record")
+                    updateStatus(t("已暂停 · $liveSteps 步", "Paused · $liveSteps steps"))
                 }
 
                 "starting_record" -> {
                     dotBg?.setColor(COLOR_TEXT_PICK)
-                    livePrimaryBtn?.text = "准备中…"
-                    updateStatus("正在等待目标应用就绪…")
+                    livePrimaryBtn?.text = t("准备中…", "Starting…")
+                    updateStatus(t("正在等待目标应用就绪…", "Waiting for target app…"))
                 }
 
                 else -> {
                     dotBg?.setColor(COLOR_START)
-                    livePrimaryBtn?.text = if (markers.isEmpty()) "开始实录（LSPosed）" else "清空标点并实录"
+                    livePrimaryBtn?.text =
+                        if (markers.isEmpty()) {
+                            t("开始实录（LSPosed）", "Start Live Record (LSPosed)")
+                        } else {
+                            t("清空标点并实录", "Clear Pins & Live Record")
+                        }
                     val baseCount = task.steps.size
                     val msg =
                         if (markers.isEmpty()) {
-                            "标点 · 原 $baseCount 步（拖动此栏）"
+                            t("标点 · 原 $baseCount 步（拖动此栏）", "Pins · $baseCount saved (drag bar)")
                         } else {
-                            "标点 · 原 $baseCount + 新增 ${markers.size} 步"
+                            t("标点 · 原 $baseCount + 新增 ${markers.size} 步", "Pins · $baseCount + ${markers.size} new")
                         }
                     updateStatus(msg)
                 }
@@ -649,7 +661,7 @@ object AutomationRecorderOverlay {
 
             val startView =
                 createAnchorView(
-                    label = "${id}起",
+                    label = t("${id}起", "${id}S"),
                     color = COLOR_START,
                     initialX = sx,
                     initialY = sy,
@@ -664,7 +676,7 @@ object AutomationRecorderOverlay {
                 )
             val endView =
                 createAnchorView(
-                    label = "${id}终",
+                    label = t("${id}终", "${id}E"),
                     color = COLOR_END,
                     initialX = ex,
                     initialY = ey,
@@ -712,7 +724,7 @@ object AutomationRecorderOverlay {
             val initialY = screenH * 0.52f
             val reticle =
                 TextView(service).apply {
-                    text = "取字"
+                    text = t("取字", "Pick")
                     gravity = Gravity.CENTER
                     setTextColor(COLOR_BG)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
@@ -784,8 +796,8 @@ object AutomationRecorderOverlay {
                 pickReticleParams = params
                 OverlayMotion.animateOverlayAppear(reticle)
                 HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
-                updateStatus("拖动「取字」靶心到按钮松手")
-                pickTextBtn?.text = "取消取字"
+                updateStatus(t("拖动「取字」靶心到按钮松手", "Drag Pick target onto a button & release"))
+                pickTextBtn?.text = t("取消取字", "Cancel")
             }.onFailure {
                 DebugLog.info("pick reticle add failed: ${it.message}")
             }
@@ -808,7 +820,12 @@ object AutomationRecorderOverlay {
 
             if (match == null) {
                 HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
-                updateStatus("此处未识别到文字，请拖到带字按钮或改用「+点击」")
+                updateStatus(
+                    t(
+                        "此处未识别到文字，请拖到带字按钮或改用「+点击」",
+                        "No text found here; drop on a labeled button or use +Tap",
+                    ),
+                )
                 return
             }
 
@@ -824,7 +841,7 @@ object AutomationRecorderOverlay {
             markers.add(marker)
             val handle =
                 createAnchorView(
-                    label = "${id}字",
+                    label = t("${id}字", "${id}T"),
                     color = COLOR_TEXT_PICK,
                     initialX = match.centerX,
                     initialY = match.centerY,
@@ -842,8 +859,8 @@ object AutomationRecorderOverlay {
             OverlayMotion.showClickRipple(service, match.centerX, match.centerY, COLOR_TEXT_PICK)
             HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
             canvasView?.postInvalidateOnAnimation()
-            updateStatus("已取字：「${match.matchedText.take(10)}」")
-            pickTextBtn?.text = "+取字"
+            updateStatus(t("已取字：「${match.matchedText.take(10)}」", "Picked: \"${match.matchedText.take(10)}\""))
+            pickTextBtn?.text = t("+取字", "+Text")
         }
 
         private fun removePickReticle(confirmed: Boolean) {
@@ -974,7 +991,12 @@ object AutomationRecorderOverlay {
                             if (res.isFailure) {
                                 liveMode = "idle"
                                 HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
-                                updateStatus("实录启动失败：${res.exceptionOrNull()?.message ?: "未知错误"}")
+                                updateStatus(
+                                    t(
+                                        "实录启动失败：${res.exceptionOrNull()?.message ?: "未知错误"}",
+                                        "Live record failed: ${res.exceptionOrNull()?.message ?: "Unknown error"}",
+                                    ),
+                                )
                                 refreshBarUi()
                             } else {
                                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -1008,19 +1030,19 @@ object AutomationRecorderOverlay {
                 polling = false
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 ipcHandler.post { runCatching { AutomationBridge.command(service, "stop") } }
-                Toast.makeText(service, "已保存实录步骤", Toast.LENGTH_SHORT).show()
+                Toast.makeText(service, t("已保存实录步骤", "Live recording saved"), Toast.LENGTH_SHORT).show()
                 dismissAll(confirmed = true)
                 return
             }
             if (markers.isEmpty()) {
                 HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
-                updateStatus("请先添加标点或开始实录")
+                updateStatus(t("请先添加标点或开始实录", "Add a pin or start live recording first"))
                 return
             }
             val newSteps = buildStepsFromMarkers(markers, screenW, screenH)
             if (newSteps.isEmpty()) {
                 HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
-                updateStatus("没有可保存的有效步骤")
+                updateStatus(t("没有可保存的有效步骤", "No valid steps to save"))
                 return
             }
             val hasTouch = newSteps.any { it.kind == AutomationStep.KIND_TOUCH }
@@ -1050,11 +1072,19 @@ object AutomationRecorderOverlay {
                 mainHandler.post {
                     saveResult
                         .onSuccess { count ->
-                            Toast.makeText(service, "已保存 +$count 步到「${task.name}」", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                service,
+                                t("已保存 +$count 步到「${task.name}」", "Saved +$count step(s) to \"${task.name}\""),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                         .onFailure { error ->
                             DebugLog.info("recorder save failed: ${error.message}")
-                            Toast.makeText(service, "保存失败：${error.message}", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                service,
+                                t("保存失败：${error.message}", "Save failed: ${error.message}"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     dismissViewsAndFinalize(confirmed = saveResult.isSuccess)
                 }

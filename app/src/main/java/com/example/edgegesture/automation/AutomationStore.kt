@@ -2,6 +2,7 @@ package com.example.edgegesture.automation
 
 import android.content.Context
 import android.util.AtomicFile
+import com.example.edgegesture.ui.utils.t
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -54,7 +55,9 @@ object AutomationStore {
         data: JSONObject,
     ) {
         // Bundle strings are UTF-16 in Binder; reserve ample room for transaction overhead.
-        require(data.getJSONArray("tasks").toString().length <= 150_000) { "任务存储已满，请删除部分轨迹或任务" }
+        require(data.getJSONArray("tasks").toString().length <= 150_000) {
+            t("任务存储已满，请删除部分轨迹或任务", "Task storage full; remove old tasks or recordings")
+        }
         val file = file(context)
         val output = file.startWrite()
         try {
@@ -81,7 +84,7 @@ object AutomationStore {
         AutomationTask.fromJson(task.toJson())
         val data = read(context)
         val old = tasks(data)
-        require(old.size < 30 || old.any { it.id == task.id }) { "最多保存 30 个任务" }
+        require(old.size < 30 || old.any { it.id == task.id }) { t("最多保存 30 个任务", "At most 30 tasks allowed") }
         val current = old.firstOrNull { it.id == task.id }
         val next = task.copy(lastAttemptDay = current?.lastAttemptDay ?: task.lastAttemptDay)
         data.put("tasks", JSONArray().apply { (old.filterNot { it.id == task.id } + next).forEach { put(it.toJson()) } })

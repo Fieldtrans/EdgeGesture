@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,16 +39,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.edgegesture.AppLanguage
 import com.example.edgegesture.CrashReporter
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.automation.AutomationActivity
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
+import com.example.edgegesture.ui.components.GlideOption
+import com.example.edgegesture.ui.components.GlideSelect
 import com.example.edgegesture.ui.components.IconCueStyle
 import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsSection
@@ -63,6 +68,8 @@ fun OverviewPage(
     onOpenTrigger: () -> Unit,
     onOpenPointer: () -> Unit,
     onOpenActions: () -> Unit,
+    appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    onLanguageChange: (AppLanguage) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
@@ -193,6 +200,57 @@ fun OverviewPage(
                 onCheckedChange = { onSettingsChange(settings.copy(hapticFeedbackEnabled = it)) },
                 forceHaptic = true,
             )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = t("应用语言", "Language"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            t(
+                                "切换界面与自动化提示语言（同步系统单应用语言）",
+                                "Switch app and automation language (syncs with system per-app language)",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                GlideSelect(
+                    options =
+                        listOf(
+                            GlideOption(
+                                value = AppLanguage.SYSTEM,
+                                label = t("跟随系统", "Follow System"),
+                                tag = t("自动", "Auto"),
+                            ),
+                            GlideOption(
+                                value = AppLanguage.ZH,
+                                label = "简体中文",
+                                tag = "ZH",
+                            ),
+                            GlideOption(
+                                value = AppLanguage.EN,
+                                label = "English",
+                                tag = "EN",
+                            ),
+                        ),
+                    selectedValue = appLanguage,
+                    onSelect = onLanguageChange,
+                )
+            }
         }
 
         Row(

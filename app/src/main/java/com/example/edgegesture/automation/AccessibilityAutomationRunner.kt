@@ -22,11 +22,13 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.DebugLog
 import com.example.edgegesture.DeviceState
 import com.example.edgegesture.EdgeAccessibilityService
 import com.example.edgegesture.OverlayMotion
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.ui.utils.t
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -55,7 +57,7 @@ object AccessibilityAutomationRunner {
     @Volatile var mode: String = "idle"
         private set
 
-    @Volatile var message: String = "就绪"
+    @Volatile var message: String = t("就绪", "Ready")
         private set
 
     @Volatile var taskName: String = ""
@@ -99,7 +101,7 @@ object AccessibilityAutomationRunner {
     }
 
     fun unregisterService(service: EdgeAccessibilityService) {
-        stop("无障碍服务已断开")
+        stop(t("无障碍服务已断开", "Accessibility service disconnected"))
         if (receiverRegistered.compareAndSet(true, false)) {
             runCatching { service.unregisterReceiver(alarmReceiver) }
         }
@@ -175,7 +177,7 @@ object AccessibilityAutomationRunner {
         }
     }
 
-    fun stop(reason: String = "已停止") {
+    fun stop(reason: String = t("已停止", "Stopped")) {
         if (!running.get()) return
         interrupted.set(true)
         message = reason
@@ -186,12 +188,13 @@ object AccessibilityAutomationRunner {
         task: AutomationTask,
         scheduled: Boolean = false,
     ): Boolean {
+        AppLanguageManager.sync(service)
         if (task.steps.isEmpty()) {
-            message = "任务没有可执行步骤"
+            message = t("任务没有可执行步骤", "Task has no steps to run")
             return false
         }
         if (!DeviceState.canRunGestures(service)) {
-            message = "请先解锁并点亮屏幕"
+            message = t("请先解锁并点亮屏幕", "Unlock and wake the screen first")
             return false
         }
         if (!running.compareAndSet(false, true)) {
@@ -202,13 +205,13 @@ object AccessibilityAutomationRunner {
         activeService = service
         mode = "running"
         taskName = task.name
-        message = "正在启动 ${task.name}…"
+        message = t("正在启动 ${task.name}…", "Launching ${task.name}…")
         service.setEdgeOverlaysSuspended(true)
         showPill(service, message)
 
         workerHandler.post {
             var verifiedText: String? = null
-            var resultMessage = "执行完成"
+            var resultMessage = t("执行完成", "Completed")
             var failed = false
             try {
                 val bounds = VersionCompat.getScreenBounds(service.getSystemService(WindowManager::class.java))
@@ -225,17 +228,21 @@ object AccessibilityAutomationRunner {
                 service.startActivity(launchIntent)
 
                 if (!waitForPackage(service, task.packageName, APP_LAUNCH_TIMEOUT_MS)) {
-                    throw IllegalStateException("等待目标应用打开超时")
+                    throw IllegalStateException(t("等待目标应用打开超时", "Timed out waiting for target app"))
                 }
                 sleepInterruptible(service, 900L)
 
                 val totalLoops = task.repeatCount.coerceIn(1, 200)
                 for (loop in 1..totalLoops) {
                     if (interrupted.get()) break
-                    val loopPrefix = if (totalLoops > 1) "第 $loop/$totalLoops 轮 · " else ""
+                    val loopPrefix = if (totalLoops > 1) t("第 $loop/$totalLoops 轮 · ", "Loop $loop/$totalLoops · ") else ""
                     for ((index, step) in task.steps.withIndex()) {
                         checkAbort(service)
-                        val stepLabel = "${loopPrefix}步骤 ${index + 1}/${task.steps.size}：${step.label}"
+                        val stepLabel =
+                            t(
+                                "${loopPrefix}步骤 ${index + 1}/${task.steps.size}：${step.label}",
+                                "${loopPrefix}Step ${index + 1}/${task.steps.size}: ${step.label}",
+                            )
                         updateStatus(stepLabel)
 
                         if (step.delayMs > 0) {
@@ -262,9 +269,16 @@ object AccessibilityAutomationRunner {
                                         (match.centerX + dx).coerceIn(1f, screenW - 1f),
                                         (match.centerY + dy).coerceIn(1f, screenH - 1f),
                                     )
-                                    updateStatus("$stepLabel（已点「${match.matchedText.take(12)}」）")
+                                    updateStatus(
+                                        t(
+                                            "$stepLabel（已点「${match.matchedText.take(12)}」）",
+                                            "$stepLabel (tapped \"${match.matchedText.take(12)}\")",
+                                        ),
+                                    )
                                 } else if (!step.optional) {
-                                    throw IllegalStateException("未找到控件：${step.targetText}")
+                                    throw IllegalStateException(
+                                        t("未找到控件：${step.targetText}", "Control not found: ${step.targetText}"),
+                                    )
                                 }
                             }
 
@@ -282,7 +296,7 @@ object AccessibilityAutomationRunner {
                                 for (i in 1..totalSwipes) {
                                     checkAbort(service)
                                     ensureForeground(service, task.packageName)
-                                    updateStatus("${loopPrefix}刷视频 $i/$totalSwipes")
+                                    updateStatus(t("${loopPrefix}刷视频 $i/$totalSwipes", "${loopPrefix}Feed swipe $i/$totalSwipes"))
                                     if (step.dismissPopups) {
                                         val popup = findNodeOnce(service, AutomationStep.DEFAULT_POPUP_KEYWORDS, screenW, screenH)
                                         if (popup != null) {
@@ -303,9 +317,11 @@ object AccessibilityAutomationRunner {
                                 val match = pollForNode(service, step.targetText, screenW, screenH, step.timeoutMs)
                                 if (match != null) {
                                     verifiedText = match.matchedText
-                                    updateStatus("已验证：${match.matchedText.take(18)}")
+                                    updateStatus(t("已验证：${match.matchedText.take(18)}", "Verified: ${match.matchedText.take(18)}"))
                                 } else if (!step.optional) {
-                                    throw IllegalStateException("校验失败：未出现 ${step.targetText}")
+                                    throw IllegalStateException(
+                                        t("校验失败：未出现 ${step.targetText}", "Verification failed: missing ${step.targetText}"),
+                                    )
                                 }
                             }
 
@@ -325,17 +341,17 @@ object AccessibilityAutomationRunner {
 
                 resultMessage =
                     when {
-                        interrupted.get() -> message.ifBlank { "已停止" }
-                        verifiedText != null -> "执行完成 · 已验证：$verifiedText"
-                        totalLoops > 1 -> "执行完成（共 $totalLoops 轮）"
-                        else -> "执行完成"
+                        interrupted.get() -> message.ifBlank { t("已停止", "Stopped") }
+                        verifiedText != null -> t("执行完成 · 已验证：$verifiedText", "Completed · Verified: $verifiedText")
+                        totalLoops > 1 -> t("执行完成（共 $totalLoops 轮）", "Completed ($totalLoops loops)")
+                        else -> t("执行完成", "Completed")
                     }
             } catch (error: Throwable) {
                 failed = true
-                resultMessage = error.message ?: "执行失败"
+                resultMessage = error.message ?: t("执行失败", "Execution failed")
                 DebugLog.info("autox run error: $resultMessage")
             } finally {
-                val prefix = if (scheduled) "定时 · " else ""
+                val prefix = if (scheduled) t("定时 · ", "Scheduled · ") else ""
                 runCatching {
                     AutomationStore.log(service, task.id, task.name, prefix + resultMessage)
                 }
@@ -356,8 +372,10 @@ object AccessibilityAutomationRunner {
     }
 
     private fun checkAbort(service: EdgeAccessibilityService) {
-        if (interrupted.get()) throw IllegalStateException(message.ifBlank { "已停止" })
-        if (!DeviceState.canRunGestures(service)) throw IllegalStateException("屏幕已锁定，任务停止")
+        if (interrupted.get()) throw IllegalStateException(message.ifBlank { t("已停止", "Stopped") })
+        if (!DeviceState.canRunGestures(service)) {
+            throw IllegalStateException(t("屏幕已锁定，任务停止", "Screen locked; task stopped"))
+        }
     }
 
     private fun ensureForeground(
@@ -375,7 +393,9 @@ object AccessibilityAutomationRunner {
                 }
             }.getOrNull()
         if (pkg != null && pkg != expectedPackage && pkg != service.packageName) {
-            throw IllegalStateException("已离开目标应用（当前：$pkg）")
+            throw IllegalStateException(
+                t("已离开目标应用（当前：$pkg）", "Left target app (current: $pkg)"),
+            )
         }
     }
 
@@ -505,7 +525,9 @@ object AccessibilityAutomationRunner {
                 null,
             )
         if (!dispatched) {
-            throw IllegalStateException("手势派发失败，请确认无障碍服务正常运行")
+            throw IllegalStateException(
+                t("手势派发失败，请确认无障碍服务正常运行", "Gesture dispatch failed; check Accessibility service"),
+            )
         }
         latch.await(duration + 1_500L, TimeUnit.MILLISECONDS)
     }
@@ -550,12 +572,12 @@ object AccessibilityAutomationRunner {
 
             val stopBtn =
                 TextView(service).apply {
-                    text = "停止"
+                    text = t("停止", "Stop")
                     setTextColor(Color.rgb(255, 180, 171))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     setPadding((12 * density).toInt(), (2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt())
                     setOnClickListener {
-                        stop("用户点击停止")
+                        stop(t("用户点击停止", "Stopped by user"))
                     }
                 }
 

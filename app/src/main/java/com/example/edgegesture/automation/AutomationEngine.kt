@@ -22,6 +22,7 @@ import com.example.edgegesture.DebugLog
 import com.example.edgegesture.DeviceState
 import com.example.edgegesture.InputInjectionGuard
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.ui.utils.t
 import org.json.JSONObject
 import java.lang.reflect.Method
 import java.time.Instant
@@ -68,7 +69,7 @@ class AutomationEngine(
 
     @Volatile private var mode = "idle"
 
-    @Volatile private var message = "就绪"
+    @Volatile private var message = t("就绪", "Ready")
 
     @Volatile private var taskName = ""
 
@@ -111,7 +112,11 @@ class AutomationEngine(
         AutomationIndicator(context) { token ->
             handler.post {
                 if (token == generation) {
-                    safely { if (mode != "idle") finish("无法显示录制状态，任务停止") }
+                    safely {
+                        if (mode != "idle") {
+                            finish(t("无法显示录制状态，任务停止", "Unable to show indicator; task stopped"))
+                        }
+                    }
                 }
             }
         }
@@ -162,35 +167,54 @@ class AutomationEngine(
                                     "record", "run" -> {
                                         if (mode != "idle") return@safely
                                         refresh()
-                                        val task = plans.firstOrNull { it.id == id } ?: error("任务已删除")
+                                        val task =
+                                            plans.firstOrNull { it.id == id }
+                                                ?: error(t("任务已删除", "Task deleted"))
                                         start(task, command == "record", false)
                                     }
                                     "record_start_manual" -> {
                                         if (mode != "idle") return@safely
                                         refresh()
-                                        val task = plans.firstOrNull { it.id == id } ?: error("任务已删除")
+                                        val task =
+                                            plans.firstOrNull { it.id == id }
+                                                ?: error(t("任务已删除", "Task deleted"))
                                         startManualRecording(task)
                                     }
                                     "record_pause" -> {
                                         if (mode == "recording") {
                                             mode = "recording_paused"
                                             points.clear()
-                                            message = "录制已暂停 · 已录 ${recorded.size} 步"
+                                            message =
+                                                t(
+                                                    "录制已暂停 · 已录 ${recorded.size} 步",
+                                                    "Paused · ${recorded.size} steps recorded",
+                                                )
                                         }
                                     }
                                     "record_resume" -> {
                                         if (mode == "recording_paused") {
                                             mode = "recording"
                                             lastUp = SystemClock.uptimeMillis()
-                                            message = "正在录制 · 已录 ${recorded.size} 步"
+                                            message =
+                                                t(
+                                                    "正在录制 · 已录 ${recorded.size} 步",
+                                                    "Recording · ${recorded.size} steps recorded",
+                                                )
                                         }
                                     }
                                     "record_cancel" -> {
                                         recorded.clear()
                                         points.clear()
-                                        finish("已取消录制")
+                                        finish(t("已取消录制", "Recording cancelled"))
                                     }
-                                    "stop" -> finish(if (mode == "recording" || mode == "recording_paused") "录制已保存" else "已停止")
+                                    "stop" ->
+                                        finish(
+                                            if (mode == "recording" || mode == "recording_paused") {
+                                                t("录制已保存", "Recording saved")
+                                            } else {
+                                                t("已停止", "Stopped")
+                                            },
+                                        )
                                 }
                             }
                         }
@@ -219,14 +243,14 @@ class AutomationEngine(
 
     fun onScreenOff() {
         interrupted.set(true)
-        handler.post { safely { if (mode != "idle") finish("屏幕已锁定，任务停止") } }
+        handler.post { safely { if (mode != "idle") finish(t("屏幕已锁定，任务停止", "Screen locked; task stopped")) } }
     }
 
     fun onInputUnavailable() {
         interrupted.set(true)
         physicalTouchActive = false
         lastPhysicalTouch = SystemClock.uptimeMillis()
-        handler.post { safely { if (mode != "idle") finish("输入通道被其他服务接管") } }
+        handler.post { safely { if (mode != "idle") finish(t("输入通道被其他服务接管", "Input filter claimed by another service")) } }
     }
 
     /** null: edge engine; false: pass through; true: consume. No Binder/disk work here. */
@@ -242,7 +266,13 @@ class AutomationEngine(
                     volumeRelease = true
                     if (event.repeatCount == 0) {
                         interrupted.set(true)
-                        handler.post { safely { finish(if (mode == "recording") "录制已保存" else "已停止") } }
+                        handler.post {
+                            safely {
+                                finish(
+                                    if (mode == "recording") t("录制已保存", "Recording saved") else t("已停止", "Stopped"),
+                                )
+                            }
+                        }
                     }
                 }
                 return true
@@ -256,7 +286,7 @@ class AutomationEngine(
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (currentMode == "playing" || currentMode == "starting_run") {
                 interrupted.set(true)
-                handler.post { safely { finish("检测到手动触摸，回放停止") } }
+                handler.post { safely { finish(t("检测到手动触摸，回放停止", "Manual touch detected; playback stopped")) } }
             }
         }
         if (currentMode == "recording") {
@@ -342,7 +372,7 @@ class AutomationEngine(
             if (!ownerActive() || !DeviceState.canRunGestures(context) ||
                 physicalTouchActive || SystemClock.uptimeMillis() - lastPhysicalTouch < 30_000
             ) {
-                message = "计划等待解锁及 30 秒无触摸"
+                message = t("计划等待解锁及 30 秒无触摸", "Waiting for unlock and 30s idle")
                 // Pending checks should not wake a sleeping phone every minute. Unlock also reconnects.
                 scheduleExactAlarm(AlarmManager.RTC, System.currentTimeMillis() + 60_000, "EdgeGesture pending")
                 return@safely
@@ -390,23 +420,34 @@ class AutomationEngine(
         active = task
         taskName = task.name
         scheduled = isScheduled
-        check(ownerActive()) { "自动化仅支持机主用户" }
-        check(DeviceState.canRunGestures(context)) { "请解锁并点亮屏幕后操作" }
+        check(ownerActive()) { t("自动化仅支持机主用户", "Automation requires owner profile") }
+        check(DeviceState.canRunGestures(context)) { t("请解锁并点亮屏幕后操作", "Unlock and wake the screen first") }
         if (isScheduled) {
-            check(!physicalTouchActive && SystemClock.uptimeMillis() - lastPhysicalTouch >= 30_000) { "检测到手动操作，已取消本次计划" }
+            check(!physicalTouchActive && SystemClock.uptimeMillis() - lastPhysicalTouch >= 30_000) {
+                t("检测到手动操作，已取消本次计划", "Manual touch detected; schedule cancelled")
+            }
         }
-        check(task.packageName != AutomationBridge.APP) { "请选择其他应用作为目标" }
-        check(ensureInput()) { "输入通道不可用，请检查其他无障碍服务后重试" }
+        check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        check(ensureInput()) {
+            t("输入通道不可用，请检查其他无障碍服务后重试", "Input filter unavailable; check other services")
+        }
         if (!recording) {
-            check(task.steps.isNotEmpty()) { "请先录制操作" }
-            check(!task.requiresAccessibility) { "此任务包含控件识别步骤，请使用无障碍 AutoX 引擎运行" }
+            check(task.steps.isNotEmpty()) { t("请先录制操作", "Record steps first") }
+            check(!task.requiresAccessibility) {
+                t(
+                    "此任务包含控件识别步骤，请使用无障碍 AutoX 引擎运行",
+                    "Task uses UI lookup steps; enable Accessibility AutoX engine",
+                )
+            }
         }
         val component = ComponentName(task.packageName, task.activityName)
         val info = context.packageManager.getActivityInfo(component, 0)
-        check(info.exported && info.enabled) { "目标应用入口不可用" }
+        check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
         val (w, h, r) = dimensions()
         if (!recording && task.hasRecordedTouches) {
-            check(w == task.width && h == task.height && r == task.rotation) { "请恢复录制时的分辨率和屏幕方向" }
+            check(w == task.width && h == task.height && r == task.rotation) {
+                t("请恢复录制时的分辨率和屏幕方向", "Restore the recording resolution and orientation")
+            }
         }
         generation++
         interrupted.set(false)
@@ -418,7 +459,11 @@ class AutomationEngine(
         taskName = task.name
         scheduled = isScheduled
         mode = if (recording) "starting_record" else "starting_run"
-        message = "准备打开 ${task.name}，音量下键停止"
+        message =
+            t(
+                "准备打开 ${task.name}，音量下键停止",
+                "Launching ${task.name}, Vol- to stop",
+            )
         val token = generation
         indicator.show(token) { message }
         stepNumber = 0
@@ -432,20 +477,22 @@ class AutomationEngine(
             )
             waitForApp(token, recording, SystemClock.uptimeMillis() + 15_000)
         }
-        later(token, 600_000) { finish("达到 10 分钟时限，任务停止") }
+        later(token, 600_000) { finish(t("达到 10 分钟时限，任务停止", "Reached 10-minute limit; stopped")) }
     }
 
     private fun startManualRecording(task: AutomationTask) {
         active = task
         taskName = task.name
         scheduled = false
-        check(ownerActive()) { "自动化仅支持机主用户" }
-        check(DeviceState.canRunGestures(context)) { "请解锁并点亮屏幕后操作" }
-        check(task.packageName != AutomationBridge.APP) { "请选择其他应用作为目标" }
-        check(ensureInput()) { "输入通道不可用，请检查其他无障碍服务后重试" }
+        check(ownerActive()) { t("自动化仅支持机主用户", "Automation requires owner profile") }
+        check(DeviceState.canRunGestures(context)) { t("请解锁并点亮屏幕后操作", "Unlock and wake the screen first") }
+        check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        check(ensureInput()) {
+            t("输入通道不可用，请检查其他无障碍服务后重试", "Input filter unavailable; check other services")
+        }
         val component = ComponentName(task.packageName, task.activityName)
         val info = context.packageManager.getActivityInfo(component, 0)
-        check(info.exported && info.enabled) { "目标应用入口不可用" }
+        check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
         val (w, h, r) = dimensions()
         generation++
         interrupted.set(false)
@@ -464,17 +511,17 @@ class AutomationEngine(
             mode = "recording"
             recordStart = SystemClock.uptimeMillis()
             lastUp = recordStart
-            message = "正在录制 · 0 步"
+            message = t("正在录制 · 0 步", "Recording · 0 steps")
         } else {
             mode = "starting_record"
-            message = "正在打开 ${task.name}…"
+            message = t("正在打开 ${task.name}…", "Opening ${task.name}…")
             context.startActivity(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                     .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
             )
             waitForApp(token, recording = true, SystemClock.uptimeMillis() + 15_000)
         }
-        later(token, 600_000) { finish("达到 10 分钟时限，任务停止") }
+        later(token, 600_000) { finish(t("达到 10 分钟时限，任务停止", "Reached 10-minute limit; stopped")) }
     }
 
     private fun waitForApp(
@@ -483,19 +530,19 @@ class AutomationEngine(
         deadline: Long,
     ) {
         if (foreground() != active?.packageName) {
-            check(SystemClock.uptimeMillis() < deadline) { "无法打开目标应用" }
+            check(SystemClock.uptimeMillis() < deadline) { t("无法打开目标应用", "Unable to open target app") }
             later(token, 300) { waitForApp(token, recording, deadline) }
             return
         }
         later(token, 1_000) {
             if (recording) {
                 mode = "recording"
-                message = "正在录制 · 音量下键保存"
+                message = t("正在录制 · 音量下键保存", "Recording · Vol- to save")
                 recordStart = SystemClock.uptimeMillis()
                 lastUp = recordStart
             } else {
                 mode = "playing"
-                message = "正在回放 · 触摸屏幕或音量下键停止"
+                message = t("正在回放 · 触摸屏幕或音量下键停止", "Playing · Touch or Vol- to stop")
                 lastPageCheck = 0
                 playStep(token, 0)
             }
@@ -512,7 +559,7 @@ class AutomationEngine(
         if (mode != "recording") return
         val task = active ?: return
         if (count > 1) {
-            finish("不支持多指录制，已保存之前的步骤")
+            finish(t("不支持多指录制，已保存之前的步骤", "Multi-touch not supported; saved prior steps"))
             return
         }
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -521,10 +568,12 @@ class AutomationEngine(
         }
         if (action == MotionEvent.ACTION_DOWN) {
             if (foreground() != task.packageName) {
-                finish("已离开目标应用，录制结束")
+                finish(t("已离开目标应用，录制结束", "Left target app; recording stopped"))
                 return
             }
-            check(dimensions() == Triple(task.width, task.height, task.rotation)) { "屏幕方向改变，录制停止" }
+            check(dimensions() == Triple(task.width, task.height, task.rotation)) {
+                t("屏幕方向改变，录制停止", "Orientation changed; recording stopped")
+            }
             touchDown = time
             points.clear()
         }
@@ -534,7 +583,7 @@ class AutomationEngine(
         val point = TouchPoint((x / task.width).coerceIn(0f, 1f), (y / task.height).coerceIn(0f, 1f), elapsedMs)
         if (point.timeMs > 30_000 || points.size >= 255) {
             points.clear()
-            finish("单次触摸过长，已保存之前步骤")
+            finish(t("单次触摸过长，已保存之前步骤", "Touch too long; saved prior steps"))
             return
         }
         if (action != MotionEvent.ACTION_MOVE || points.isEmpty() || point.timeMs - points.last().timeMs >= 24) points.add(point)
@@ -544,16 +593,16 @@ class AutomationEngine(
                 // Bound the recording before crossing Binder, and preserve all prior complete steps.
                 if (task.copy(steps = recorded + step).toJson().toString().length > 60_000) {
                     points.clear()
-                    finish("轨迹容量已满，已保存之前步骤")
+                    finish(t("轨迹容量已满，已保存之前步骤", "Recording full; saved prior steps"))
                     return
                 }
                 recorded.add(step)
                 stepNumber = recorded.size
-                message = "已录制 ${recorded.size} 步 · 音量下键保存"
+                message = t("已录制 ${recorded.size} 步 · 音量下键保存", "Recorded ${recorded.size} steps · Vol- to save")
             }
             points.clear()
             lastUp = time
-            if (recorded.size >= 100) finish("已达到 100 步，录制已保存")
+            if (recorded.size >= 100) finish(t("已达到 100 步，录制已保存", "Reached 100 steps; recording saved"))
         }
     }
 
@@ -567,11 +616,21 @@ class AutomationEngine(
             if (currentLoop < totalLoops) {
                 currentLoop++
                 feedSwipeIndex = 0
-                message = "正在回放第 $currentLoop/$totalLoops 轮 · 触摸或音量下键停止"
+                message =
+                    t(
+                        "正在回放第 $currentLoop/$totalLoops 轮 · 触摸或音量下键停止",
+                        "Playing loop $currentLoop/$totalLoops · Touch or Vol- to stop",
+                    )
                 playStep(token, 0)
                 return
             }
-            finish(if (totalLoops > 1) "回放完成（共 $totalLoops 轮）" else "回放完成（未验证签到结果）")
+            finish(
+                if (totalLoops > 1) {
+                    t("回放完成（共 $totalLoops 轮）", "Playback completed ($totalLoops loops)")
+                } else {
+                    t("回放完成（未验证签到结果）", "Playback completed (unverified)")
+                },
+            )
             return
         }
         stepNumber = index + 1
@@ -616,7 +675,11 @@ class AutomationEngine(
         }
         verifyPage(task)
         feedSwipeIndex = swipeIndex + 1
-        message = "刷视频 $feedSwipeIndex/$total · 触摸或音量下键停止"
+        message =
+            t(
+                "刷视频 $feedSwipeIndex/$total · 触摸或音量下键停止",
+                "Feed swipe $feedSwipeIndex/$total · Touch or Vol- to stop",
+            )
         val swipePoints =
             HumanizedGestureGenerator.generateFeedSwipe(task.width, task.height, step.swipeUp)
                 .map { TouchPoint((it.x / task.width).coerceIn(0f, 1f), (it.y / task.height).coerceIn(0f, 1f), it.timeMs) }
@@ -668,11 +731,13 @@ class AutomationEngine(
     }
 
     private fun verifyPage(task: AutomationTask) {
-        check(!interrupted.get()) { "回放已中止" }
-        check(ownerActive()) { "用户已切换" }
-        check(DeviceState.canRunGestures(context)) { "屏幕已锁定" }
-        check(dimensions() == Triple(task.width, task.height, task.rotation)) { "屏幕方向或分辨率改变" }
-        check(foreground() == task.packageName) { "已离开目标应用，回放停止" }
+        check(!interrupted.get()) { t("回放已中止", "Playback stopped") }
+        check(ownerActive()) { t("用户已切换", "User switched") }
+        check(DeviceState.canRunGestures(context)) { t("屏幕已锁定", "Screen locked") }
+        check(dimensions() == Triple(task.width, task.height, task.rotation)) {
+            t("屏幕方向或分辨率改变", "Orientation or resolution changed")
+        }
+        check(foreground() == task.packageName) { t("已离开目标应用，回放停止", "Left target app; playback stopped") }
     }
 
     private fun inject(
@@ -703,7 +768,7 @@ class AutomationEngine(
             val method =
                 cachedInjectMethod ?: manager.javaClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
                     .also { cachedInjectMethod = it }
-            check(method.invoke(manager, event, 0) != false) { "输入注入失败" }
+            check(method.invoke(manager, event, 0) != false) { t("输入注入失败", "Input injection failed") }
         } finally {
             event.recycle()
         }
@@ -738,11 +803,11 @@ class AutomationEngine(
                 runCatching {
                     AutomationBridge.provider(context, "auto_record", task.copy(steps = recorded.toList(), enabled = false).toJson())
                 }.onFailure {
-                    message = "录制保存失败：${it.message}"
+                    message = t("录制保存失败：${it.message}", "Failed to save recording: ${it.message}")
                     finishMessageOverride = message
                 }
             } else if (wasRecording) {
-                message = "没有完整步骤，原录制已保留"
+                message = t("没有完整步骤，原录制已保留", "No complete steps; previous recording kept")
                 finishMessageOverride = message
             }
             runCatching {
@@ -750,7 +815,7 @@ class AutomationEngine(
                     context,
                     "auto_log",
                     JSONObject().put("id", task.id).put("name", task.name)
-                        .put("message", (if (wasScheduled) "定时 · " else "") + message),
+                        .put("message", (if (wasScheduled) t("定时 · ", "Scheduled · ") else "") + message),
                 )
             }.onFailure { DebugLog.info("automation log: ${it.message}") }
         }
@@ -770,7 +835,7 @@ class AutomationEngine(
         try {
             block()
         } catch (error: Throwable) {
-            val reason = error.message ?: "执行失败"
+            val reason = error.message ?: t("执行失败", "Execution failed")
             DebugLog.info("automation: $reason")
             val wasIdle = mode == "idle" && active == null
             runCatching { finish(reason) }.onFailure {

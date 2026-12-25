@@ -1,5 +1,6 @@
 package com.example.edgegesture.automation
 
+import com.example.edgegesture.ui.utils.t
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -33,22 +34,22 @@ data class AutomationStep(
     val label: String
         get() =
             when (kind) {
-                KIND_FIND_CLICK -> "找字点击"
-                KIND_DISMISS_POPUP -> "关闭弹窗"
-                KIND_SWIPE_FEED -> "刷视频循环"
-                KIND_WAIT_TEXT -> "校验文字"
+                KIND_FIND_CLICK -> t("找字点击", "Find & Tap")
+                KIND_DISMISS_POPUP -> t("关闭弹窗", "Dismiss Popup")
+                KIND_SWIPE_FEED -> t("刷视频循环", "Video Feed Loop")
+                KIND_WAIT_TEXT -> t("校验文字", "Verify Text")
                 KIND_GLOBAL_ACTION ->
                     when (targetText) {
-                        "home" -> "返回桌面"
-                        "recents" -> "最近任务"
-                        else -> "系统返回"
+                        "home" -> t("返回桌面", "Home")
+                        "recents" -> t("最近任务", "Recents")
+                        else -> t("系统返回", "Back")
                     }
                 else ->
                     when {
-                        points.isEmpty() -> "等待"
-                        points.any { abs(it.x - points.first().x) > 0.015f || abs(it.y - points.first().y) > 0.015f } -> "滑动"
-                        durationMs >= 500 -> "长按"
-                        else -> "点击"
+                        points.isEmpty() -> t("等待", "Wait")
+                        points.any { abs(it.x - points.first().x) > 0.015f || abs(it.y - points.first().y) > 0.015f } -> t("滑动", "Swipe")
+                        durationMs >= 500 -> t("长按", "Long Press")
+                        else -> t("点击", "Tap")
                     }
             }
 
@@ -56,28 +57,31 @@ data class AutomationStep(
         get() =
             when (kind) {
                 KIND_FIND_CLICK -> {
-                    val optTag = if (optional) " · 可跳过" else ""
-                    "「$targetText」 · 最长 ${timeoutMs / 1000}s$optTag"
+                    val optTag = if (optional) t(" · 可跳过", " · Optional") else ""
+                    t("「$targetText」 · 最长 ${timeoutMs / 1000}s$optTag", "\"$targetText\" · max ${timeoutMs / 1000}s$optTag")
                 }
                 KIND_DISMISS_POPUP -> {
                     val kw = targetText.ifBlank { DEFAULT_POPUP_KEYWORDS }
-                    "检测「$kw」 · 最长 ${timeoutMs / 1000}s"
+                    t("检测「$kw」 · 最长 ${timeoutMs / 1000}s", "Match \"$kw\" · max ${timeoutMs / 1000}s")
                 }
                 KIND_SWIPE_FEED -> {
-                    val dir = if (swipeUp) "上滑" else "下滑"
-                    val popup = if (dismissPopups) " · 自动关弹窗" else ""
-                    "$dir $repeatCount 次 · 间隔 ${minWaitMs / 1000}-${maxWaitMs / 1000}s$popup"
+                    val dir = if (swipeUp) t("上滑", "Swipe up") else t("下滑", "Swipe down")
+                    val popup = if (dismissPopups) t(" · 自动关弹窗", " · Auto-dismiss popups") else ""
+                    t(
+                        "$dir $repeatCount 次 · 间隔 ${minWaitMs / 1000}-${maxWaitMs / 1000}s$popup",
+                        "$dir $repeatCount× · ${minWaitMs / 1000}–${maxWaitMs / 1000}s gap$popup",
+                    )
                 }
                 KIND_WAIT_TEXT -> {
-                    val optTag = if (optional) " · 仅记录" else " · 必检"
-                    "检查「$targetText」 · 最长 ${timeoutMs / 1000}s$optTag"
+                    val optTag = if (optional) t(" · 仅记录", " · Log only") else t(" · 必检", " · Required")
+                    t("检查「$targetText」 · 最长 ${timeoutMs / 1000}s$optTag", "Check \"$targetText\" · max ${timeoutMs / 1000}s$optTag")
                 }
-                KIND_GLOBAL_ACTION -> "前置等待 $delayMs ms"
+                KIND_GLOBAL_ACTION -> t("前置等待 $delayMs ms", "Wait $delayMs ms first")
                 else ->
                     if (points.isEmpty()) {
-                        "等待 $delayMs ms"
+                        t("等待 $delayMs ms", "Wait $delayMs ms")
                     } else {
-                        "前置等待 $delayMs ms · 操作 $durationMs ms"
+                        t("前置等待 $delayMs ms · 操作 $durationMs ms", "Wait $delayMs ms · Gesture $durationMs ms")
                     }
             }
 
@@ -135,21 +139,21 @@ data class AutomationStep(
         fun fromJson(json: JSONObject): AutomationStep {
             val rawKind = json.optString("kind", KIND_TOUCH)
             val kind = if (rawKind.isBlank()) KIND_TOUCH else rawKind
-            require(kind in VALID_KINDS) { "不支持的步骤类型：$kind" }
+            require(kind in VALID_KINDS) { t("不支持的步骤类型：$kind", "Unsupported step type: $kind") }
 
             val delay = json.getLong("delayMs")
-            require(delay in 0..60_000) { "等待时间需在 0–60 秒之间" }
+            require(delay in 0..60_000) { t("等待时间需在 0–60 秒之间", "Delay must be between 0–60 seconds") }
 
             val raw = json.optJSONArray("points") ?: JSONArray()
             val points =
                 if (kind == KIND_TOUCH) {
-                    require(raw.length() <= 256) { "单次触摸轨迹过长" }
+                    require(raw.length() <= 256) { t("单次触摸轨迹过长", "Touch path is too long") }
                     val parsed =
                         (0 until raw.length()).map {
                             val p = raw.getJSONArray(it)
                             TouchPoint(p.getDouble(0).toFloat(), p.getDouble(1).toFloat(), p.getLong(2))
                         }
-                    require(parsed.isEmpty() || parsed.size >= 2) { "触摸缺少抬起事件" }
+                    require(parsed.isEmpty() || parsed.size >= 2) { t("触摸缺少抬起事件", "Touch gesture missing release event") }
                     require(
                         parsed.all {
                             it.x.isFinite() && it.y.isFinite() &&
@@ -165,28 +169,30 @@ data class AutomationStep(
                 }
 
             val targetText = json.optString("targetText", "")
-            require(targetText.length <= 200) { "关键词长度不能超过 200 字符" }
+            require(targetText.length <= 200) { t("关键词长度不能超过 200 字符", "Keywords cannot exceed 200 characters") }
 
             val timeoutMs = json.optLong("timeoutMs", 5_000L)
-            require(timeoutMs in 500..60_000) { "超时时间需在 0.5–60 秒之间" }
+            require(timeoutMs in 500..60_000) { t("超时时间需在 0.5–60 秒之间", "Timeout must be between 0.5–60 seconds") }
 
             val optional = json.optBoolean("optional", false)
             val repeatCount = json.optInt("repeatCount", 1)
-            require(repeatCount in 1..500) { "循环次数需在 1–500 之间" }
+            require(repeatCount in 1..500) { t("循环次数需在 1–500 之间", "Repeat count must be between 1–500") }
 
             val minWaitMs = json.optLong("minWaitMs", 6_000L)
             val maxWaitMs = json.optLong("maxWaitMs", 14_000L)
-            require(minWaitMs in 500..60_000) { "最短停留需在 0.5–60 秒之间" }
-            require(maxWaitMs in minWaitMs..60_000) { "最长停留需大于等于最短停留且不超过 60 秒" }
+            require(minWaitMs in 500..60_000) { t("最短停留需在 0.5–60 秒之间", "Min wait must be between 0.5–60 seconds") }
+            require(maxWaitMs in minWaitMs..60_000) {
+                t("最长停留需大于等于最短停留且不超过 60 秒", "Max wait must be >= min wait and <= 60 seconds")
+            }
 
             val swipeUp = json.optBoolean("swipeUp", true)
             val dismissPopups = json.optBoolean("dismissPopups", true)
 
             when (kind) {
                 KIND_FIND_CLICK, KIND_WAIT_TEXT ->
-                    require(targetText.isNotBlank()) { "请填写目标文字关键词" }
+                    require(targetText.isNotBlank()) { t("请填写目标文字关键词", "Target text keywords are required") }
                 KIND_GLOBAL_ACTION ->
-                    require(targetText in VALID_GLOBAL_ACTIONS) { "不支持的系统按键：$targetText" }
+                    require(targetText in VALID_GLOBAL_ACTIONS) { t("不支持的系统按键：$targetText", "Unsupported system key: $targetText") }
             }
 
             return AutomationStep(
@@ -298,14 +304,14 @@ data class AutomationTask(
                         AutomationStep(
                             delayMs = 600,
                             kind = AutomationStep.KIND_FIND_CLICK,
-                            targetText = "签到|立即签到|领金币|打卡",
+                            targetText = t("签到|立即签到|领金币|打卡", "Check in|Sign in|Claim|Reward"),
                             timeoutMs = 8_000,
                             optional = false,
                         ),
                         AutomationStep(
                             delayMs = 1_000,
                             kind = AutomationStep.KIND_WAIT_TEXT,
-                            targetText = "已签到|明日再来|签到成功|明天再来",
+                            targetText = t("已签到|明日再来|签到成功|明天再来", "Checked in|Signed in|Come back tomorrow|Success"),
                             timeoutMs = 6_000,
                             optional = true,
                         ),
@@ -348,13 +354,13 @@ data class AutomationTask(
             )
 
         fun fromJson(json: JSONObject): AutomationTask {
-            require(json.toString().length <= 60_000) { "单个任务轨迹过多，请缩短录制" }
+            require(json.toString().length <= 60_000) { t("单个任务轨迹过多，请缩短录制", "Task data too large; shorten the recording") }
             val raw = json.getJSONArray("steps")
-            require(raw.length() <= 100) { "最多保存 100 个步骤" }
+            require(raw.length() <= 100) { t("最多保存 100 个步骤", "At most 100 steps allowed") }
             val repeatCount = json.optInt("repeatCount", 1)
             val jitterDp = json.optInt("jitterDp", 0)
-            require(repeatCount in 1..200) { "任务循环次数需在 1–200 之间" }
-            require(jitterDp in 0..24) { "坐标抖动需在 0–24 dp 之间" }
+            require(repeatCount in 1..200) { t("任务循环次数需在 1–200 之间", "Task loop count must be between 1–200") }
+            require(jitterDp in 0..24) { t("坐标抖动需在 0–24 dp 之间", "Coordinate jitter must be between 0–24 dp") }
             val task =
                 AutomationTask(
                     id = json.getString("id"),
@@ -381,9 +387,9 @@ data class AutomationTask(
                 task.steps
                     .filter { it.kind == AutomationStep.KIND_TOUCH }
                     .sumOf { it.delayMs + it.durationMs } <= 600_000,
-            ) { "任务最长 10 分钟" }
+            ) { t("任务最长 10 分钟", "Task duration cannot exceed 10 minutes") }
             require(!task.hasRecordedTouches || (task.width > 0 && task.height > 0 && task.rotation in 0..3)) {
-                "录制步骤缺少屏幕尺寸信息"
+                t("录制步骤缺少屏幕尺寸信息", "Recorded steps missing screen size info")
             }
             return task
         }

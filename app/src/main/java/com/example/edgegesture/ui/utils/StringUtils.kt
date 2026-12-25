@@ -1,13 +1,13 @@
 package com.example.edgegesture.ui.utils
 
+import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.GestureConfig
-import java.util.Locale
 
 fun t(
     zh: String,
     en: String,
 ): String {
-    return if (Locale.getDefault().language.lowercase(Locale.ROOT) == "zh") zh else en
+    return if (AppLanguageManager.isChinese()) zh else en
 }
 
 fun edgeLabel(edge: String): String {

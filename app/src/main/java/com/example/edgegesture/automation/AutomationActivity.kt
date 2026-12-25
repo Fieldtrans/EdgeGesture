@@ -97,6 +97,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +119,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import com.example.edgegesture.AppLanguage
+import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.EdgeAccessibilityService
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.SavedConfigBroadcaster
@@ -134,6 +137,7 @@ import com.example.edgegesture.ui.components.rememberPhysicalPressState
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.haptics.rememberAppHaptics
 import com.example.edgegesture.ui.theme.EdgeGestureTheme
+import com.example.edgegesture.ui.utils.t
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -145,9 +149,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class AutomationActivity : ComponentActivity() {
     private val model: AutomationViewModel by viewModels()
+    private var appLanguageState by mutableStateOf(AppLanguage.SYSTEM)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appLanguageState = AppLanguageManager.sync(this)
         enableEdgeToEdge()
         sendBroadcast(Intent(GestureConfig.ACTION_CONFIG_CHANGED).setPackage("android"))
         lifecycleScope.launch {
@@ -158,7 +164,16 @@ class AutomationActivity : ComponentActivity() {
                 }
             }
         }
-        setContent { EdgeGestureTheme { AutomationScreen(model, ::finish) } }
+        setContent {
+            key(appLanguageState) {
+                EdgeGestureTheme { AutomationScreen(model, ::finish) }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appLanguageState = AppLanguageManager.sync(this)
     }
 }
 
@@ -166,10 +181,25 @@ internal data class LauncherApp(val label: String, val packageName: String, val 
 
 internal data class RunHistory(val name: String, val message: String, val at: Long)
 
-private enum class TaskTemplate(val label: String, val suffix: String) {
-    CheckIn("每日签到", " 签到"),
-    VideoFeed("刷视频", " 刷视频"),
-    Blank("空白录制", " 任务"),
+private enum class TaskTemplate {
+    CheckIn,
+    VideoFeed,
+    Blank,
+    ;
+
+    fun label(): String =
+        when (this) {
+            CheckIn -> t("每日签到", "Daily Check-in")
+            VideoFeed -> t("刷视频", "Video Feed")
+            Blank -> t("空白录制", "Blank Recording")
+        }
+
+    fun suffix(): String =
+        when (this) {
+            CheckIn -> t(" 签到", " Check-in")
+            VideoFeed -> t(" 刷视频", " Feed")
+            Blank -> t(" 任务", " Task")
+        }
 }
 
 class AutomationViewModel(application: Application) : AndroidViewModel(application) {
@@ -199,7 +229,7 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
         private set
     var mode by mutableStateOf("idle")
         private set
-    var status by mutableStateOf("正在检查引擎状态…")
+    var status by mutableStateOf(t("正在检查引擎状态…", "Checking engine status…"))
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -261,17 +291,22 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
             mode = state?.optString("mode", "idle") ?: "idle"
             status =
                 when {
-                    overlayRecording -> AutomationRecorderOverlay.statusText.ifBlank { "悬浮标点 / 录制面板运行中…" }
+                    overlayRecording -> AutomationRecorderOverlay.statusText.ifBlank { t("悬浮标点 / 录制面板运行中…", "Floating overlay active…") }
                     autoXRunning -> AccessibilityAutomationRunner.message
-                    mode != "idle" -> state?.optString("message") ?: "任务进行中"
-                    accessibilityConnected || lsposedConnected -> "引擎就绪 · 可运行 AutoX 规则或录制回放"
-                    else -> "请开启 EdgeGesture 无障碍服务（AutoX 找字/刷视频）或在 LSPosed 启用模块（录制回放）。"
+                    mode != "idle" -> state?.optString("message") ?: t("任务进行中", "Task running")
+                    accessibilityConnected || lsposedConnected ->
+                        t("引擎就绪 · 可运行 AutoX 规则或录制回放", "Ready · Run AutoX rules or recordings")
+                    else ->
+                        t(
+                            "请开启 EdgeGesture 无障碍服务（AutoX 找字/刷视频）或在 LSPosed 启用模块（录制回放）。",
+                            "Enable EdgeGesture Accessibility (AutoX) or the LSPosed module (recording).",
+                        )
                 }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             if (gen == refreshGeneration.get()) {
-                error = "读取任务失败：${failure.message}"
+                error = t("读取任务失败：${failure.message}", "Failed to load tasks: ${failure.message}")
             }
         } finally {
             if (gen == refreshGeneration.get()) {
@@ -294,7 +329,7 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: "操作失败"
+                error = failure.message ?: t("操作失败", "Operation failed")
             } finally {
                 pending = false
             }
@@ -330,14 +365,18 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
         if (task != null && service != null) {
             val started = AutomationRecorderOverlay.start(service, task, lsposedConnected)
             if (!started) {
-                error = "无法启动悬浮标点/录制面板，请稍后重试"
+                error = t("无法启动悬浮标点/录制面板，请稍后重试", "Failed to start floating overlay; try again")
             } else {
                 overlayRecording = true
             }
             return
         }
         if (!lsposedConnected) {
-            error = "请先开启 EdgeGesture 无障碍服务以使用悬浮标点 / 录制"
+            error =
+                t(
+                    "请先开启 EdgeGesture 无障碍服务以使用悬浮标点 / 录制",
+                    "Enable EdgeGesture Accessibility to use the floating recorder",
+                )
             return
         }
         mutate {
@@ -349,14 +388,18 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
     fun runTask(task: AutomationTask) {
         if (busy) return
         if (task.steps.isEmpty()) {
-            error = "请先添加步骤或录制操作"
+            error = t("请先添加步骤或录制操作", "Add steps or record gestures first")
             return
         }
         val useAutoX = task.requiresAccessibility || !lsposedConnected
         if (useAutoX) {
             val service = EdgeAccessibilityService.activeInstance()
             if (service == null) {
-                error = "请先开启 EdgeGesture 无障碍服务以运行 AutoX 任务"
+                error =
+                    t(
+                        "请先开启 EdgeGesture 无障碍服务以运行 AutoX 任务",
+                        "Enable EdgeGesture Accessibility to run AutoX tasks",
+                    )
                 return
             }
             mutate {
@@ -375,10 +418,10 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
     fun stopRunning() {
         mutate {
             if (AutomationRecorderOverlay.isActive) {
-                AutomationRecorderOverlay.cancel("用户停止")
+                AutomationRecorderOverlay.cancel(t("用户停止", "Stopped by user"))
             }
             if (AccessibilityAutomationRunner.isRunning) {
-                AccessibilityAutomationRunner.stop("用户点击停止")
+                AccessibilityAutomationRunner.stop(t("用户点击停止", "Stopped by user"))
             }
             if (mode != "idle" && lsposedConnected) {
                 withContext(Dispatchers.IO) { runCatching { AutomationBridge.command(context, "stop") } }
@@ -505,7 +548,7 @@ internal fun AutomationContent(
                             },
                             label = "automationTopBarTitle",
                         ) { inDetail ->
-                            val titleText = if (inDetail) "任务详情" else "自动化"
+                            val titleText = if (inDetail) t("任务详情", "Task Details") else t("自动化", "Automation")
                             val titleIcon = if (inDetail) Icons.Rounded.Tune else Icons.Rounded.Schedule
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -546,7 +589,7 @@ internal fun AutomationContent(
                                 if (selectedId != null) selectedId = null else onClose()
                             },
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("返回", "Back"))
                         }
                     },
                     actions = {
@@ -556,7 +599,7 @@ internal fun AutomationContent(
                                 showHistory = true
                             },
                         ) {
-                            Icon(Icons.Rounded.History, "执行记录")
+                            Icon(Icons.Rounded.History, t("执行记录", "Run History"))
                         }
                     },
                 )
@@ -570,7 +613,7 @@ internal fun AutomationContent(
                             creating = true
                         },
                         icon = { Icon(Icons.Rounded.Add, null) },
-                        text = { Text("新建任务") },
+                        text = { Text(t("新建任务", "New Task")) },
                     )
                 }
             },
@@ -640,7 +683,7 @@ internal fun AutomationContent(
                             ) {
                                 Column(Modifier.padding(16.dp)) {
                                     Text(error, color = MaterialTheme.colorScheme.onErrorContainer)
-                                    TextButton(onClick = onDismissError) { Text("知道了") }
+                                    TextButton(onClick = onDismissError) { Text(t("知道了", "Got it")) }
                                 }
                             }
                         }
@@ -653,10 +696,19 @@ internal fun AutomationContent(
                             }
                         }
                     } else if (detailTask == null) {
-                        item { Text("AutoX 规则 + 触控录制双引擎", style = MaterialTheme.typography.titleLarge) }
                         item {
                             Text(
-                                "支持「找字点击」「自动关弹窗」「刷视频拟人循环」「签到结果校验」与「悬浮标点 / LSPosed 实录」。",
+                                t("AutoX 规则 + 触控录制双引擎", "Dual Engine: AutoX Rules + Touch Recording"),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                        }
+                        item {
+                            Text(
+                                t(
+                                    "支持「找字点击」「自动关弹窗」「刷视频拟人循环」「签到结果校验」与「悬浮标点 / LSPosed 实录」。",
+                                    "Supports Find & Tap, Auto Popup Dismissal, Video Feed Loops, " +
+                                        "Check-in Verification, and Floating / LSPosed Recording.",
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -669,13 +721,19 @@ internal fun AutomationContent(
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Icon(Icons.Rounded.TouchApp, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text("还没有自动化任务", style = MaterialTheme.typography.titleMedium)
-                                    Text("点击右下角「新建任务」，可直接套用每日签到或刷视频模板。", style = MaterialTheme.typography.bodyMedium)
+                                    Text(t("还没有自动化任务", "No automation tasks yet"), style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        t(
+                                            "点击右下角「新建任务」，可直接套用每日签到或刷视频模板。",
+                                            "Tap \"New Task\" below to start from a Check-in or Video Feed template.",
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
                                 }
                             }
                         }
                         items(state.tasks, key = { it.id }) { task ->
-                            val engineTag = if (task.requiresAccessibility) "AutoX" else "录制/通用"
+                            val engineTag = if (task.requiresAccessibility) "AutoX" else t("录制/通用", "Touch")
                             val engineReady =
                                 if (task.requiresAccessibility) {
                                     state.accessibilityConnected
@@ -736,15 +794,28 @@ internal fun AutomationContent(
                                     supportingContent = {
                                         val scheduleText =
                                             when {
-                                                task.steps.isEmpty() -> "待添加步骤"
+                                                task.steps.isEmpty() -> t("待添加步骤", "No steps")
                                                 !engineReady ->
-                                                    if (task.requiresAccessibility) "需开启无障碍" else "需开启引擎"
-                                                task.enabled -> "每天 %02d:%02d".format(task.hour, task.minute)
-                                                else -> "定时已关闭"
+                                                    if (task.requiresAccessibility) {
+                                                        t("需开启无障碍", "Needs Accessibility")
+                                                    } else {
+                                                        t("需开启引擎", "Needs engine")
+                                                    }
+                                                task.enabled -> t("每天 %02d:%02d", "Daily %02d:%02d").format(task.hour, task.minute)
+                                                else -> t("定时已关闭", "Schedule off")
                                             }
-                                        val loopTag = if (task.repeatCount > 1) " · 循环 ${task.repeatCount} 轮" else ""
+                                        val loopTag =
+                                            if (task.repeatCount > 1) {
+                                                t(" · 循环 ${task.repeatCount} 轮", " · ${task.repeatCount} loops")
+                                            } else {
+                                                ""
+                                            }
                                         Text(
-                                            text = "$engineTag · ${task.steps.size} 步$loopTag · $scheduleText",
+                                            text =
+                                                t(
+                                                    "$engineTag · ${task.steps.size} 步$loopTag · $scheduleText",
+                                                    "$engineTag · ${task.steps.size} steps$loopTag · $scheduleText",
+                                                ),
                                             color =
                                                 if (!engineReady && task.steps.isNotEmpty()) {
                                                     MaterialTheme.colorScheme.error
@@ -793,7 +864,7 @@ internal fun AutomationContent(
                                                     },
                                                     modifier = Modifier.size(34.dp),
                                                 ) {
-                                                    Icon(Icons.Rounded.PlayArrow, "立即运行", modifier = Modifier.size(18.dp))
+                                                    Icon(Icons.Rounded.PlayArrow, t("立即运行", "Run now"), modifier = Modifier.size(18.dp))
                                                 }
                                             }
                                             SquishSwitch(
@@ -805,7 +876,7 @@ internal fun AutomationContent(
                                             )
                                             Icon(
                                                 Icons.Rounded.ChevronRight,
-                                                "查看任务",
+                                                t("查看任务", "Open task"),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
@@ -832,7 +903,7 @@ internal fun AutomationContent(
                         item {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "操作步骤 · ${detailTask.steps.size}",
+                                    t("操作步骤 · ${detailTask.steps.size}", "Steps · ${detailTask.steps.size}"),
                                     Modifier.weight(1f),
                                     style = MaterialTheme.typography.titleMedium,
                                 )
@@ -846,44 +917,44 @@ internal fun AutomationContent(
                                     ) {
                                         Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("添加步骤")
+                                        Text(t("添加步骤", "Add Step"))
                                     }
                                     val stepOptions =
                                         listOf(
                                             GlideOption(
                                                 value = "find_click",
-                                                label = "找字点击（签到/领取）",
+                                                label = t("找字点击（签到/领取）", "Find & Tap (Check-in/Claim)"),
                                                 tag = "AutoX",
                                                 icon = Icons.Rounded.TouchApp,
                                             ),
                                             GlideOption(
                                                 value = "swipe_feed",
-                                                label = "刷视频循环（拟人滑）",
-                                                tag = "拟人",
+                                                label = t("刷视频循环（拟人滑）", "Video Feed Loop (Humanized)"),
+                                                tag = t("拟人", "Feed"),
                                                 icon = Icons.Rounded.Repeat,
                                             ),
                                             GlideOption(
                                                 value = "dismiss_popup",
-                                                label = "关闭弹窗",
-                                                tag = "弹窗",
+                                                label = t("关闭弹窗", "Dismiss Popup"),
+                                                tag = t("弹窗", "Popup"),
                                                 icon = Icons.Rounded.Close,
                                             ),
                                             GlideOption(
                                                 value = "wait_text",
-                                                label = "校验文字（验证结果）",
-                                                tag = "校验",
+                                                label = t("校验文字（验证结果）", "Verify Text (Check Result)"),
+                                                tag = t("校验", "Verify"),
                                                 icon = Icons.Rounded.Check,
                                             ),
                                             GlideOption(
                                                 value = "wait",
-                                                label = "等待",
-                                                tag = "延时",
+                                                label = t("等待", "Wait"),
+                                                tag = t("延时", "Delay"),
                                                 icon = Icons.Rounded.Schedule,
                                             ),
                                             GlideOption(
                                                 value = "global_action",
-                                                label = "系统按键（返回/桌面）",
-                                                tag = "系统",
+                                                label = t("系统按键（返回/桌面）", "System Key (Back/Home)"),
+                                                tag = t("系统", "System"),
                                                 icon = Icons.Rounded.Tune,
                                             ),
                                         )
@@ -905,7 +976,7 @@ internal fun AutomationContent(
                                                         AutomationStep(
                                                             delayMs = 600,
                                                             kind = AutomationStep.KIND_FIND_CLICK,
-                                                            targetText = "签到|立即领取",
+                                                            targetText = t("签到|立即领取", "Check in|Claim"),
                                                             timeoutMs = 8_000,
                                                         ),
                                                     )
@@ -936,7 +1007,7 @@ internal fun AutomationContent(
                                                         AutomationStep(
                                                             delayMs = 800,
                                                             kind = AutomationStep.KIND_WAIT_TEXT,
-                                                            targetText = "已签到|明日再来",
+                                                            targetText = t("已签到|明日再来", "Checked in|Come back tomorrow"),
                                                             timeoutMs = 6_000,
                                                             optional = true,
                                                         ),
@@ -960,7 +1031,10 @@ internal fun AutomationContent(
                         if (detailTask.steps.isEmpty()) {
                             item {
                                 Text(
-                                    "点击右上角「添加步骤」配置 AutoX 规则，或点击「悬浮标点 / 录制」可视化添加操作。",
+                                    t(
+                                        "点击右上角「添加步骤」配置 AutoX 规则，或点击「悬浮标点 / 录制」可视化添加操作。",
+                                        "Tap \"Add Step\" to add AutoX rules, or tap \"Floating Recorder\" to record visually.",
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1037,16 +1111,23 @@ internal fun AutomationContent(
             AlertDialog(
                 onDismissRequest = { showLsposedGuide = false },
                 icon = { Icon(Icons.Rounded.Bolt, null) },
-                title = { Text("LSPosed 实录引擎") },
+                title = { Text(t("LSPosed 实录引擎", "LSPosed Live Recording")) },
                 text = {
                     Text(
-                        "开启 LSPosed 模块并勾选「系统框架 (System Framework)」作用域重启设备后，" +
-                            "即可在目标应用中直接实录单指点击、长按和滑动，并自动排除悬浮控制栏区域。\n\n" +
-                            "未开启时仍可使用无障碍模式进行 AutoX 找字、关弹窗、刷视频和悬浮摆点。",
+                        t(
+                            "开启 LSPosed 模块并勾选「系统框架 (System Framework)」作用域重启设备后，" +
+                                "即可在目标应用中直接实录单指点击、长按和滑动，并自动排除悬浮控制栏区域。\n\n" +
+                                "未开启时仍可使用无障碍模式进行 AutoX 找字、关弹窗、刷视频和悬浮摆点。",
+                            "After enabling the LSPosed module with System Framework scope and rebooting, " +
+                                "you can record real taps, long presses, and swipes directly in target apps " +
+                                "while excluding the control bar.\n\n" +
+                                "Without LSPosed, Accessibility mode still supports AutoX text lookup, " +
+                                "popup dismissal, feed loops, and floating pins.",
+                        ),
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { showLsposedGuide = false }) { Text("知道了") }
+                    TextButton(onClick = { showLsposedGuide = false }) { Text(t("知道了", "Got it")) }
                 },
             )
         }
@@ -1061,21 +1142,48 @@ internal fun AutomationContent(
             AlertDialog(
                 onDismissRequest = { recordId = null },
                 icon = { Icon(Icons.Rounded.FiberManualRecord, null) },
-                title = { Text(if (state.accessibilityConnected) "打开悬浮标点 / 录制？" else "开始录制操作？") },
+                title = {
+                    Text(
+                        if (state.accessibilityConnected) {
+                            t("打开悬浮标点 / 录制？", "Open Floating Recorder?")
+                        } else {
+                            t("开始录制操作？", "Start Recording?")
+                        },
+                    )
+                },
                 text = {
                     val body =
                         when {
                             state.accessibilityConnected && state.lsposedConnected ->
-                                "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
-                                    "• 摆点模式（免 Root）：+点击、+滑动（起点→终点连线）、+取字（拖到按钮自动读文字），保存时追加到当前任务。\n" +
-                                    "• 实录模式（LSPosed）：同一栏可点「开始实录 / 暂停 / 保存 / 取消」，避免误录开屏广告。"
+                                t(
+                                    "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
+                                        "• 摆点模式（免 Root）：+点击、+滑动（起点→终点连线）、+取字（拖到按钮自动读文字），保存时追加到当前任务。\n" +
+                                        "• 实录模式（LSPosed）：同一栏可点「开始实录 / 暂停 / 保存 / 取消」，避免误录开屏广告。",
+                                    "Opens the target app with a draggable floating bar:\n\n" +
+                                        "• Pin Mode (Rootless): +Tap, +Swipe (start→end arrow), " +
+                                        "+Text (drop on a button to read label), appended on Save.\n" +
+                                        "• Live Mode (LSPosed): Use Start Live Record / Pause / Save / Cancel " +
+                                        "from the same bar to skip splash ads.",
+                                )
                             state.accessibilityConnected ->
-                                "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
-                                    "• +点击：摆放编号点击靶心\n• +滑动：摆放起点→终点连线箭头\n" +
-                                    "• +取字：拖到按钮上自动识别文字生成找字规则\n\n" +
-                                    "点「保存」后追加到当前任务，可随时撤销或取消。"
+                                t(
+                                    "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
+                                        "• +点击：摆放编号点击靶心\n• +滑动：摆放起点→终点连线箭头\n" +
+                                        "• +取字：拖到按钮上自动识别文字生成找字规则\n\n" +
+                                        "点「保存」后追加到当前任务，可随时撤销或取消。",
+                                    "Opens the target app with a draggable floating bar:\n\n" +
+                                        "• +Tap: Place numbered tap targets\n• +Swipe: Place start→end swipe arrows\n" +
+                                        "• +Text: Drop on a button to auto-read text for AutoX\n\n" +
+                                        "Tap Save to append steps, or Undo/Cancel anytime.",
+                                )
                             else ->
-                                "将打开目标应用。请等顶部出现「正在录制」后再操作；按音量下键保存。\n\n支持单指点击、长按和滑动。新录制包含完整步骤时会替换旧步骤，并关闭定时。"
+                                t(
+                                    "将打开目标应用。请等顶部出现「正在录制」后再操作；按音量下键保存。\n\n支持单指点击、长按和滑动。新录制包含完整步骤时会替换旧步骤，并关闭定时。",
+                                    "Opens the target app. Wait until \"Recording\" appears, then interact; " +
+                                        "press Vol- to save.\n\n" +
+                                        "Supports single-finger taps, long presses, and swipes. " +
+                                        "Saving replaces previous steps and turns off the schedule.",
+                                )
                         }
                     Text(body)
                 },
@@ -1087,16 +1195,16 @@ internal fun AutomationContent(
                             recordId = null
                         },
                         enabled = !state.busy,
-                    ) { Text(if (state.accessibilityConnected) "打开悬浮栏" else "开始录制") }
+                    ) { Text(if (state.accessibilityConnected) t("打开悬浮栏", "Open Overlay") else t("开始录制", "Start Recording")) }
                 },
-                dismissButton = { TextButton(onClick = { recordId = null }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = { recordId = null }) { Text(t("取消", "Cancel")) } },
             )
         }
         if (deleteId != null) {
             AlertDialog(
                 onDismissRequest = { deleteId = null },
-                title = { Text("删除任务？") },
-                text = { Text("任务和步骤将被删除，执行记录保留。") },
+                title = { Text(t("删除任务？", "Delete task?")) },
+                text = { Text(t("任务和步骤将被删除，执行记录保留。", "The task and its steps will be removed; history is kept.")) },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -1106,16 +1214,16 @@ internal fun AutomationContent(
                             selectedId = null
                         },
                         enabled = !state.busy,
-                    ) { Text("删除") }
+                    ) { Text(t("删除", "Delete")) }
                 },
-                dismissButton = { TextButton(onClick = { deleteId = null }) { Text("取消") } },
+                dismissButton = { TextButton(onClick = { deleteId = null }) { Text(t("取消", "Cancel")) } },
             )
         }
         if (showHistory) {
             ModalBottomSheet(onDismissRequest = { showHistory = false }) {
-                Text("执行记录", Modifier.padding(24.dp), style = MaterialTheme.typography.headlineSmall)
+                Text(t("执行记录", "Run History"), Modifier.padding(24.dp), style = MaterialTheme.typography.headlineSmall)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-                    if (state.history.isEmpty()) item { Text("暂无执行记录", Modifier.padding(24.dp)) }
+                    if (state.history.isEmpty()) item { Text(t("暂无执行记录", "No run history yet"), Modifier.padding(24.dp)) }
                     items(state.history) { row ->
                         ListItem(
                             headlineContent = { Text(row.name) },
@@ -1189,16 +1297,21 @@ private fun EngineStatusCard(
             ) {
                 EngineCapabilityChip(
                     icon = Icons.Rounded.TouchApp,
-                    title = "AutoX 无障碍",
-                    subtitle = if (state.accessibilityConnected) "已开启 · 可找字/标点" else "未开启 · 去设置",
+                    title = t("AutoX 无障碍", "AutoX Accessibility"),
+                    subtitle =
+                        if (state.accessibilityConnected) {
+                            t("已开启 · 可找字/标点", "On · AutoX/Pins")
+                        } else {
+                            t("未开启 · 去设置", "Off · Open settings")
+                        },
                     active = state.accessibilityConnected,
                     onClick = onOpenAccessibility,
                     modifier = Modifier.weight(1f),
                 )
                 EngineCapabilityChip(
                     icon = Icons.Rounded.Bolt,
-                    title = "LSPosed 录制",
-                    subtitle = if (state.lsposedConnected) "已连接 · 可实录" else "未连接 · 查看说明",
+                    title = t("LSPosed 录制", "LSPosed Record"),
+                    subtitle = if (state.lsposedConnected) t("已连接 · 可实录", "Connected · Live") else t("未连接 · 查看说明", "Offline · Guide"),
                     active = state.lsposedConnected,
                     onClick = onOpenLsposedGuide,
                     modifier = Modifier.weight(1f),
@@ -1261,7 +1374,7 @@ private fun EngineStatusCard(
                             }
                         },
                     ) {
-                        Text("允许精确闹钟")
+                        Text(t("允许精确闹钟", "Allow Exact Alarms"))
                     }
                 }
                 if (showAlarmPrompts && state.needsBatteryWhitelist) {
@@ -1272,7 +1385,7 @@ private fun EngineStatusCard(
                             }
                         },
                     ) {
-                        Text("后台无限制")
+                        Text(t("后台无限制", "Unrestricted Battery"))
                     }
                 }
                 if (state.busy) {
@@ -1282,7 +1395,7 @@ private fun EngineStatusCard(
                     ) {
                         Icon(Icons.Rounded.Stop, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("停止任务")
+                        Text(t("停止任务", "Stop Task"))
                     }
                 }
             }
@@ -1457,7 +1570,7 @@ private fun TaskControls(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(task.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            IconButton(onClick = { rename = true }, enabled = !state.busy) { Icon(Icons.Rounded.Edit, "修改名称") }
+            IconButton(onClick = { rename = true }, enabled = !state.busy) { Icon(Icons.Rounded.Edit, t("修改名称", "Rename")) }
         }
         Text(
             task.packageName,
@@ -1477,7 +1590,12 @@ private fun TaskControls(
                 ) {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp))
                     Text(
-                        text = if (task.requiresAccessibility) "AutoX 无障碍已就绪" else "双引擎 / 录制引擎已就绪",
+                        text =
+                            if (task.requiresAccessibility) {
+                                t("AutoX 无障碍已就绪", "AutoX Accessibility Ready")
+                            } else {
+                                t("双引擎 / 录制引擎已就绪", "Engine Ready")
+                            },
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -1501,15 +1619,21 @@ private fun TaskControls(
                     Text(
                         text =
                             if (task.requiresAccessibility) {
-                                "此任务包含 AutoX 步骤，需开启无障碍后才能运行"
+                                t(
+                                    "此任务包含 AutoX 步骤，需开启无障碍后才能运行",
+                                    "This task uses AutoX steps and requires Accessibility",
+                                )
                             } else {
-                                "未检测到可用引擎，开启无障碍或 LSPosed 后可运行"
+                                t(
+                                    "未检测到可用引擎，开启无障碍或 LSPosed 后可运行",
+                                    "No engine detected; enable Accessibility or LSPosed to run",
+                                )
                             },
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(onClick = onOpenAccessibility) {
-                        Text("去开启无障碍")
+                        Text(t("去开启无障碍", "Enable"))
                     }
                 }
             }
@@ -1531,16 +1655,16 @@ private fun TaskControls(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "每日执行",
+                        text = t("每日执行", "Daily Schedule"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text =
                             if (task.steps.isEmpty()) {
-                                "添加步骤或录制后可开启"
+                                t("添加步骤或录制后可开启", "Add steps or record first")
                             } else {
-                                "解锁且空闲时执行，当天只尝试一次"
+                                t("解锁且空闲时执行，当天只尝试一次", "Runs once daily when unlocked and idle")
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1549,20 +1673,20 @@ private fun TaskControls(
                 BellToggle(
                     checked = task.enabled,
                     onCheckedChange = { onSave(task.copy(enabled = it)) },
-                    inactiveLabel = "开启定时",
-                    activeLabel = "已开启",
+                    inactiveLabel = t("开启定时", "Enable"),
+                    activeLabel = t("已开启", "Enabled"),
                     enabled = !state.busy && task.steps.isNotEmpty(),
                 )
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             ListItem(
-                headlineContent = { Text("执行时间") },
+                headlineContent = { Text(t("执行时间", "Scheduled Time")) },
                 supportingContent = {
                     Text(
                         if (task.enabled) {
-                            "每天 %02d:%02d · 已启用".format(task.hour, task.minute)
+                            t("每天 %02d:%02d · 已启用", "Daily %02d:%02d · Active").format(task.hour, task.minute)
                         } else {
-                            "每天 %02d:%02d · 开启每日执行后生效".format(task.hour, task.minute)
+                            t("每天 %02d:%02d · 开启每日执行后生效", "Daily %02d:%02d · Enable schedule to activate").format(task.hour, task.minute)
                         },
                     )
                 },
@@ -1588,7 +1712,7 @@ private fun TaskControls(
                 trailingContent = {
                     Icon(
                         Icons.Rounded.ChevronRight,
-                        "修改时间",
+                        t("修改时间", "Change time"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
@@ -1603,13 +1727,13 @@ private fun TaskControls(
             )
         }
         ExpandableSettingsSection(
-            title = "高级执行参数",
-            subtitle = "循环 ${task.repeatCount} 轮 · 防检测抖动 ${task.jitterDp}dp",
+            title = t("高级执行参数", "Advanced Parameters"),
+            subtitle = t("循环 ${task.repeatCount} 轮 · 防检测抖动 ${task.jitterDp}dp", "${task.repeatCount} loops · ${task.jitterDp}dp jitter"),
         ) {
             SettingSlider(
-                title = "任务循环次数",
-                valueText = "${task.repeatCount} 轮",
-                description = "重复执行整套步骤（适合挂机/多次领取）。",
+                title = t("任务循环次数", "Task Loop Count"),
+                valueText = t("${task.repeatCount} 轮", "${task.repeatCount}×"),
+                description = t("重复执行整套步骤（适合挂机/多次领取）。", "Repeat the entire step list."),
                 value = task.repeatCount,
                 defaultValue = 1,
                 range = 1..50,
@@ -1617,9 +1741,9 @@ private fun TaskControls(
             )
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
             SettingSlider(
-                title = "坐标防检测抖动",
+                title = t("坐标防检测抖动", "Coordinate Jitter"),
                 valueText = "${task.jitterDp}dp",
-                description = "对录制点击/滑动施加随机微小偏移，降低机械特征。",
+                description = t("对录制点击/滑动施加随机微小偏移，降低机械特征。", "Adds slight random offset to recorded touches."),
                 value = task.jitterDp,
                 defaultValue = 0,
                 range = 0..24,
@@ -1632,24 +1756,24 @@ private fun TaskControls(
                 enabled = (state.accessibilityConnected || state.lsposedConnected) && !state.busy,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (task.steps.isNotEmpty()) "标点 / 重录" else "悬浮标点 / 录制")
+                Text(if (task.steps.isNotEmpty()) t("标点 / 重录", "Pins / Record") else t("悬浮标点 / 录制", "Floating Recorder"))
             }
             Button(
                 onClick = { onRun(task) },
                 enabled = canRun,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("立即运行")
+                Text(t("立即运行", "Run Now"))
             }
         }
         TextButton(onClick = onDelete, enabled = !state.busy) {
             Icon(Icons.Rounded.DeleteOutline, null)
             Spacer(Modifier.width(8.dp))
-            Text("删除任务")
+            Text(t("删除任务", "Delete Task"))
         }
     }
     if (rename) {
-        TextValueDialog("任务名称", task.name, false, { rename = false }) { value ->
+        TextValueDialog(t("任务名称", "Task Name"), task.name, false, { rename = false }) { value ->
             if (value.isNotBlank() && value.length <= 80) {
                 onSave(task.copy(name = value.trim()))
                 rename = false
@@ -1683,13 +1807,13 @@ private fun StepRow(
                     )
                 }
                 IconButton(onClick = onEdit, enabled = enabled) {
-                    Icon(Icons.Rounded.Edit, "编辑第 ${index + 1} 步")
+                    Icon(Icons.Rounded.Edit, t("编辑第 ${index + 1} 步", "Edit step ${index + 1}"))
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { onUp?.invoke() }, enabled = enabled && onUp != null) { Text("上移") }
-                TextButton(onClick = { onDown?.invoke() }, enabled = enabled && onDown != null) { Text("下移") }
-                TextButton(onClick = onDelete, enabled = enabled) { Text("删除") }
+                TextButton(onClick = { onUp?.invoke() }, enabled = enabled && onUp != null) { Text(t("上移", "Up")) }
+                TextButton(onClick = { onDown?.invoke() }, enabled = enabled && onDown != null) { Text(t("下移", "Down")) }
+                TextButton(onClick = onDelete, enabled = enabled) { Text(t("删除", "Delete")) }
             }
         }
     }
@@ -1811,7 +1935,7 @@ private fun EditStepDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑：${step.label}") },
+        title = { Text(t("编辑：${step.label}", "Edit: ${step.label}")) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1820,7 +1944,7 @@ private fun EditStepDialog(
                 OutlinedTextField(
                     value = delayText,
                     onValueChange = { delayText = it },
-                    label = { Text("前置等待（毫秒）") },
+                    label = { Text(t("前置等待（毫秒）", "Delay before (ms)")) },
                     singleLine = true,
                     isError = !delayValid,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1831,13 +1955,13 @@ private fun EditStepDialog(
                         OutlinedTextField(
                             value = keywords,
                             onValueChange = { keywords = it.take(200) },
-                            label = { Text("关键词（用 | 分隔多个）") },
+                            label = { Text(t("关键词（用 | 分隔多个）", "Keywords (separate with |)")) },
                             supportingText = {
                                 Text(
                                     if (step.kind == AutomationStep.KIND_DISMISS_POPUP) {
-                                        "留空使用默认关闭词"
+                                        t("留空使用默认关闭词", "Leave blank for default dismiss keywords")
                                     } else {
-                                        "例如：签到|立即领取|打卡"
+                                        t("例如：签到|立即领取|打卡", "e.g. Check in|Claim|Reward")
                                     },
                                 )
                             },
@@ -1846,7 +1970,7 @@ private fun EditStepDialog(
                         OutlinedTextField(
                             value = timeoutSec,
                             onValueChange = { timeoutSec = it },
-                            label = { Text("最长等待超时（秒）") },
+                            label = { Text(t("最长等待超时（秒）", "Timeout (seconds)")) },
                             singleLine = true,
                             isError = !timeoutValid,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1859,24 +1983,29 @@ private fun EditStepDialog(
                                 FilterChip(
                                     selected = timeoutSec == sec,
                                     onClick = { timeoutSec = sec },
-                                    label = { Text("${sec}秒") },
+                                    label = { Text(t("${sec}秒", "${sec}s")) },
                                 )
                             }
                         }
                         if (step.kind != AutomationStep.KIND_DISMISS_POPUP) {
                             DialogToggleCard(
-                                title = if (step.kind == AutomationStep.KIND_WAIT_TEXT) "找不到仅记录不报错" else "找不到则跳过不报错",
+                                title =
+                                    if (step.kind == AutomationStep.KIND_WAIT_TEXT) {
+                                        t("找不到仅记录不报错", "Log only if missing")
+                                    } else {
+                                        t("找不到则跳过不报错", "Skip if not found")
+                                    },
                                 activeSubtitle =
                                     if (step.kind == AutomationStep.KIND_WAIT_TEXT) {
-                                        "已开启 · 未匹配到文字时仅记录日志并继续"
+                                        t("已开启 · 未匹配到文字时仅记录日志并继续", "On · Logs missing text and continues")
                                     } else {
-                                        "已开启 · 超时未找到目标时跳过此步"
+                                        t("已开启 · 超时未找到目标时跳过此步", "On · Skips this step on timeout")
                                     },
                                 inactiveSubtitle =
                                     if (step.kind == AutomationStep.KIND_WAIT_TEXT) {
-                                        "已关闭 · 超时未匹配到文字将判定任务失败"
+                                        t("已关闭 · 超时未匹配到文字将判定任务失败", "Off · Fails task if text is missing")
                                     } else {
-                                        "已关闭 · 超时未找到目标将中止任务"
+                                        t("已关闭 · 超时未找到目标将中止任务", "Off · Aborts task on timeout")
                                     },
                                 checked = optional,
                                 onCheckedChange = { optional = it },
@@ -1888,7 +2017,7 @@ private fun EditStepDialog(
                         OutlinedTextField(
                             value = repeatCount,
                             onValueChange = { repeatCount = it },
-                            label = { Text("滑动次数（1–500）") },
+                            label = { Text(t("滑动次数（1–500）", "Swipe count (1–500)")) },
                             singleLine = true,
                             isError = !repeatValid,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1901,7 +2030,7 @@ private fun EditStepDialog(
                                 FilterChip(
                                     selected = repeatCount == count,
                                     onClick = { repeatCount = count },
-                                    label = { Text("${count}次") },
+                                    label = { Text(t("${count}次", "$count×")) },
                                 )
                             }
                         }
@@ -1909,7 +2038,7 @@ private fun EditStepDialog(
                             OutlinedTextField(
                                 value = minWaitSec,
                                 onValueChange = { minWaitSec = it },
-                                label = { Text("最短停留(秒)") },
+                                label = { Text(t("最短停留(秒)", "Min wait (s)")) },
                                 singleLine = true,
                                 isError = !waitRangeValid,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1918,7 +2047,7 @@ private fun EditStepDialog(
                             OutlinedTextField(
                                 value = maxWaitSec,
                                 onValueChange = { maxWaitSec = it },
-                                label = { Text("最长停留(秒)") },
+                                label = { Text(t("最长停留(秒)", "Max wait (s)")) },
                                 singleLine = true,
                                 isError = !waitRangeValid,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1936,7 +2065,7 @@ private fun EditStepDialog(
                                         minWaitSec = lo
                                         maxWaitSec = hi
                                     },
-                                    label = { Text("$lo–${hi}秒") },
+                                    label = { Text(t("$lo–${hi}秒", "$lo–${hi}s")) },
                                 )
                             }
                         }
@@ -1944,21 +2073,32 @@ private fun EditStepDialog(
                             FilterChip(
                                 selected = swipeUp,
                                 onClick = { swipeUp = true },
-                                label = { Text("上滑（下一条）") },
+                                label = { Text(t("上滑（下一条）", "Swipe Up (Next)")) },
                             )
                             FilterChip(
                                 selected = !swipeUp,
                                 onClick = { swipeUp = false },
-                                label = { Text("下滑（上一条）") },
+                                label = { Text(t("下滑（上一条）", "Swipe Down (Prev)")) },
                             )
                         }
                         DialogToggleCard(
-                            title = "每轮顺手关闭弹窗",
-                            activeSubtitle = "已开启 · 每次滑动前尝试关闭常见弹窗（需无障碍）",
-                            inactiveSubtitle = "已关闭 · 仅执行拟人滑动，不检测弹窗",
+                            title = t("每轮顺手关闭弹窗", "Auto-dismiss popups each swipe"),
+                            activeSubtitle =
+                                t(
+                                    "已开启 · 每次滑动前尝试关闭常见弹窗（需无障碍）",
+                                    "On · Checks common popups before swiping (Accessibility)",
+                                ),
+                            inactiveSubtitle =
+                                t(
+                                    "已关闭 · 仅执行拟人滑动，不检测弹窗",
+                                    "Off · Swipes only without popup checks",
+                                ),
                             warningSubtitle =
                                 if (!accessibilityConnected) {
-                                    "已开启，但当前未开启无障碍服务，运行时将无法关弹窗"
+                                    t(
+                                        "已开启，但当前未开启无障碍服务，运行时将无法关弹窗",
+                                        "Enabled, but Accessibility is off so popups cannot be dismissed",
+                                    )
                                 } else {
                                     null
                                 },
@@ -1969,7 +2109,11 @@ private fun EditStepDialog(
 
                     AutomationStep.KIND_GLOBAL_ACTION -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("back" to "返回", "home" to "桌面", "recents" to "最近").forEach { (value, label) ->
+                            listOf(
+                                "back" to t("返回", "Back"),
+                                "home" to t("桌面", "Home"),
+                                "recents" to t("最近", "Recents"),
+                            ).forEach { (value, label) ->
                                 FilterChip(
                                     selected = keywords == value,
                                     onClick = { keywords = value },
@@ -1999,9 +2143,9 @@ private fun EditStepDialog(
                         ),
                     )
                 },
-            ) { Text("保存") }
+            ) { Text(t("保存", "Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
     )
 }
 
@@ -2024,14 +2168,16 @@ private fun TextValueDialog(
                 { value = it },
                 singleLine = true,
                 isError = !valid,
-                supportingText = { Text(if (numeric) "范围：0–60000 毫秒" else "最多 80 个字符") },
+                supportingText = {
+                    Text(if (numeric) t("范围：0–60000 毫秒", "Range: 0–60000 ms") else t("最多 80 个字符", "Max 80 characters"))
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text),
             )
         },
         confirmButton = {
-            TextButton(onClick = { save(value) }, enabled = valid) { Text("保存") }
+            TextButton(onClick = { save(value) }, enabled = valid) { Text(t("保存", "Save")) }
         },
-        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(t("取消", "Cancel")) } },
     )
 }
 
@@ -2054,7 +2200,7 @@ private fun CreateTaskDialog(
         }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建自动化任务") },
+        title = { Text(t("新建自动化任务", "New Automation Task")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlowRow(
@@ -2066,19 +2212,19 @@ private fun CreateTaskDialog(
                             selected = template == option,
                             onClick = {
                                 template = option
-                                if (selected != null && (name.endsWith(" 签到") || name.endsWith(" 刷视频") || name.endsWith(" 任务"))) {
-                                    name = selected.label.take(70) + option.suffix
+                                if (selected != null && TaskTemplate.entries.any { name.endsWith(it.suffix()) }) {
+                                    name = selected.label.take(70) + option.suffix()
                                 }
                             },
-                            label = { Text(option.label) },
+                            label = { Text(option.label()) },
                         )
                     }
                 }
-                OutlinedTextField(name, { name = it.take(80) }, label = { Text("任务名称") }, singleLine = true)
+                OutlinedTextField(name, { name = it.take(80) }, label = { Text(t("任务名称", "Task Name")) }, singleLine = true)
                 OutlinedTextField(
                     query,
                     { query = it },
-                    label = { Text("搜索目标应用") },
+                    label = { Text(t("搜索目标应用", "Search target app")) },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 )
@@ -2090,17 +2236,17 @@ private fun CreateTaskDialog(
                             }
                         }
                     } else if (visible.isEmpty()) {
-                        item { Text("未找到可启动应用", Modifier.padding(16.dp)) }
+                        item { Text(t("未找到可启动应用", "No launchable apps found"), Modifier.padding(16.dp)) }
                     } else {
                         items(visible, key = { it.packageName + "/" + it.activityName }) { app ->
                             ListItem(
                                 headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(app.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                trailingContent = { if (app == selected) Icon(Icons.Rounded.Check, "已选择") },
+                                trailingContent = { if (app == selected) Icon(Icons.Rounded.Check, t("已选择", "Selected")) },
                                 modifier =
                                     Modifier.clickable {
                                         packageKey = app.packageName + "/" + app.activityName
-                                        if (name.isBlank()) name = app.label.take(70) + template.suffix
+                                        if (name.isBlank()) name = app.label.take(70) + template.suffix()
                                     },
                             )
                         }
@@ -2108,7 +2254,7 @@ private fun CreateTaskDialog(
                 }
                 selected?.let {
                     Text(
-                        "已选择：${it.label} · ${template.label}模板",
+                        t("已选择：${it.label} · ${template.label()}模板", "Selected: ${it.label} · ${template.label()} template"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -2134,8 +2280,8 @@ private fun CreateTaskDialog(
                     }
                 },
                 enabled = name.isNotBlank() && selected != null,
-            ) { Text("创建") }
+            ) { Text(t("创建", "Create")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
     )
 }

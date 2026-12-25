@@ -1,5 +1,8 @@
 package com.example.edgegesture.automation
 
+import com.example.edgegesture.AppLanguage
+import com.example.edgegesture.AppLanguageManager
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -17,6 +20,11 @@ class AutomationTaskTest {
             enabled = true, hour = 8, minute = 0, width = 1080, height = 2400,
             steps = listOf(tap), createdAt = Instant.parse("2026-09-10T00:00:00Z").toEpochMilli(),
         )
+
+    @After
+    fun tearDown() {
+        AppLanguageManager.setCurrentForTest(AppLanguage.SYSTEM)
+    }
 
     @Test fun recordingSurvivesJsonRoundTrip() {
         assertEquals(task, AutomationTask.fromJson(task.toJson()))
@@ -122,10 +130,17 @@ class AutomationTaskTest {
     }
 
     @Test fun stepLabelsMatchGestureTypes() {
+        AppLanguageManager.setCurrentForTest(AppLanguage.ZH)
         assertEquals("等待", AutomationStep(1_000, emptyList()).label)
         assertEquals("点击", AutomationStep(0, listOf(TouchPoint(.5f, .5f, 0), TouchPoint(.5f, .5f, 90))).label)
         assertEquals("长按", AutomationStep(0, listOf(TouchPoint(.5f, .5f, 0), TouchPoint(.5f, .5f, 500))).label)
         assertEquals("滑动", AutomationStep(0, listOf(TouchPoint(.2f, .5f, 0), TouchPoint(.6f, .5f, 150))).label)
+
+        AppLanguageManager.setCurrentForTest(AppLanguage.EN)
+        assertEquals("Wait", AutomationStep(1_000, emptyList()).label)
+        assertEquals("Tap", AutomationStep(0, listOf(TouchPoint(.5f, .5f, 0), TouchPoint(.5f, .5f, 90))).label)
+        assertEquals("Long Press", AutomationStep(0, listOf(TouchPoint(.5f, .5f, 0), TouchPoint(.5f, .5f, 500))).label)
+        assertEquals("Swipe", AutomationStep(0, listOf(TouchPoint(.2f, .5f, 0), TouchPoint(.6f, .5f, 150))).label)
     }
 
     @Test fun invalidLastAttemptDayIsRejected() {
@@ -134,6 +149,7 @@ class AutomationTaskTest {
     }
 
     @Test fun autoXStepKindsAndTemplatesRoundTripWithoutScreenDimensions() {
+        AppLanguageManager.setCurrentForTest(AppLanguage.ZH)
         val checkIn = AutomationTask.checkInTemplate("签到测试", "example.app", "example.app.Main")
         assertTrue(checkIn.requiresAccessibility)
         assertFalse(checkIn.hasRecordedTouches)
@@ -147,6 +163,11 @@ class AutomationTaskTest {
         assertEquals("找字点击", checkIn.steps[1].label)
         assertEquals("刷视频循环", videoFeed.steps[1].label)
         assertEquals("返回桌面", videoFeed.steps[2].label)
+
+        AppLanguageManager.setCurrentForTest(AppLanguage.EN)
+        assertEquals("Find & Tap", checkIn.steps[1].label)
+        assertEquals("Video Feed Loop", videoFeed.steps[1].label)
+        assertEquals("Home", videoFeed.steps[2].label)
     }
 
     @Test fun invalidAutoXStepsAndBoundsAreRejected() {

@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityEvent
 import com.example.edgegesture.automation.AccessibilityAutomationRunner
 import com.example.edgegesture.automation.AutomationRecorderOverlay
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.ui.utils.t
 import kotlin.math.abs
 
 class EdgeAccessibilityService : AccessibilityService() {
@@ -43,6 +44,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        AppLanguageManager.sync(this)
         loadRuntimeConfig()
         registerConfigReceiver()
         refreshEdgeOverlays()
@@ -61,7 +63,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        AutomationRecorderOverlay.cancel("无障碍服务已断开")
+        AutomationRecorderOverlay.cancel(t("无障碍服务已断开", "Accessibility service disconnected"))
         AccessibilityAutomationRunner.unregisterService(this)
         if (instance === this) {
             instance = null
@@ -97,6 +99,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     internal fun applyConfig(intent: Intent) {
         val copy = Intent(intent)
         mainHandler.post {
+            AppLanguageManager.sync(this)
             RuntimeGestureConfig.updateFromIntent(copy)
             refreshEdgeOverlays()
         }

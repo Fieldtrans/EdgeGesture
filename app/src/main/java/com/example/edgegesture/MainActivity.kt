@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +36,7 @@ private const val MAX_IMPORT_BYTES = 512 * 1024
 class MainActivity : ComponentActivity() {
     private var latestState: SettingsState? = null
     private var hookStatusState by mutableStateOf(HookStatus.default())
+    private var appLanguageState by mutableStateOf(AppLanguage.SYSTEM)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingSaveRunnable: Runnable? = null
     private var pendingSaveState: SettingsState? = null
@@ -46,6 +48,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestHighRefreshRate()
 
+        appLanguageState = AppLanguageManager.sync(this)
         val initialState = loadState()
         latestState = initialState
         hookStatusState = readHookStatus()
@@ -61,36 +64,44 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(!prefs.getBoolean(KEY_NEW_USER_GUIDE_SHOWN, false))
             }
 
-            EdgeGestureTheme {
-                SettingsScreen(
-                    settings = settings,
-                    onSettingsChange = { next ->
-                        settings = next
-                        latestState = next
-                        scheduleSaveConfig(next)
-                    },
-                    onExport = { uri ->
-                        exportConfig(uri, settings)
-                    },
-                    onImport = { uri ->
-                        importConfigAsync(uri) { imported ->
-                            settings = imported
-                            latestState = imported
-                            flushSaveConfig(imported)
-                            Toast.makeText(this, t("配置已导入", "Config imported"), Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    hookStatus = hookStatusState,
-                    onShowGuide = { showGuide = true },
-                )
-
-                if (showGuide) {
-                    NewUserGuideDialog(
-                        onDismiss = {
-                            prefs.edit().putBoolean(KEY_NEW_USER_GUIDE_SHOWN, true).apply()
-                            showGuide = false
+            key(appLanguageState) {
+                EdgeGestureTheme {
+                    SettingsScreen(
+                        settings = settings,
+                        onSettingsChange = { next ->
+                            settings = next
+                            latestState = next
+                            scheduleSaveConfig(next)
+                        },
+                        onExport = { uri ->
+                            exportConfig(uri, settings)
+                        },
+                        onImport = { uri ->
+                            importConfigAsync(uri) { imported ->
+                                settings = imported
+                                latestState = imported
+                                flushSaveConfig(imported)
+                                Toast.makeText(this, t("配置已导入", "Config imported"), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        hookStatus = hookStatusState,
+                        onShowGuide = { showGuide = true },
+                        appLanguage = appLanguageState,
+                        onLanguageChange = { next ->
+                            AppLanguageManager.apply(this, next)
+                            appLanguageState = next
+                            hookStatusState = readHookStatus()
                         },
                     )
+
+                    if (showGuide) {
+                        NewUserGuideDialog(
+                            onDismiss = {
+                                prefs.edit().putBoolean(KEY_NEW_USER_GUIDE_SHOWN, true).apply()
+                                showGuide = false
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -98,6 +109,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        appLanguageState = AppLanguageManager.sync(this)
         hookStatusState = readHookStatus()
         val current = latestState
         if (current != null && current.enabled && !hookStatusState.enhancedActive && hookStatusState.lsposedLoaded) {
