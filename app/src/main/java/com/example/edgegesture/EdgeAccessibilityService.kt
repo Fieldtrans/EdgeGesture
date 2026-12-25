@@ -35,9 +35,16 @@ class EdgeAccessibilityService : AccessibilityService() {
                 context: Context,
                 intent: Intent,
             ) {
-                if (intent.action != GestureConfig.ACTION_CONFIG_CHANGED) return
-                RuntimeGestureConfig.updateFromIntent(intent)
-                refreshEdgeOverlays()
+                when (intent.action) {
+                    GestureConfig.ACTION_CONFIG_CHANGED -> {
+                        RuntimeGestureConfig.updateFromIntent(intent)
+                        refreshEdgeOverlays()
+                    }
+                    Intent.ACTION_SCREEN_OFF -> {
+                        cancelActiveSessions()
+                        DebugLog.info("accessibility input state reset by screen off")
+                    }
+                }
             }
         }
 
@@ -81,13 +88,22 @@ class EdgeAccessibilityService : AccessibilityService() {
 
     private fun registerConfigReceiver() {
         if (receiverRegistered) return
+        val filter =
+            IntentFilter().apply {
+                addAction(GestureConfig.ACTION_CONFIG_CHANGED)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
         VersionCompat.registerReceiverCompat(
             this,
             configReceiver,
-            IntentFilter(GestureConfig.ACTION_CONFIG_CHANGED),
+            filter,
             exported = false,
         )
         receiverRegistered = true
+    }
+
+    private fun cancelActiveSessions() {
+        touchControllers.values.forEach { it.cleanup() }
     }
 
     private fun unregisterConfigReceiver() {
@@ -416,12 +432,13 @@ class EdgeAccessibilityService : AccessibilityService() {
 
         fun onTouch(event: MotionEvent): Boolean {
             if (!RuntimeGestureConfig.enabled || !DeviceState.canRunGestures(service)) {
-                session = null
+                cleanup()
                 return false
             }
 
             return when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    session?.pointerController?.cancel(immediate = true)
                     session =
                         TouchSession(
                             downX = event.rawX,
@@ -429,6 +446,15 @@ class EdgeAccessibilityService : AccessibilityService() {
                             createdAt = event.eventTime,
                             zone = verticalZone(event.rawY),
                         )
+                    true
+                }
+
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    val activePointer = session?.pointerController
+                    if (activePointer != null) {
+                        activePointer.cancel()
+                        session = null
+                    }
                     true
                 }
 
@@ -581,11 +607,17 @@ class EdgeAccessibilityService : AccessibilityService() {
             event: MotionEvent,
         ): Boolean {
             val density = service.resources.displayMetrics.density
-            val slop = DOUBLE_TAP_SLOP_DP * density
-            return event.eventTime - pending.eventTime <= doubleTapTimeoutMs() &&
-                abs(event.rawX - pending.x) <= slop &&
-                abs(event.rawY - pending.y) <= slop &&
-                RuntimeGestureConfig.actionFor(edge, "double_click") in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS
+            return RuntimeGestureConfig.actionFor(edge, "double_click") in ACCESSIBILITY_SUPPORTED_DOUBLE_ACTIONS &&
+                EdgeGestureDetector.isDoubleTapMatch(
+                    pendingEdge = edge,
+                    currentEdge = edge,
+                    deltaTimeMs = event.eventTime - pending.eventTime,
+                    timeoutMs = doubleTapTimeoutMs(),
+                    dx = event.rawX - pending.x,
+                    dy = event.rawY - pending.y,
+                    slopPx = DOUBLE_TAP_SLOP_DP * density,
+                    sinceLastTriggerMs = Long.MAX_VALUE,
+                )
         }
 
         private fun doubleTapTimeoutMs(): Long {

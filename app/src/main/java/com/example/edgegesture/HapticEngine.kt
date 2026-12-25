@@ -69,9 +69,16 @@ object HapticEngine {
     private fun shouldRateLimit(cue: HapticCue): Boolean {
         if (cue != HapticCue.THRESHOLD_TICK && cue != HapticCue.HOTSPOT_ENTER) return false
         val now = SystemClock.uptimeMillis()
-        if (now - lastRateLimitedAtMs < RATE_LIMIT_MS) return true
+        if (isRateLimited(now, lastRateLimitedAtMs)) return true
         lastRateLimitedAtMs = now
         return false
+    }
+
+    internal fun isRateLimited(
+        nowMs: Long,
+        lastTriggeredMs: Long,
+    ): Boolean {
+        return lastTriggeredMs > 0L && (nowMs - lastTriggeredMs) in 0L until RATE_LIMIT_MS
     }
 
     private fun obtainVibrator(context: Context): Vibrator? {

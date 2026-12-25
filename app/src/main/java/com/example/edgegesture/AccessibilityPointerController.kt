@@ -32,7 +32,13 @@ class AccessibilityPointerController(
     private val notificationOnly: Boolean = false,
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val view = PointerOverlayView(service)
+    private val view =
+        PointerOverlayView(service).apply {
+            onDetached = {
+                cancelAnimators()
+                shown = false
+            }
+        }
     private var shown = false
     private var appearAnimator: ValueAnimator? = null
     private var dismissAnimator: ValueAnimator? = null
@@ -53,6 +59,7 @@ class AccessibilityPointerController(
     private var wasCancelled = true
     private var wasInsideHotspot = false
     private var notificationTriggered = false
+    private var lastNotificationProgress = 0f
 
     fun start(
         fingerX: Float,
@@ -66,7 +73,7 @@ class AccessibilityPointerController(
             lastFingerY = fingerY
             trackerX = fingerX
             trackerY = fingerY
-            val start = trackerCursorStart(fingerX, fingerY)
+            val start = trackerCursorStart()
             cursorX = start.first
             cursorY = start.second
         }
@@ -93,6 +100,7 @@ class AccessibilityPointerController(
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             startAppearAnimation()
         }.onFailure {
+            shown = false
             DebugLog.always("accessibility pointer show failed: ${it.message}")
         }
     }
@@ -102,33 +110,42 @@ class AccessibilityPointerController(
         fingerY: Float,
     ) {
         if (!shown || dismissAnimating) return
-        updatePointer(fingerX, fingerY)
+        val prevCancelled = cancelled
+        val prevNotificationProgress = lastNotificationProgress
+        val prevTipX = tipX
+        val prevTipY = tipY
+        val prevCursorX = cursorX
+        val prevCursorY = cursorY
+        val prevTrackerX = trackerX
+        val prevTrackerY = trackerY
+
+        val insideHotspot = updatePointer(fingerX, fingerY)
         if (cancelled != wasCancelled) {
             wasCancelled = cancelled
             HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
         }
-        val activeX =
-            if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                cursorX
-            } else {
-                tipX
-            }
-        val activeY =
-            if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                cursorY
-            } else {
-                tipY
-            }
-        val insideHotspot = !cancelled && isInsideNotificationHotspot(activeX, activeY)
         if (insideHotspot && !wasInsideHotspot) {
             HapticEngine.perform(service, HapticEngine.HapticCue.HOTSPOT_ENTER)
         }
         wasInsideHotspot = insideHotspot
-        maybeTriggerNotificationOnTouch()
-        view.invalidate()
+        maybeTriggerNotificationOnTouch(insideHotspot)
+
+        val stateChanged =
+            cancelled != prevCancelled ||
+                lastNotificationProgress != prevNotificationProgress
+        val movementEpsilon = (0.45f * service.resources.displayMetrics.density).coerceAtLeast(1f)
+        val epsSq = movementEpsilon * movementEpsilon
+        val movedEnough =
+            distanceSquared(tipX - prevTipX, tipY - prevTipY) >= epsSq ||
+                distanceSquared(cursorX - prevCursorX, cursorY - prevCursorY) >= epsSq ||
+                distanceSquared(trackerX - prevTrackerX, trackerY - prevTrackerY) >= epsSq
+        if (stateChanged || movedEnough) {
+            view.postInvalidateOnAnimation()
+        }
     }
 
     fun finish() {
+        if (!shown) return
         val tapX: Float
         val tapY: Float
         when (RuntimeGestureConfig.pointerControlStyle) {
@@ -174,16 +191,14 @@ class AccessibilityPointerController(
     fun cancel(immediate: Boolean = false) {
         if (immediate) {
             dismissImmediate()
-        } else {
+        } else if (!dismissAnimating) {
             dismissWithAnimation(confirmed = false)
         }
     }
 
     private fun startAppearAnimation() {
-        appearAnimator?.cancel()
-        dismissAnimator?.cancel()
-        dismissAnimator = null
-        dismissAnimating = false
+        if (!shown) return
+        cancelAnimators()
         view.animMode = AnimMode.APPEAR
         view.animProgress = 0f
         appearAnimator =
@@ -199,13 +214,18 @@ class AccessibilityPointerController(
     }
 
     private fun dismissWithAnimation(confirmed: Boolean) {
-        if (!shown || dismissAnimating) {
+        if (!shown) {
             dismissImmediate()
             return
         }
+        if (dismissAnimating) return
         dismissAnimating = true
-        appearAnimator?.cancel()
-        dismissAnimator?.cancel()
+        val prevAppear = appearAnimator
+        appearAnimator = null
+        prevAppear?.cancel()
+        val prevDismiss = dismissAnimator
+        dismissAnimator = null
+        prevDismiss?.cancel()
         view.animMode =
             if (confirmed) {
                 AnimMode.CONFIRM_DISMISS
@@ -223,10 +243,20 @@ class AccessibilityPointerController(
                 }
                 addListener(
                     object : AnimatorListenerAdapter() {
+                        private var canceled = false
+
+                        override fun onAnimationCancel(animation: Animator) {
+                            canceled = true
+                        }
+
                         override fun onAnimationEnd(animation: Animator) {
-                            dismissAnimator = null
+                            if (dismissAnimator === animation) {
+                                dismissAnimator = null
+                            }
                             dismissAnimating = false
-                            dismissImmediate()
+                            if (!canceled) {
+                                dismissImmediate()
+                            }
                         }
                     },
                 )
@@ -234,65 +264,63 @@ class AccessibilityPointerController(
             }
     }
 
-    private fun dismissImmediate() {
-        appearAnimator?.cancel()
+    private fun cancelAnimators() {
+        val prevAppear = appearAnimator
         appearAnimator = null
-        dismissAnimator?.cancel()
+        prevAppear?.cancel()
+        val prevDismiss = dismissAnimator
         dismissAnimator = null
         dismissAnimating = false
+        prevDismiss?.cancel()
+    }
+
+    private fun dismissImmediate() {
+        cancelAnimators()
+        view.cancelNotificationAnimator()
         if (!shown) return
-        runCatching { windowManager.removeView(view) }
         shown = false
+        runCatching { windowManager.removeView(view) }
     }
 
     private fun updatePointer(
         fingerX: Float,
         fingerY: Float,
-    ) {
-        when (RuntimeGestureConfig.pointerControlStyle) {
-            GestureConfig.POINTER_STYLE_TRACKER_CURSOR -> updateTrackerCursor(fingerX, fingerY)
-            else -> updateLinePointer(fingerX, fingerY)
+    ): Boolean {
+        val style = RuntimeGestureConfig.pointerControlStyle
+        val isTracker = style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
+        if (isTracker) {
+            updateTrackerCursor(fingerX, fingerY)
+        } else {
+            updateLinePointer(fingerX, fingerY)
         }
         lastFingerX = fingerX
         lastFingerY = fingerY
-        val activeX =
-            if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                cursorX
+        val activeX = if (isTracker) cursorX else tipX
+        val activeY = if (isTracker) cursorY else tipY
+        val insideHotspot = !cancelled && isInsideNotificationHotspot(activeX, activeY)
+        val notificationProgress =
+            if (insideHotspot) {
+                1f
             } else {
-                tipX
+                notificationApproachProgress(activeX, activeY)
             }
-        val activeY =
-            if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                cursorY
-            } else {
-                tipY
-            }
-        view.snapshot =
-            Snapshot(
-                style = RuntimeGestureConfig.pointerControlStyle,
-                baseX = baseX,
-                baseY = baseY,
-                tipX = tipX,
-                tipY = tipY,
-                controlX =
-                    if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                        trackerOriginX
-                    } else {
-                        downX
-                    },
-                controlY =
-                    if (RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                        trackerOriginY
-                    } else {
-                        downY
-                    },
-                trackerX = trackerX,
-                trackerY = trackerY,
-                cursorX = cursorX,
-                cursorY = cursorY,
-                cancelled = cancelled,
-                notificationProgress = notificationHotspotProgress(activeX, activeY),
-            )
+        lastNotificationProgress = notificationProgress
+        view.updateSnapshot(
+            style = style,
+            baseX = baseX,
+            baseY = baseY,
+            tipX = tipX,
+            tipY = tipY,
+            controlX = if (isTracker) trackerOriginX else downX,
+            controlY = if (isTracker) trackerOriginY else downY,
+            trackerX = trackerX,
+            trackerY = trackerY,
+            cursorX = cursorX,
+            cursorY = cursorY,
+            cancelled = cancelled,
+            notificationProgress = notificationProgress,
+        )
+        return insideHotspot
     }
 
     private fun updateLinePointer(
@@ -304,9 +332,17 @@ class AccessibilityPointerController(
             (RuntimeGestureConfig.pointerSensitivity.coerceIn(40, 220) / 100f) *
                 LINE_POINTER_SCALE
         val margin = RuntimeGestureConfig.pointerMarginDp.coerceAtLeast(0) * density
+        val rawDx = fingerX - downX
+        val rawDy = fingerY - downY
+        val distSq = distanceSquared(rawDx, rawDy)
 
-        tipX = (baseX + (fingerX - downX) * scale).coerceIn(margin, screenWidth - margin)
-        tipY = (baseY + (fingerY - downY) * scale).coerceIn(margin, screenHeight - margin)
+        if (distSq < DEAD_ZONE_PX * DEAD_ZONE_PX) {
+            tipX = baseX.coerceIn(margin, screenWidth - margin)
+            tipY = baseY.coerceIn(margin, screenHeight - margin)
+        } else {
+            tipX = (baseX + rawDx * scale).coerceIn(margin, screenWidth - margin)
+            tipY = (baseY + rawDy * scale).coerceIn(margin, screenHeight - margin)
+        }
 
         val cancelRadius = RuntimeGestureConfig.pointerRadiusDp.coerceAtLeast(32) * density
         cancelled = hypot(tipX - downX, tipY - downY) <= cancelRadius
@@ -344,21 +380,17 @@ class AccessibilityPointerController(
         cancelled = hypot(trackerX - trackerOriginX, trackerY - trackerOriginY) <= cancelRadius
     }
 
-    private fun trackerCursorStart(
-        fingerX: Float,
-        fingerY: Float,
-    ): Pair<Float, Float> {
+    private fun trackerCursorStart(): Pair<Float, Float> {
         val density = service.resources.displayMetrics.density
         val cursorMargin = RuntimeGestureConfig.trackerCursorDp.coerceAtLeast(8) * density
         return (screenWidth * 0.5f).coerceIn(cursorMargin, screenWidth - cursorMargin) to
             (screenHeight * 0.5f).coerceIn(cursorMargin, screenHeight - cursorMargin)
     }
 
-    private fun notificationHotspotProgress(
+    private fun notificationApproachProgress(
         x: Float,
         y: Float,
     ): Float {
-        if (isInsideNotificationHotspot(x, y)) return 1f
         val density = service.resources.displayMetrics.density
         val hotspotHeight =
             RuntimeGestureConfig.notificationTopEdgeDp
@@ -379,28 +411,15 @@ class AccessibilityPointerController(
         return if (y <= hotspotHeight * 2.2f && x in left..right) 0.30f else 0f
     }
 
-    private fun maybeTriggerNotificationOnTouch() {
-        if (notificationTriggered) return
-        if (cancelled) return
+    private fun maybeTriggerNotificationOnTouch(insideHotspot: Boolean) {
+        if (notificationTriggered || cancelled || !insideHotspot) return
         if (RuntimeGestureConfig.notificationShadeMode != GestureConfig.NOTIFICATION_SHADE_TOUCH) return
-
-        val x: Float
-        val y: Float
-        when (RuntimeGestureConfig.pointerControlStyle) {
-            GestureConfig.POINTER_STYLE_TRACKER_CURSOR -> {
-                x = cursorX
-                y = cursorY
-            }
-
-            else -> {
-                x = tipX
-                y = tipY
-            }
-        }
-        if (!isInsideNotificationHotspot(x, y)) return
 
         notificationTriggered = true
         AccessibilityActionDispatcher.expandNotifications(service)
+        val isTracker = RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
+        val x = if (isTracker) cursorX else tipX
+        val y = if (isTracker) cursorY else tipY
         DebugLog.info("accessibility notifications touched by pointer x=$x y=$y")
     }
 
@@ -433,26 +452,103 @@ class AccessibilityPointerController(
         CANCEL_DISMISS,
     }
 
-    private data class Snapshot(
-        val style: String,
-        val baseX: Float,
-        val baseY: Float,
-        val tipX: Float,
-        val tipY: Float,
-        val controlX: Float,
-        val controlY: Float,
-        val trackerX: Float,
-        val trackerY: Float,
-        val cursorX: Float,
-        val cursorY: Float,
-        val cancelled: Boolean,
-        val notificationProgress: Float,
+    private class Snapshot(
+        var style: String = GestureConfig.POINTER_STYLE_LINE_ARROW,
+        var baseX: Float = 0f,
+        var baseY: Float = 0f,
+        var tipX: Float = 0f,
+        var tipY: Float = 0f,
+        var controlX: Float = 0f,
+        var controlY: Float = 0f,
+        var trackerX: Float = 0f,
+        var trackerY: Float = 0f,
+        var cursorX: Float = 0f,
+        var cursorY: Float = 0f,
+        var cancelled: Boolean = true,
+        var notificationProgress: Float = 0f,
     )
 
     private class PointerOverlayView(context: Context) : View(context) {
-        var snapshot: Snapshot? = null
+        private val snapshot = Snapshot()
+        private var hasSnapshot = false
+        private var displayedNotificationProgress = 0f
+        private var notificationAnimator: ValueAnimator? = null
         var animProgress: Float = 1f
         var animMode: AnimMode = AnimMode.APPEAR
+        var onDetached: (() -> Unit)? = null
+
+        fun updateSnapshot(
+            style: String,
+            baseX: Float,
+            baseY: Float,
+            tipX: Float,
+            tipY: Float,
+            controlX: Float,
+            controlY: Float,
+            trackerX: Float,
+            trackerY: Float,
+            cursorX: Float,
+            cursorY: Float,
+            cancelled: Boolean,
+            notificationProgress: Float,
+        ) {
+            val prevTarget = snapshot.notificationProgress
+            snapshot.style = style
+            snapshot.baseX = baseX
+            snapshot.baseY = baseY
+            snapshot.tipX = tipX
+            snapshot.tipY = tipY
+            snapshot.controlX = controlX
+            snapshot.controlY = controlY
+            snapshot.trackerX = trackerX
+            snapshot.trackerY = trackerY
+            snapshot.cursorX = cursorX
+            snapshot.cursorY = cursorY
+            snapshot.cancelled = cancelled
+            snapshot.notificationProgress = notificationProgress.coerceIn(0f, 1f)
+            hasSnapshot = true
+            if (prevTarget != snapshot.notificationProgress) {
+                animateNotificationMistTo(snapshot.notificationProgress)
+            }
+        }
+
+        fun cancelNotificationAnimator() {
+            val prev = notificationAnimator
+            notificationAnimator = null
+            prev?.cancel()
+        }
+
+        override fun onDetachedFromWindow() {
+            cancelNotificationAnimator()
+            onDetached?.invoke()
+            super.onDetachedFromWindow()
+        }
+
+        private fun animateNotificationMistTo(target: Float) {
+            cancelNotificationAnimator()
+            val start = displayedNotificationProgress
+            if (start == target) return
+            val increasing = target > start
+            notificationAnimator =
+                ValueAnimator.ofFloat(start, target).apply {
+                    duration = if (increasing) 150L else 120L
+                    interpolator = if (increasing) EMPHASIZED_DECELERATE else STANDARD_ACCELERATE
+                    addUpdateListener { anim ->
+                        displayedNotificationProgress = anim.animatedValue as Float
+                        postInvalidateOnAnimation()
+                    }
+                    addListener(
+                        object : AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: Animator) {
+                                if (notificationAnimator === animation) {
+                                    notificationAnimator = null
+                                }
+                            }
+                        },
+                    )
+                    start()
+                }
+        }
 
         private val linePaint =
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -481,12 +577,13 @@ class AccessibilityPointerController(
         private var cachedMistColor = 0
 
         override fun onDraw(canvas: Canvas) {
-            val data = snapshot ?: return
+            if (!hasSnapshot) return
+            val data = snapshot
             val p = animProgress.coerceIn(0f, 1f)
             if (p <= 0f) return
 
             val color = pointerColor()
-            drawNotificationMist(canvas, data.notificationProgress, color, p)
+            drawNotificationMist(canvas, displayedNotificationProgress, color, p)
             val alphaFactor =
                 if (animMode == AnimMode.APPEAR) {
                     (p / 0.45f).coerceIn(0f, 1f)
@@ -750,6 +847,7 @@ class AccessibilityPointerController(
             alphaFactor: Float,
         ) {
             val density = resources.displayMetrics.density
+            if (!shouldDrawArrowHead(baseX, baseY, tipX, tipY, MIN_ARROW_LINE_LENGTH_DP * density)) return
             val arrowSize = RuntimeGestureConfig.pointerArrowDp.coerceAtLeast(8) * density * wingScale
             val angle = atan2(tipY - baseY, tipX - baseX)
             val wingAngleA = angle + ARROW_WING_ANGLE_RADIANS
@@ -787,9 +885,11 @@ class AccessibilityPointerController(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val LINE_POINTER_SCALE = 3.0f
         const val TRACKER_CURSOR_SCALE = 3.0f
+        const val DEAD_ZONE_PX = 0.8f
+        const val MIN_ARROW_LINE_LENGTH_DP = 12f
         const val ARROW_WING_ANGLE_RADIANS = OverlayMotion.ARROW_WING_ANGLE_RADIANS
         const val PREFERRED_REFRESH_RATE = 120f
         const val APPEAR_DURATION_MS = OverlayMotion.APPEAR_DURATION_MS
@@ -798,5 +898,20 @@ class AccessibilityPointerController(
         val EMPHASIZED_DECELERATE = OverlayMotion.EMPHASIZED_DECELERATE
         val STANDARD_ACCELERATE = OverlayMotion.STANDARD_ACCELERATE
         val EMPHASIZED_ACCELERATE = OverlayMotion.EMPHASIZED_ACCELERATE
+
+        internal fun distanceSquared(
+            dx: Float,
+            dy: Float,
+        ): Float = dx * dx + dy * dy
+
+        internal fun shouldDrawArrowHead(
+            baseX: Float,
+            baseY: Float,
+            tipX: Float,
+            tipY: Float,
+            minLengthPx: Float,
+        ): Boolean {
+            return distanceSquared(tipX - baseX, tipY - baseY) >= minLengthPx * minLengthPx
+        }
     }
 }

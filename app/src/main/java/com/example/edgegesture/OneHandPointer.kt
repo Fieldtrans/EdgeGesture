@@ -25,7 +25,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.PathInterpolator
 import com.example.edgegesture.compat.VersionCompat
 import de.robv.android.xposed.XposedBridge
 import java.lang.reflect.Method
@@ -41,12 +40,17 @@ object OneHandPointer {
 
     @Volatile private var session: Session? = null
     private val physicalStreamGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val cancelGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    @Volatile private var pendingPostTapRunnable: Runnable? = null
 
     @Volatile private var cachedSetDisplayIdMethod: Method? = null
 
     @Volatile private var cachedImInjectMethod: Method? = null
 
     @Volatile private var cachedImgInject: Pair<Any, Method>? = null
+
+    @Volatile private var cachedStatusBarExpandMethod: Pair<Class<*>, Method>? = null
 
     fun onPhysicalDown() {
         physicalStreamGeneration.incrementAndGet()
@@ -100,6 +104,8 @@ object OneHandPointer {
     }
 
     fun cancel() {
+        cancelGeneration.incrementAndGet()
+        cancelPendingPostTap()
         val current =
             synchronized(sessionLock) {
                 session.also { session = null }
@@ -107,6 +113,12 @@ object OneHandPointer {
         cancelNotificationShadeHold(current)
         cancelTimeout(current)
         dismissWithAnimation(current, confirmed = false)
+    }
+
+    private fun cancelPendingPostTap() {
+        val runnable = pendingPostTapRunnable ?: return
+        pendingPostTapRunnable = null
+        mainHandler?.removeCallbacks(runnable)
     }
 
     fun start(
@@ -240,6 +252,21 @@ object OneHandPointer {
             newSession.pointerY,
             newSession.controlStyle,
             newSession.notificationPreviewProgress,
+            onShowFailed = {
+                val removed =
+                    synchronized(sessionLock) {
+                        if (session === newSession) {
+                            session = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                if (removed) {
+                    cancelNotificationShadeHold(newSession)
+                    cancelTimeout(newSession)
+                }
+            },
         )
         overlay.startAppearAnimation()
         scheduleTimeout(newSession)
@@ -511,38 +538,76 @@ object OneHandPointer {
         }
         dismissWithAnimation(current, confirmed = shouldClick)
 
-        val finishedGeneration = physicalStreamGeneration.get()
+        val finishedPhysicalGen = physicalStreamGeneration.get()
+        val finishedCancelGen = cancelGeneration.get()
+        val appContext = context.applicationContext ?: context
         if (shouldClick) {
             val notificationTap =
                 RuntimeGestureConfig.notificationShadeMode ==
                     GestureConfig.NOTIFICATION_SHADE_RELEASE &&
                     isInsideNotificationHotspot(current, arrowTipX, arrowTipY)
             HapticEngine.perform(
-                context,
+                appContext,
                 if (notificationTap) HapticEngine.HapticCue.HOTSPOT_ENTER else HapticEngine.HapticCue.TAP_CONFIRM,
             )
             postToMain {
+                cancelPendingPostTap()
                 if (notificationTap) {
-                    mainHandler?.postDelayed({
-                        if (physicalStreamGeneration.get() != finishedGeneration) return@postDelayed
-                        val expanded = expandNotificationShade(context.applicationContext)
-                        DebugLog.info("notification shade clicked by pointer expanded=$expanded")
-                    }, TAP_AFTER_OVERLAY_DISMISS_MS)
-                } else {
-                    ClickFeedbackOverlay(context, arrowTipX, arrowTipY, tapTouchArea, current.color).show()
-                    mainHandler?.postDelayed({
-                        if (physicalStreamGeneration.get() != finishedGeneration) return@postDelayed
-                        if (!current.notificationOnly || current.notificationShadeTriggered) {
-                            injectTap(context.applicationContext, arrowTipX, arrowTipY, tapTouchArea)
-                            DebugLog.info("tap requested at arrow tip $arrowTipX,$arrowTipY")
-                        } else {
-                            DebugLog.info("notification action canceled outside status bar x=$arrowTipX y=$arrowTipY")
+                    val runnable =
+                        Runnable {
+                            pendingPostTapRunnable = null
+                            if (!shouldDispatchPostTap(
+                                    physicalStreamGeneration.get(),
+                                    finishedPhysicalGen,
+                                    cancelGeneration.get(),
+                                    finishedCancelGen,
+                                )
+                            ) {
+                                return@Runnable
+                            }
+                            if (!DeviceState.canRunGestures(appContext)) return@Runnable
+                            val expanded = expandNotificationShade(appContext)
+                            DebugLog.info("notification shade clicked by pointer expanded=$expanded")
                         }
-                    }, TAP_AFTER_OVERLAY_DISMISS_MS)
+                    pendingPostTapRunnable = runnable
+                    mainHandler?.postDelayed(runnable, TAP_AFTER_OVERLAY_DISMISS_MS)
+                } else {
+                    if (!shouldDispatchPostTap(
+                            physicalStreamGeneration.get(),
+                            finishedPhysicalGen,
+                            cancelGeneration.get(),
+                            finishedCancelGen,
+                        )
+                    ) {
+                        return@postToMain
+                    }
+                    ClickFeedbackOverlay(appContext, arrowTipX, arrowTipY, tapTouchArea, current.color).show()
+                    val runnable =
+                        Runnable {
+                            pendingPostTapRunnable = null
+                            if (!shouldDispatchPostTap(
+                                    physicalStreamGeneration.get(),
+                                    finishedPhysicalGen,
+                                    cancelGeneration.get(),
+                                    finishedCancelGen,
+                                )
+                            ) {
+                                return@Runnable
+                            }
+                            if (!DeviceState.canRunGestures(appContext)) return@Runnable
+                            if (!current.notificationOnly || current.notificationShadeTriggered) {
+                                injectTap(appContext, arrowTipX, arrowTipY, tapTouchArea)
+                                DebugLog.info("tap requested at arrow tip $arrowTipX,$arrowTipY")
+                            } else {
+                                DebugLog.info("notification action canceled outside status bar x=$arrowTipX y=$arrowTipY")
+                            }
+                        }
+                    pendingPostTapRunnable = runnable
+                    mainHandler?.postDelayed(runnable, TAP_AFTER_OVERLAY_DISMISS_MS)
                 }
             }
         } else if (click) {
-            HapticEngine.perform(context, HapticEngine.HapticCue.CANCEL)
+            HapticEngine.perform(appContext, HapticEngine.HapticCue.CANCEL)
             DebugLog.info("tap canceled length=${lineLength(current)}")
         }
     }
@@ -697,23 +762,37 @@ object OneHandPointer {
     private fun expandNotificationShade(context: Context): Boolean {
         return try {
             val statusBarManager = context.getSystemService("statusbar") ?: return false
+            val targetClass = statusBarManager.javaClass
+            val cached = cachedStatusBarExpandMethod
             val method =
-                arrayOf("expandNotificationsPanel", "expand")
-                    .firstNotNullOfOrNull { name ->
-                        runCatching {
-                            statusBarManager.javaClass.methods.firstOrNull {
-                                it.name == name && it.parameterTypes.isEmpty()
-                            } ?: statusBarManager.javaClass.getDeclaredMethod(name)
-                        }.getOrNull()
-                    } ?: return false
+                if (cached != null && cached.first === targetClass) {
+                    cached.second
+                } else {
+                    resolveStatusBarExpandMethod(targetClass)?.also { resolved ->
+                        resolved.isAccessible = true
+                        cachedStatusBarExpandMethod = targetClass to resolved
+                    }
+                } ?: return false
 
-            method.isAccessible = true
             method.invoke(statusBarManager)
             true
         } catch (t: Throwable) {
             DebugLog.info("notification shade expand failed: ${t.message}")
             false
         }
+    }
+
+    private fun resolveStatusBarExpandMethod(targetClass: Class<*>): Method? {
+        for (name in STATUS_BAR_EXPAND_METHODS) {
+            val found =
+                runCatching {
+                    targetClass.methods.firstOrNull {
+                        it.name == name && it.parameterTypes.isEmpty()
+                    } ?: targetClass.getDeclaredMethod(name)
+                }.getOrNull()
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun notificationHotspotHeight(
@@ -933,7 +1012,13 @@ object OneHandPointer {
                 val bounds = VersionCompat.getScreenBounds(windowManager)
                 bounds.width() to bounds.height()
             }
-        private val view = PointerView(context, screenBounds.first, screenBounds.second)
+        private val view =
+            PointerView(context, screenBounds.first, screenBounds.second).apply {
+                onDetached = {
+                    cancelAnimators()
+                    shown = false
+                }
+            }
 
         private val params =
             WindowManager.LayoutParams(
@@ -964,6 +1049,7 @@ object OneHandPointer {
             y: Float,
             style: String,
             notificationPreviewProgress: Float,
+            onShowFailed: (() -> Unit)? = null,
         ) {
             postToMain {
                 try {
@@ -988,7 +1074,9 @@ object OneHandPointer {
                     )
                     DebugLog.info("overlay added")
                 } catch (t: Throwable) {
+                    shown = false
                     XposedBridge.log("EdgeGesture: show overlay failed: ${t.message}")
+                    onShowFailed?.invoke()
                 }
             }
         }
@@ -1063,10 +1151,8 @@ object OneHandPointer {
 
         fun startAppearAnimation() {
             postToMain {
-                appearAnimator?.cancel()
-                dismissAnimator?.cancel()
-                dismissAnimator = null
-                dismissAnimating = false
+                if (!shown) return@postToMain
+                cancelAnimators()
                 view.animMode = AnimMode.APPEAR
                 view.animProgress = 0f
                 appearAnimator =
@@ -1084,13 +1170,20 @@ object OneHandPointer {
 
         fun startDismissAnimation(confirmed: Boolean) {
             postToMain {
-                if (!shown || dismissAnimating) {
+                if (!shown) {
                     dismiss()
                     return@postToMain
                 }
+                if (dismissAnimating) {
+                    return@postToMain
+                }
                 dismissAnimating = true
-                appearAnimator?.cancel()
-                dismissAnimator?.cancel()
+                val prevAppear = appearAnimator
+                appearAnimator = null
+                prevAppear?.cancel()
+                val prevDismiss = dismissAnimator
+                dismissAnimator = null
+                prevDismiss?.cancel()
                 view.animMode =
                     if (confirmed) {
                         AnimMode.CONFIRM_DISMISS
@@ -1108,10 +1201,20 @@ object OneHandPointer {
                         }
                         addListener(
                             object : AnimatorListenerAdapter() {
+                                private var canceled = false
+
+                                override fun onAnimationCancel(animation: Animator) {
+                                    canceled = true
+                                }
+
                                 override fun onAnimationEnd(animation: Animator) {
-                                    dismissAnimator = null
+                                    if (dismissAnimator === animation) {
+                                        dismissAnimator = null
+                                    }
                                     dismissAnimating = false
-                                    dismiss()
+                                    if (!canceled) {
+                                        dismiss()
+                                    }
                                 }
                             },
                         )
@@ -1120,21 +1223,26 @@ object OneHandPointer {
             }
         }
 
+        private fun cancelAnimators() {
+            val prevAppear = appearAnimator
+            appearAnimator = null
+            prevAppear?.cancel()
+            val prevDismiss = dismissAnimator
+            dismissAnimator = null
+            dismissAnimating = false
+            prevDismiss?.cancel()
+        }
+
         fun dismiss() {
             postToMain {
-                appearAnimator?.cancel()
-                dismissAnimator?.cancel()
-                dismissAnimator = null
-                dismissAnimating = false
+                cancelAnimators()
                 view.cancelNotificationPreviewAnimator()
                 if (!shown) return@postToMain
-
+                shown = false
                 try {
                     windowManager.removeView(view)
                 } catch (_: Throwable) {
                 }
-
-                shown = false
             }
         }
 
@@ -1212,9 +1320,18 @@ object OneHandPointer {
             private val notificationAreaRect = RectF()
 
             fun cancelNotificationPreviewAnimator() {
-                notificationPreviewAnimator?.cancel()
+                val prev = notificationPreviewAnimator
                 notificationPreviewAnimator = null
+                prev?.cancel()
             }
+
+            override fun onDetachedFromWindow() {
+                cancelNotificationPreviewAnimator()
+                onDetached?.invoke()
+                super.onDetachedFromWindow()
+            }
+
+            var onDetached: (() -> Unit)? = null
 
             fun update(
                 anchorX: Float,
@@ -1746,7 +1863,15 @@ object OneHandPointer {
     ) {
         private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         private val sizePx = max(touchArea * 3.6f, dp(72f)).toInt()
-        private val view = ClickFeedbackView(context, color)
+        private val view =
+            ClickFeedbackView(context, color).apply {
+                onDetached = {
+                    val prev = animator
+                    animator = null
+                    prev?.cancel()
+                    shown = false
+                }
+            }
         private var shown = false
         private var animator: ValueAnimator? = null
 
@@ -1800,13 +1925,15 @@ object OneHandPointer {
         }
 
         private fun dismiss() {
+            val prev = animator
+            animator = null
+            prev?.cancel()
             if (!shown) return
+            shown = false
             try {
                 windowManager.removeView(view)
             } catch (_: Throwable) {
             }
-            shown = false
-            animator = null
         }
 
         private fun dp(value: Float): Float {
@@ -1815,6 +1942,12 @@ object OneHandPointer {
 
         private class ClickFeedbackView(context: Context, private val baseColor: Int) : View(context) {
             var progress = 0f
+            var onDetached: (() -> Unit)? = null
+
+            override fun onDetachedFromWindow() {
+                onDetached?.invoke()
+                super.onDetachedFromWindow()
+            }
 
             private val ringPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1856,12 +1989,22 @@ object OneHandPointer {
         CANCEL_DISMISS,
     }
 
-    private const val APPEAR_DURATION_MS = 170L
-    private const val CONFIRM_DISMISS_DURATION_MS = 130L
-    private const val CANCEL_DISMISS_DURATION_MS = 140L
-    private val EMPHASIZED_DECELERATE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-    private val STANDARD_ACCELERATE = PathInterpolator(0.3f, 0f, 1f, 1f)
-    private val EMPHASIZED_ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+    internal fun shouldDispatchPostTap(
+        currentPhysicalGen: Long,
+        finishedPhysicalGen: Long,
+        currentCancelGen: Long,
+        finishedCancelGen: Long,
+    ): Boolean {
+        return currentPhysicalGen == finishedPhysicalGen && currentCancelGen == finishedCancelGen
+    }
+
+    private const val APPEAR_DURATION_MS = OverlayMotion.APPEAR_DURATION_MS
+    private const val CONFIRM_DISMISS_DURATION_MS = OverlayMotion.CONFIRM_DISMISS_DURATION_MS
+    private const val CANCEL_DISMISS_DURATION_MS = OverlayMotion.CANCEL_DISMISS_DURATION_MS
+    private val EMPHASIZED_DECELERATE = OverlayMotion.EMPHASIZED_DECELERATE
+    private val STANDARD_ACCELERATE = OverlayMotion.STANDARD_ACCELERATE
+    private val EMPHASIZED_ACCELERATE = OverlayMotion.EMPHASIZED_ACCELERATE
+    private val STATUS_BAR_EXPAND_METHODS = arrayOf("expandNotificationsPanel", "expand")
     private const val TAP_AFTER_OVERLAY_DISMISS_MS = 70L
     private const val CLICK_FEEDBACK_DURATION_MS = 190L
     private const val TAP_MOVE_DELAY_MS = 28L
