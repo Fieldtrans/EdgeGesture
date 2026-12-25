@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -39,11 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -194,16 +197,17 @@ fun BellToggle(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
-    val containerColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-            },
-        animationSpec = tween(durationMillis = 200, easing = BellEmphasizedEasing),
-        label = "bellToggleContainer",
-    )
+    val containerColorState =
+        animateColorAsState(
+            targetValue =
+                if (checked) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+            animationSpec = tween(durationMillis = 200, easing = BellEmphasizedEasing),
+            label = "bellToggleContainer",
+        )
     val contentColor by animateColorAsState(
         targetValue =
             if (checked) {
@@ -214,34 +218,40 @@ fun BellToggle(
         animationSpec = tween(durationMillis = 200, easing = BellEmphasizedEasing),
         label = "bellToggleContent",
     )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 480f),
-        label = "bellTogglePressScale",
-    )
+    val pressScaleState =
+        animateFloatAsState(
+            targetValue = if (pressed && enabled) 0.95f else 1f,
+            animationSpec = spring(dampingRatio = 0.6f, stiffness = 480f),
+            label = "bellTogglePressScale",
+        )
 
     Surface(
         shape = RoundedCornerShape(50),
-        color = containerColor,
+        color = Color.Transparent,
         contentColor = contentColor,
         modifier =
             modifier
                 .alpha(if (enabled) 1f else 0.38f)
                 .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    val scale = pressScaleState.value
+                    scaleX = scale
+                    scaleY = scale
                 }
                 .clip(RoundedCornerShape(50))
-                .clickable(
+                .drawBehind {
+                    drawRect(color = containerColorState.value)
+                }
+                .toggleable(
+                    value = checked,
                     enabled = enabled,
                     interactionSource = interactionSource,
                     indication = null,
                     role = Role.Switch,
-                ) {
-                    val next = !checked
-                    haptics?.toggle(next)
-                    onCheckedChange(next)
-                },
+                    onValueChange = { next ->
+                        haptics?.toggle(next)
+                        onCheckedChange(next)
+                    },
+                ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -264,7 +274,7 @@ fun BellToggle(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.alpha(0f),
+                    modifier = Modifier.alpha(0f).clearAndSetSemantics {},
                 )
                 Text(
                     text = activeLabel,
@@ -272,7 +282,7 @@ fun BellToggle(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.alpha(0f),
+                    modifier = Modifier.alpha(0f).clearAndSetSemantics {},
                 )
                 AnimatedContent(
                     targetState = checked,

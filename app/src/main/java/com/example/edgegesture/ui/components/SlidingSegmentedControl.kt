@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,8 +29,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,7 +51,7 @@ data class SegmentedOption<T>(
 
 /**
  * Pill-shaped mutually-exclusive switcher with a spring-gliding indicator capsule
- * that gently stretches horizontally and squishes vertically mid-flight.
+ * that gently stretches horizontally and squishes vertically mid-flight in the layer phase.
  */
 @Composable
 fun <T> SlidingSegmentedControl(
@@ -60,49 +63,67 @@ fun <T> SlidingSegmentedControl(
     if (options.isEmpty()) return
     val haptics = LocalAppHaptics.current
     val selectedIndex = options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "slidingSegmentIndex",
-    )
-    val glideStretch = abs(animatedIndex - selectedIndex.toFloat()).coerceIn(0f, 1f)
+    val animatedIndexState =
+        animateFloatAsState(
+            targetValue = selectedIndex.toFloat(),
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+            label = "slidingSegmentIndex",
+        )
 
     BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .height(48.dp)
                 .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(4.dp),
     ) {
         val segmentWidth = maxWidth / options.size
-        val indicatorStretchX = 4.dp * glideStretch
-        val indicatorSquishY = 1.5.dp * glideStretch
-        val indicatorWidth = (segmentWidth + indicatorStretchX).coerceAtMost(maxWidth)
-        val rawOffsetX = segmentWidth * animatedIndex - indicatorStretchX / 2f
-        val indicatorOffsetX = rawOffsetX.coerceIn(0.dp, (maxWidth - indicatorWidth).coerceAtLeast(0.dp))
 
         Box(
             modifier =
                 Modifier
-                    .offset(x = indicatorOffsetX)
-                    .padding(vertical = indicatorSquishY)
-                    .width(indicatorWidth)
+                    .width(segmentWidth)
                     .fillMaxHeight()
+                    .graphicsLayer {
+                        val animIdx = animatedIndexState.value
+                        val stretch = abs(animIdx - selectedIndex.toFloat()).coerceIn(0f, 1f)
+                        val stretchXPx = 4.dp.toPx() * stretch
+                        val squishYPx = 1.5.dp.toPx() * stretch
+                        val targetScaleX =
+                            if (size.width > 0f) {
+                                ((size.width + stretchXPx) / size.width).coerceAtMost(options.size.toFloat())
+                            } else {
+                                1f
+                            }
+                        val targetScaleY =
+                            if (size.height > 0f) {
+                                ((size.height - squishYPx * 2f) / size.height).coerceIn(0.8f, 1f)
+                            } else {
+                                1f
+                            }
+                        val maxTx = (size.width * (options.size - 1)).coerceAtLeast(0f)
+                        translationX = (size.width * animIdx).coerceIn(0f, maxTx)
+                        scaleX = targetScaleX
+                        scaleY = targetScaleY
+                    }
                     .clip(RoundedCornerShape(50))
                     .background(MaterialTheme.colorScheme.primaryContainer),
         )
 
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             options.forEach { option ->
-                val selected = option.value == selectedValue
+                val isSelected = option.value == selectedValue
                 val contentColor by animateColorAsState(
                     targetValue =
-                        if (selected) {
+                        if (isSelected) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -118,19 +139,20 @@ fun <T> SlidingSegmentedControl(
                             .weight(1f)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(50))
+                            .semantics { selected = isSelected }
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = null,
                                 role = Role.Tab,
                             ) {
-                                if (!selected) {
+                                if (!isSelected) {
                                     haptics?.click()
                                     onSelect(option.value)
                                 }
                             }
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
                     if (option.icon != null) {
                         Icon(
@@ -139,15 +161,15 @@ fun <T> SlidingSegmentedControl(
                             tint = contentColor,
                             modifier =
                                 Modifier
-                                    .size(18.dp)
-                                    .dampedIconCue(active = selected, style = IconCueStyle.BoltPop),
+                                    .size(16.dp)
+                                    .dampedIconCue(active = isSelected, style = IconCueStyle.BoltPop),
                         )
                     }
                     Text(
                         text = option.label,
                         color = contentColor,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         softWrap = false,

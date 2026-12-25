@@ -7,8 +7,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -32,7 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +51,7 @@ private val TRACK_WIDTH = 56.dp
 private val TRACK_HEIGHT = 32.dp
 private val TRACK_PADDING = 4.dp
 private val THUMB_BASE_SIZE = 24.dp
+private val TRACK_SHAPE = RoundedCornerShape(50)
 
 /**
  * Material 3 Compose adaptation of React Bits `SquishSwitch`:
@@ -67,6 +69,7 @@ fun SquishSwitch(
 ) {
     val haptics = LocalAppHaptics.current
     val density = LocalDensity.current
+    val latestHaptics by rememberUpdatedState(haptics)
     val latestChecked by rememberUpdatedState(checked)
     val latestOnCheckedChange by rememberUpdatedState(onCheckedChange)
 
@@ -91,62 +94,67 @@ fun SquishSwitch(
     }
 
     val targetProgress = dragFraction ?: if (checked) 1f else 0f
-    val progress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
-        label = "squishSwitchProgress",
-    )
+    val progressState =
+        animateFloatAsState(
+            targetValue = targetProgress,
+            animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f),
+            label = "squishSwitchProgress",
+        )
 
-    val trackColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-            },
-        animationSpec = tween(durationMillis = 180),
-        label = "squishSwitchTrackColor",
-    )
-    val thumbColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.outline
-            },
-        animationSpec = tween(durationMillis = 180),
-        label = "squishSwitchThumbColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue =
-            if (checked) {
-                Color.Transparent
-            } else {
-                MaterialTheme.colorScheme.outline
-            },
-        animationSpec = tween(durationMillis = 180),
-        label = "squishSwitchBorderColor",
-    )
+    val trackColorState =
+        animateColorAsState(
+            targetValue =
+                if (checked) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+            animationSpec = tween(durationMillis = 180),
+            label = "squishSwitchTrackColor",
+        )
+    val thumbColorState =
+        animateColorAsState(
+            targetValue =
+                if (checked) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.outline
+                },
+            animationSpec = tween(durationMillis = 180),
+            label = "squishSwitchThumbColor",
+        )
+    val borderColorState =
+        animateColorAsState(
+            targetValue =
+                if (checked) {
+                    Color.Transparent
+                } else {
+                    MaterialTheme.colorScheme.outline
+                },
+            animationSpec = tween(durationMillis = 180),
+            label = "squishSwitchBorderColor",
+        )
 
     val pressStretch by animateDpAsState(
         targetValue = if (isPressed) 6.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
         label = "squishSwitchPressStretch",
     )
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
-        label = "squishSwitchPressScale",
-    )
+    val pressScaleState =
+        animateFloatAsState(
+            targetValue = if (isPressed) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+            label = "squishSwitchPressScale",
+        )
 
     val squish = squishPulse.value.coerceIn(0f, 1.25f)
     val thumbWidth = THUMB_BASE_SIZE + pressStretch + (7.dp * squish)
     val thumbHeight = (THUMB_BASE_SIZE - (2.dp * squish)).coerceAtLeast(20.dp)
     val travelRangePx = with(density) { (TRACK_WIDTH - TRACK_PADDING * 2 - thumbWidth).coerceAtLeast(0.dp).toPx() }
     val paddingPx = with(density) { TRACK_PADDING.toPx() }
-    val thumbOffsetXPx = paddingPx + travelRangePx * progress.coerceIn(0f, 1f)
     val maxTravelPx = with(density) { (TRACK_WIDTH - TRACK_PADDING * 2 - THUMB_BASE_SIZE).toPx() }
     val touchSlopPx = with(density) { 6.dp.toPx() }
+    val borderStrokePx = with(density) { 1.5.dp.toPx() }
 
     val interactiveModifier =
         if (onCheckedChange != null && enabled) {
@@ -162,38 +170,41 @@ fun SquishSwitch(
                         val initialChecked = latestChecked
                         val initialProgress = if (initialChecked) 1f else 0f
                         isPressed = true
-                        haptics?.press()
+                        latestHaptics?.press()
                         var dragged = false
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val dx = change.position.x - downX
-                            if (abs(dx) > touchSlopPx) {
-                                dragged = true
-                            }
-                            if (dragged && maxTravelPx > 0f) {
-                                dragFraction = (initialProgress + dx / maxTravelPx).coerceIn(0f, 1f)
-                                change.consume()
-                            }
-                            if (!change.pressed) {
-                                val next =
-                                    if (dragged) {
-                                        (dragFraction ?: initialProgress) >= 0.5f
-                                    } else {
-                                        !initialChecked
-                                    }
-                                dragFraction = null
-                                isPressed = false
-                                if (next != initialChecked) {
-                                    haptics?.toggle(next)
-                                    latestOnCheckedChange?.invoke(next)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val dx = change.position.x - downX
+                                if (abs(dx) > touchSlopPx) {
+                                    dragged = true
                                 }
-                                break
+                                if (dragged && maxTravelPx > 0f) {
+                                    dragFraction = (initialProgress + dx / maxTravelPx).coerceIn(0f, 1f)
+                                    change.consume()
+                                }
+                                if (!change.pressed) {
+                                    val next =
+                                        if (dragged) {
+                                            (dragFraction ?: initialProgress) >= 0.5f
+                                        } else {
+                                            !initialChecked
+                                        }
+                                    dragFraction = null
+                                    isPressed = false
+                                    if (next != initialChecked) {
+                                        latestHaptics?.toggle(next)
+                                        latestOnCheckedChange?.invoke(next)
+                                    }
+                                    break
+                                }
                             }
+                        } finally {
+                            dragFraction = null
+                            isPressed = false
                         }
-                        dragFraction = null
-                        isPressed = false
                     }
                 }
         } else {
@@ -207,41 +218,57 @@ fun SquishSwitch(
                 .alpha(if (enabled) 1f else 0.38f)
                 .then(interactiveModifier)
                 .graphicsLayer {
-                    scaleX = 1f + 0.04f * squish + 0.03f * pressScale
-                    scaleY = 1f - 0.05f * squish - 0.04f * pressScale
+                    val s = squishPulse.value.coerceIn(0f, 1.25f)
+                    val p = pressScaleState.value
+                    scaleX = 1f + 0.04f * s + 0.03f * p
+                    scaleY = 1f - 0.05f * s - 0.04f * p
                 }
                 .width(TRACK_WIDTH)
                 .height(TRACK_HEIGHT)
-                .clip(RoundedCornerShape(50))
-                .background(trackColor)
-                .border(1.5.dp, borderColor, RoundedCornerShape(50)),
+                .clip(TRACK_SHAPE)
+                .drawBehind {
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(color = trackColorState.value, cornerRadius = corner)
+                    val border = borderColorState.value
+                    if (border.alpha > 0.004f) {
+                        drawRoundRect(
+                            color = border,
+                            cornerRadius = corner,
+                            style = Stroke(width = borderStrokePx),
+                        )
+                    }
+                },
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier =
                 Modifier
-                    .offset { IntOffset(thumbOffsetXPx.toInt(), 0) }
+                    .offset {
+                        val thumbOffsetXPx = paddingPx + travelRangePx * progressState.value.coerceIn(0f, 1f)
+                        IntOffset(thumbOffsetXPx.toInt(), 0)
+                    }
                     .width(thumbWidth)
                     .height(thumbHeight)
-                    .clip(RoundedCornerShape(50))
-                    .background(thumbColor),
+                    .clip(TRACK_SHAPE)
+                    .drawBehind {
+                        drawRect(color = thumbColorState.value)
+                    },
         ) {
-            val checkProgress = progress.coerceIn(0f, 1f)
-            if (checkProgress > 0.05f) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier =
-                        Modifier
-                            .size(14.dp)
-                            .graphicsLayer {
-                                alpha = checkProgress
-                                scaleX = 0.5f + 0.5f * checkProgress
-                                scaleY = 0.5f + 0.5f * checkProgress
-                            },
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier =
+                    Modifier
+                        .size(14.dp)
+                        .graphicsLayer {
+                            val checkProgress = progressState.value.coerceIn(0f, 1f)
+                            alpha = if (checkProgress > 0.05f) checkProgress else 0f
+                            val scale = 0.5f + 0.5f * checkProgress
+                            scaleX = scale
+                            scaleY = scale
+                        },
+            )
         }
     }
 }

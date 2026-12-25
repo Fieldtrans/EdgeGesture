@@ -21,9 +21,13 @@ class AppLanguageTest {
     fun fromTag_resolvesSupportedTagsAndDefaultsToSystem() {
         assertEquals(AppLanguage.ZH, AppLanguage.fromTag("zh"))
         assertEquals(AppLanguage.ZH, AppLanguage.fromTag("ZH"))
+        assertEquals(AppLanguage.ZH, AppLanguage.fromTag("  zh  "))
         assertEquals(AppLanguage.EN, AppLanguage.fromTag("en"))
         assertEquals(AppLanguage.EN, AppLanguage.fromTag("EN"))
+        assertEquals(AppLanguage.EN, AppLanguage.fromTag(" en "))
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("system"))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag(""))
+        assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("   "))
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag(null))
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromTag("fr"))
     }

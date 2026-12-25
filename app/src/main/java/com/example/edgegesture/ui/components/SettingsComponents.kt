@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
@@ -35,8 +36,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
+import com.example.edgegesture.ui.utils.t
 
 /**
  * Material 3 Expressive grouped settings section with tonal container surface.
@@ -83,7 +88,10 @@ fun SettingsGroupHeader(
 ) {
     if (icon != null) {
         Row(
-            modifier = modifier.padding(horizontal = 16.dp),
+            modifier =
+                modifier
+                    .padding(horizontal = 16.dp)
+                    .semantics { heading() },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -104,7 +112,10 @@ fun SettingsGroupHeader(
             text = title,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
-            modifier = modifier.padding(horizontal = 16.dp),
+            modifier =
+                modifier
+                    .padding(horizontal = 16.dp)
+                    .semantics { heading() },
         )
     }
 }
@@ -240,10 +251,11 @@ fun ExpandableSettingsSection(
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     val interactionSource = remember { MutableInteractionSource() }
     val pressState = rememberPhysicalPressState()
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "expandChevronRotation",
-    )
+    val rotationState =
+        animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            label = "expandChevronRotation",
+        )
     val cardShape = RoundedCornerShape(24.dp)
 
     Surface(
@@ -262,10 +274,13 @@ fun ExpandableSettingsSection(
                 ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            val stateText = if (expanded) t("已展开", "Expanded") else t("已收起", "Collapsed")
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { stateDescription = stateText }
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
@@ -297,7 +312,7 @@ fun ExpandableSettingsSection(
                     imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer { rotationZ = rotation },
+                    modifier = Modifier.graphicsLayer { rotationZ = rotationState.value },
                 )
             }
             AnimatedVisibility(
