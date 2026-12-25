@@ -1,5 +1,7 @@
 package com.example.edgegesture
 
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -7,12 +9,17 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ComposeShader
+import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -32,9 +39,43 @@ class AccessibilityPointerController(
     private val notificationOnly: Boolean = false,
 ) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val dwellMachine =
+        PointerDwellMachine.fromDensity(
+            density = service.resources.displayMetrics.density,
+            dwellDurationMs =
+                RuntimeGestureConfig.pointerDwellMs
+                    .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+                    .toLong(),
+            mode = RuntimeGestureConfig.pointerDwellMode,
+        )
+    private var dwellResult: PointerDwellMachine.StepResult = dwellMachine.lastResult
+    private var dwellTickScheduled = false
+    private val dwellTickRunnable: Runnable =
+        object : Runnable {
+            override fun run() {
+                dwellTickScheduled = false
+                if (!shown || dismissAnimating) return
+                val isTracker = RuntimeGestureConfig.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
+                val activeX = if (isTracker) cursorX else tipX
+                val activeY = if (isTracker) cursorY else tipY
+                val insideHotspot = !cancelled && isInsideNotificationHotspot(activeX, activeY)
+                stepDwell(activeX, activeY, insideHotspot)
+                pushSnapshot(
+                    style = RuntimeGestureConfig.pointerControlStyle,
+                    isTracker = isTracker,
+                    notificationProgress = lastNotificationProgress,
+                )
+                view.postInvalidateOnAnimation()
+                if (dwellResult.needsTick) {
+                    scheduleDwellTick()
+                }
+            }
+        }
     private val view =
         PointerOverlayView(service).apply {
             onDetached = {
+                cancelDwellTick()
                 cancelAnimators()
                 shown = false
             }
@@ -112,6 +153,8 @@ class AccessibilityPointerController(
         if (!shown || dismissAnimating) return
         val prevCancelled = cancelled
         val prevNotificationProgress = lastNotificationProgress
+        val prevDwellState = dwellResult.state
+        val prevDwellProgress = dwellResult.chargeProgress
         val prevTipX = tipX
         val prevTipY = tipY
         val prevCursorX = cursorX
@@ -132,7 +175,9 @@ class AccessibilityPointerController(
 
         val stateChanged =
             cancelled != prevCancelled ||
-                lastNotificationProgress != prevNotificationProgress
+                lastNotificationProgress != prevNotificationProgress ||
+                dwellResult.state != prevDwellState ||
+                dwellResult.chargeProgress != prevDwellProgress
         val movementEpsilon = (0.45f * service.resources.displayMetrics.density).coerceAtLeast(1f)
         val epsSq = movementEpsilon * movementEpsilon
         val movedEnough =
@@ -161,6 +206,9 @@ class AccessibilityPointerController(
         }
 
         val shouldTap = !cancelled
+        val releaseAction = dwellMachine.resolveRelease(tapX, tapY)
+        cancelDwellTick()
+        dwellResult = dwellMachine.reset()
         val isNotificationRelease =
             shouldTap &&
                 RuntimeGestureConfig.notificationShadeMode == GestureConfig.NOTIFICATION_SHADE_RELEASE &&
@@ -175,9 +223,45 @@ class AccessibilityPointerController(
                 AccessibilityActionDispatcher.expandNotifications(service)
                 DebugLog.info("accessibility notifications clicked by pointer x=$tapX y=$tapY")
             } else if (willTap) {
-                OverlayMotion.showClickRipple(service, tapX, tapY, view.pointerColor())
-                HapticEngine.perform(service, HapticEngine.HapticCue.TAP_CONFIRM)
-                service.dispatchPointerTap(tapX, tapY)
+                when (releaseAction) {
+                    is PointerDwellMachine.ReleaseAction.Tap -> {
+                        OverlayMotion.showClickRipple(service, releaseAction.x, releaseAction.y, view.pointerColor())
+                        HapticEngine.perform(service, HapticEngine.HapticCue.TAP_CONFIRM)
+                        service.dispatchPointerTap(releaseAction.x, releaseAction.y)
+                    }
+
+                    is PointerDwellMachine.ReleaseAction.LongPress -> {
+                        OverlayMotion.showClickRipple(service, releaseAction.x, releaseAction.y, view.pointerColor())
+                        HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                        service.setEdgeOverlaysSuspended(true)
+                        mainHandler.postDelayed({
+                            if (!DeviceState.canRunGestures(service)) {
+                                service.setEdgeOverlaysSuspended(false)
+                                return@postDelayed
+                            }
+                            AccessibilityActionDispatcher.tap(
+                                service,
+                                releaseAction.x,
+                                releaseAction.y,
+                                durationMs = releaseAction.durationMs,
+                            ) {
+                                service.setEdgeOverlaysSuspended(false)
+                            }
+                        }, POST_FINISH_DISPATCH_DELAY_MS)
+                        DebugLog.info(
+                            "accessibility long press dispatched x=${releaseAction.x} y=${releaseAction.y} dur=${releaseAction.durationMs}",
+                        )
+                    }
+
+                    is PointerDwellMachine.ReleaseAction.Drag -> {
+                        OverlayMotion.showClickRipple(service, releaseAction.endX, releaseAction.endY, view.pointerColor())
+                        HapticEngine.perform(service, HapticEngine.HapticCue.TAP_CONFIRM)
+                        service.setEdgeOverlaysSuspended(true)
+                        mainHandler.postDelayed({
+                            dispatchDragGesture(releaseAction)
+                        }, POST_FINISH_DISPATCH_DELAY_MS)
+                    }
+                }
             } else {
                 HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
                 DebugLog.info("accessibility notification action canceled outside status bar x=$tapX y=$tapY")
@@ -274,7 +358,95 @@ class AccessibilityPointerController(
         prevDismiss?.cancel()
     }
 
+    private fun dispatchDragGesture(action: PointerDwellMachine.ReleaseAction.Drag) {
+        if (!DeviceState.canRunGestures(service)) {
+            service.setEdgeOverlaysSuspended(false)
+            return
+        }
+        val startX = action.startX.coerceAtLeast(1f)
+        val startY = action.startY.coerceAtLeast(1f)
+        val endX = action.endX.coerceAtLeast(1f)
+        val endY = action.endY.coerceAtLeast(1f)
+        val path =
+            Path().apply {
+                moveTo(startX, startY)
+                if (startX == endX && startY == endY) {
+                    lineTo(endX + 0.1f, endY + 0.1f)
+                } else {
+                    lineTo(endX, endY)
+                }
+            }
+        val gesture =
+            GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, action.durationMs))
+                .build()
+        val ok =
+            service.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        DebugLog.info("accessibility drag completed ($startX,$startY)->($endX,$endY)")
+                        service.setEdgeOverlaysSuspended(false)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        DebugLog.info("accessibility drag cancelled ($startX,$startY)->($endX,$endY)")
+                        service.setEdgeOverlaysSuspended(false)
+                    }
+                },
+                null,
+            )
+        DebugLog.info("accessibility drag dispatched ($startX,$startY)->($endX,$endY) result=$ok")
+        if (!ok) {
+            service.setEdgeOverlaysSuspended(false)
+        }
+    }
+
+    private fun scheduleDwellTick() {
+        if (dwellTickScheduled || !shown || dismissAnimating) return
+        dwellTickScheduled = true
+        view.postOnAnimation(dwellTickRunnable)
+    }
+
+    private fun cancelDwellTick() {
+        if (!dwellTickScheduled) return
+        dwellTickScheduled = false
+        view.removeCallbacks(dwellTickRunnable)
+    }
+
+    private fun stepDwell(
+        activeX: Float,
+        activeY: Float,
+        insideHotspot: Boolean,
+    ) {
+        val result =
+            dwellMachine.update(
+                x = activeX,
+                y = activeY,
+                nowMs = SystemClock.uptimeMillis(),
+                cancelled = cancelled,
+                insideNotificationHotspot = insideHotspot,
+                mode = RuntimeGestureConfig.pointerDwellMode,
+                dwellDurationMs =
+                    RuntimeGestureConfig.pointerDwellMs
+                        .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+                        .toLong(),
+            )
+        dwellResult = result
+        if (result.justArmed) {
+            HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+        } else if (result.justStartedDrag) {
+            HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
+        }
+        if (result.needsTick) {
+            scheduleDwellTick()
+        } else {
+            cancelDwellTick()
+        }
+    }
+
     private fun dismissImmediate() {
+        cancelDwellTick()
         cancelAnimators()
         view.cancelNotificationAnimator()
         if (!shown) return
@@ -305,6 +477,16 @@ class AccessibilityPointerController(
                 notificationApproachProgress(activeX, activeY)
             }
         lastNotificationProgress = notificationProgress
+        stepDwell(activeX, activeY, insideHotspot)
+        pushSnapshot(style, isTracker, notificationProgress)
+        return insideHotspot
+    }
+
+    private fun pushSnapshot(
+        style: String,
+        isTracker: Boolean,
+        notificationProgress: Float,
+    ) {
         view.updateSnapshot(
             style = style,
             baseX = baseX,
@@ -319,8 +501,11 @@ class AccessibilityPointerController(
             cursorY = cursorY,
             cancelled = cancelled,
             notificationProgress = notificationProgress,
+            dwellState = dwellResult.state,
+            dwellProgress = dwellResult.chargeProgress,
+            dragStartX = dwellResult.dragStartX,
+            dragStartY = dwellResult.dragStartY,
         )
-        return insideHotspot
     }
 
     private fun updateLinePointer(
@@ -466,6 +651,10 @@ class AccessibilityPointerController(
         var cursorY: Float = 0f,
         var cancelled: Boolean = true,
         var notificationProgress: Float = 0f,
+        var dwellState: PointerDwellMachine.State = PointerDwellMachine.State.Tap,
+        var dwellProgress: Float = 0f,
+        var dragStartX: Float = 0f,
+        var dragStartY: Float = 0f,
     )
 
     private class PointerOverlayView(context: Context) : View(context) {
@@ -491,6 +680,10 @@ class AccessibilityPointerController(
             cursorY: Float,
             cancelled: Boolean,
             notificationProgress: Float,
+            dwellState: PointerDwellMachine.State,
+            dwellProgress: Float,
+            dragStartX: Float,
+            dragStartY: Float,
         ) {
             val prevTarget = snapshot.notificationProgress
             snapshot.style = style
@@ -506,6 +699,10 @@ class AccessibilityPointerController(
             snapshot.cursorY = cursorY
             snapshot.cancelled = cancelled
             snapshot.notificationProgress = notificationProgress.coerceIn(0f, 1f)
+            snapshot.dwellState = dwellState
+            snapshot.dwellProgress = dwellProgress.coerceIn(0f, 1f)
+            snapshot.dragStartX = dragStartX
+            snapshot.dragStartY = dragStartY
             hasSnapshot = true
             if (prevTarget != snapshot.notificationProgress) {
                 animateNotificationMistTo(snapshot.notificationProgress)
@@ -569,6 +766,21 @@ class AccessibilityPointerController(
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
             }
+        private val dwellArcPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+        private val dwellDragPaint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+        private val dwellArcRect = RectF()
+        private val dwellDashEffect: DashPathEffect by lazy {
+            val density = resources.displayMetrics.density
+            DashPathEffect(floatArrayOf(7f * density, 5f * density), 0f)
+        }
         private val mistRect = RectF()
         private var cachedMistShader: Shader? = null
         private var cachedMistLeft = -1f
@@ -592,8 +804,96 @@ class AccessibilityPointerController(
                 }
             if (data.style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
                 drawTrackerCursor(canvas, data, color, p, alphaFactor)
+                drawDwellOverlay(canvas, data, data.cursorX, data.cursorY, color, alphaFactor, isTracker = true)
             } else {
                 drawLinePointer(canvas, data, color, p, alphaFactor)
+                drawDwellOverlay(canvas, data, data.tipX, data.tipY, color, alphaFactor, isTracker = false)
+            }
+        }
+
+        private fun drawDwellOverlay(
+            canvas: Canvas,
+            data: Snapshot,
+            activeX: Float,
+            activeY: Float,
+            color: Int,
+            alphaFactor: Float,
+            isTracker: Boolean,
+        ) {
+            if (animMode != AnimMode.APPEAR) return
+            val density = resources.displayMetrics.density
+            val r = Color.red(color)
+            val g = Color.green(color)
+            val b = Color.blue(color)
+            val touchAreaPx =
+                if (isTracker) {
+                    RuntimeGestureConfig.trackerCursorDp.coerceAtLeast(8) * density
+                } else {
+                    RuntimeGestureConfig.pointerTouchAreaDp.coerceAtLeast(1) * density
+                }
+            val arcRadius = touchAreaPx * 0.85f + 10f * density
+            val strokePx = 2.5f * density
+
+            when (data.dwellState) {
+                is PointerDwellMachine.State.Charging -> {
+                    val progress = data.dwellProgress.coerceIn(0f, 1f)
+                    if (progress <= PointerDwellMachine.MIN_VISIBLE_CHARGE_PROGRESS) return
+                    dwellArcRect.set(
+                        activeX - arcRadius,
+                        activeY - arcRadius,
+                        activeX + arcRadius,
+                        activeY + arcRadius,
+                    )
+                    dwellArcPaint.strokeWidth = strokePx
+                    dwellArcPaint.color = Color.argb((56 * alphaFactor).toInt().coerceIn(0, 56), r, g, b)
+                    canvas.drawCircle(activeX, activeY, arcRadius, dwellArcPaint)
+                    dwellArcPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), r, g, b)
+                    canvas.drawArc(dwellArcRect, -90f, 360f * progress, false, dwellArcPaint)
+                }
+
+                is PointerDwellMachine.State.LongPressArmed -> {
+                    dwellArcPaint.strokeWidth = 6f * density
+                    dwellArcPaint.color = Color.argb((85 * alphaFactor).toInt().coerceIn(0, 85), r, g, b)
+                    canvas.drawCircle(activeX, activeY, arcRadius, dwellArcPaint)
+                    dwellArcPaint.strokeWidth = strokePx
+                    dwellArcPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
+                    canvas.drawCircle(activeX, activeY, arcRadius, dwellArcPaint)
+                    fillPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
+                    canvas.drawCircle(activeX, activeY, 3.5f * density, fillPaint)
+                    circlePaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
+                    circlePaint.strokeWidth = 1.2f * density
+                    canvas.drawCircle(activeX, activeY, 3.5f * density, circlePaint)
+                }
+
+                is PointerDwellMachine.State.DragArmed -> {
+                    val startX = data.dragStartX
+                    val startY = data.dragStartY
+                    val originRadius = (touchAreaPx * 0.45f).coerceAtLeast(9f * density)
+                    dwellArcPaint.strokeWidth = 2f * density
+                    dwellArcPaint.color = Color.argb((220 * alphaFactor).toInt().coerceIn(0, 220), r, g, b)
+                    canvas.drawCircle(startX, startY, originRadius, dwellArcPaint)
+                    fillPaint.color = Color.argb((220 * alphaFactor).toInt().coerceIn(0, 220), r, g, b)
+                    canvas.drawCircle(startX, startY, 3.5f * density, fillPaint)
+
+                    dwellDragPaint.strokeWidth = 2.5f * density
+                    dwellDragPaint.color = Color.argb((225 * alphaFactor).toInt().coerceIn(0, 225), r, g, b)
+                    dwellDragPaint.pathEffect = dwellDashEffect
+                    canvas.drawLine(startX, startY, activeX, activeY, dwellDragPaint)
+                    dwellDragPaint.pathEffect = null
+                    drawArrowHead(
+                        canvas = canvas,
+                        baseX = startX,
+                        baseY = startY,
+                        tipX = activeX,
+                        tipY = activeY,
+                        color = color,
+                        wingScale = 0.85f,
+                        strokeWidth = 2.5f * density,
+                        alphaFactor = alphaFactor,
+                    )
+                }
+
+                PointerDwellMachine.State.Tap -> Unit
             }
         }
 
@@ -890,6 +1190,7 @@ class AccessibilityPointerController(
         const val TRACKER_CURSOR_SCALE = 3.0f
         const val DEAD_ZONE_PX = 0.8f
         const val MIN_ARROW_LINE_LENGTH_DP = 12f
+        const val POST_FINISH_DISPATCH_DELAY_MS = 12L
         const val ARROW_WING_ANGLE_RADIANS = OverlayMotion.ARROW_WING_ANGLE_RADIANS
         const val PREFERRED_REFRESH_RATE = 120f
         const val APPEAR_DURATION_MS = OverlayMotion.APPEAR_DURATION_MS
