@@ -2,6 +2,7 @@ package com.example.edgegesture.automation
 
 import android.content.Context
 import android.util.AtomicFile
+import com.example.edgegesture.DebugLog
 import com.example.edgegesture.ui.utils.t
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,37 +11,59 @@ import java.time.LocalDate
 
 /** All writes happen in the app process, serialized across UI and Binder calls. */
 object AutomationStore {
+    private const val BACKUP_SUFFIX = ".backup"
+
     private fun emptyRoot(): JSONObject = JSONObject().put("tasks", JSONArray()).put("history", JSONArray())
 
-    private fun file(context: Context) = AtomicFile(File(context.createDeviceProtectedStorageContext().filesDir, "automation.json"))
+    private fun baseFile(context: Context): File = File(context.createDeviceProtectedStorageContext().filesDir, "automation.json")
+
+    private fun file(context: Context) = AtomicFile(baseFile(context))
 
     internal fun parseRoot(text: String): JSONObject {
         val root = JSONObject(text)
-        if (!root.has("tasks")) root.put("tasks", JSONArray())
-        if (!root.has("history")) root.put("history", JSONArray())
+        if (root.optJSONArray("tasks") == null) root.put("tasks", JSONArray())
+        if (root.optJSONArray("history") == null) root.put("history", JSONArray())
         return root
+    }
+
+    internal fun readRootFromFiles(
+        primaryFile: File,
+        atomicBakFile: File,
+        persistentBakFile: File,
+    ): JSONObject {
+        if (!primaryFile.exists() && !atomicBakFile.exists() && !persistentBakFile.exists()) {
+            return emptyRoot()
+        }
+        val candidates = listOf(primaryFile, atomicBakFile, persistentBakFile)
+        for (candidate in candidates) {
+            if (!candidate.exists()) continue
+            val parsed = runCatching { parseRoot(candidate.readText(Charsets.UTF_8)) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return emptyRoot()
+    }
+
+    internal fun writeBackupAtomic(
+        backupFile: File,
+        payload: ByteArray,
+    ) {
+        val backupAtomic = AtomicFile(backupFile)
+        val out = backupAtomic.startWrite()
+        try {
+            out.write(payload)
+            backupAtomic.finishWrite(out)
+        } catch (error: Throwable) {
+            backupAtomic.failWrite(out)
+            throw error
+        }
     }
 
     @Synchronized
     fun read(context: Context): JSONObject {
-        val atomic = file(context)
-        val bakFile = File(atomic.baseFile.path + ".bak")
-        if (!atomic.baseFile.exists() && !bakFile.exists()) {
-            return emptyRoot()
-        }
-        val primary =
-            runCatching {
-                parseRoot(atomic.openRead().use { it.readBytes().toString(Charsets.UTF_8) })
-            }.getOrNull()
-        if (primary != null) return primary
-        if (bakFile.exists()) {
-            val backup =
-                runCatching {
-                    parseRoot(bakFile.readBytes().toString(Charsets.UTF_8))
-                }.getOrNull()
-            if (backup != null) return backup
-        }
-        return emptyRoot()
+        val base = baseFile(context)
+        val atomicBakFile = File(base.path + ".bak")
+        val persistentBakFile = File(base.path + BACKUP_SUFFIX)
+        return readRootFromFiles(base, atomicBakFile, persistentBakFile)
     }
 
     @Synchronized
@@ -58,14 +81,22 @@ object AutomationStore {
         require(data.getJSONArray("tasks").toString().length <= 150_000) {
             t("任务存储已满，请删除部分轨迹或任务", "Task storage full; remove old tasks or recordings")
         }
-        val file = file(context)
+        val base = baseFile(context)
+        val file = AtomicFile(base)
+        val payload = data.toString().toByteArray(Charsets.UTF_8)
         val output = file.startWrite()
         try {
-            output.write(data.toString().toByteArray(Charsets.UTF_8))
+            output.write(payload)
             file.finishWrite(output)
         } catch (error: Throwable) {
             file.failWrite(output)
             throw error
+        }
+        // Keep a separate last-known-good backup because AtomicFile deletes its internal .bak after finishWrite.
+        runCatching {
+            writeBackupAtomic(File(base.path + BACKUP_SUFFIX), payload)
+        }.onFailure {
+            DebugLog.info("automation backup write failed: ${it.message}")
         }
     }
 
@@ -161,7 +192,10 @@ object AutomationStore {
                     .put("message", message.take(200))
                     .put("at", at),
             )
-        (0 until minOf(old.length(), 99)).forEach { history.put(old.getJSONObject(it)) }
+        for (i in 0 until old.length()) {
+            if (history.length() >= 100) break
+            old.optJSONObject(i)?.let { history.put(it) }
+        }
         return history
     }
 }

@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -147,6 +148,7 @@ object AutomationRecorderOverlay {
     private val COLOR_START = Color.rgb(125, 216, 164) // Sage green
     private val COLOR_END = Color.rgb(166, 204, 223) // Sky blue
     private val COLOR_TEXT_PICK = Color.rgb(244, 201, 122) // Amber
+    private val COLOR_TEXT_PICK_RING = Color.argb(145, 244, 201, 122)
     private val COLOR_ERROR = Color.rgb(255, 180, 171) // Soft red
     private val COLOR_BTN_BG = Color.argb(46, 255, 255, 255)
     private val COLOR_BTN_PRIMARY_BG = Color.argb(72, 125, 216, 164)
@@ -158,6 +160,7 @@ object AutomationRecorderOverlay {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ipcThread by lazy { HandlerThread("RecorderOverlayIPC").apply { start() } }
     private val ipcHandler by lazy { Handler(ipcThread.looper) }
+    private val sessionLock = Any()
 
     @Volatile var isActive: Boolean = false
         private set
@@ -165,7 +168,7 @@ object AutomationRecorderOverlay {
     @Volatile var statusText: String = ""
         private set
 
-    private var activeSession: RecorderSession? = null
+    @Volatile private var activeSession: RecorderSession? = null
 
     fun start(
         service: EdgeAccessibilityService,
@@ -173,12 +176,16 @@ object AutomationRecorderOverlay {
         lsposedConnected: Boolean,
         onFinished: (() -> Unit)? = null,
     ): Boolean {
-        if (isActive || AccessibilityAutomationRunner.isRunning) return false
-        AppLanguageManager.sync(service)
-        val session = RecorderSession(service, task, lsposedConnected, onFinished)
-        activeSession = session
-        isActive = true
-        statusText = t("标点准备中…", "Preparing overlay…")
+        val session =
+            synchronized(sessionLock) {
+                if (isActive || AccessibilityAutomationRunner.isRunning) return false
+                AppLanguageManager.sync(service)
+                RecorderSession(service, task, lsposedConnected, onFinished).also {
+                    activeSession = it
+                    isActive = true
+                    statusText = t("标点准备中…", "Preparing overlay…")
+                }
+            }
         mainHandler.post { session.show() }
         return true
     }
@@ -192,21 +199,25 @@ object AutomationRecorderOverlay {
     fun onConfigurationChanged(service: EdgeAccessibilityService) {
         if (!isActive) return
         mainHandler.post {
-            if (!isActive) return@post
-            activeSession?.cancelSession(t("屏幕方向改变", "Orientation changed"))
-            Toast.makeText(
-                service,
-                t("屏幕方向改变，已取消本次标点", "Orientation changed; overlay cancelled"),
-                Toast.LENGTH_SHORT,
-            ).show()
+            val session = activeSession ?: return@post
+            session.cancelSession(t("屏幕方向改变", "Orientation changed"))
+            runCatching {
+                Toast.makeText(
+                    service,
+                    t("屏幕方向改变，已取消本次标点", "Orientation changed; overlay cancelled"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 
     private fun onSessionEnded(session: RecorderSession) {
-        if (activeSession === session) {
-            activeSession = null
-            isActive = false
-            statusText = ""
+        synchronized(sessionLock) {
+            if (activeSession === session) {
+                activeSession = null
+                isActive = false
+                statusText = ""
+            }
         }
     }
 
@@ -378,6 +389,7 @@ object AutomationRecorderOverlay {
                     setTextColor(Color.WHITE)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
             statusLabel = label
             header.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -404,11 +416,11 @@ object AutomationRecorderOverlay {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(2), 0, dp(4))
                 }
-            aRow.addView(makeChip(t("+点击", "+Tap"), Color.WHITE, COLOR_BTN_BG) { addTapMarker() }, chipParams(endMargin = 6))
-            aRow.addView(makeChip(t("+滑动", "+Swipe"), COLOR_END, COLOR_BTN_BG) { addSwipeMarker() }, chipParams(endMargin = 6))
+            aRow.addView(makeChip(t("+点击", "+Tap"), Color.WHITE, COLOR_BTN_BG) { addTapMarker() }, chipParams(endMargin = 4))
+            aRow.addView(makeChip(t("+滑动", "+Swipe"), COLOR_END, COLOR_BTN_BG) { addSwipeMarker() }, chipParams(endMargin = 4))
             val pickBtn = makeChip(t("+取字", "+Text"), COLOR_TEXT_PICK, COLOR_BTN_BG) { togglePickTextReticle() }
             pickTextBtn = pickBtn
-            aRow.addView(pickBtn, chipParams(endMargin = 6))
+            aRow.addView(pickBtn, chipParams(endMargin = 4))
             aRow.addView(makeChip(t("撤销", "Undo"), COLOR_MUTED, COLOR_BTN_BG) { undoLastMarker() }, chipParams(endMargin = 0))
             rowAMode = aRow
 
@@ -530,9 +542,13 @@ object AutomationRecorderOverlay {
             TextView(service).apply {
                 this.text = text
                 gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                minHeight = dp(34)
                 setTextColor(textColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(5), dp(6), dp(5), dp(6))
                 background =
                     GradientDrawable().apply {
                         setColor(bgColor)
@@ -867,6 +883,11 @@ object AutomationRecorderOverlay {
             val reticle = pickReticleView ?: return
             pickReticleView = null
             pickReticleParams = null
+            if (!reticle.isAttachedToWindow) {
+                reticle.animate().cancel()
+                runCatching { wm?.removeView(reticle) }
+                return
+            }
             OverlayMotion.animateOverlayDismiss(reticle, confirmed = confirmed) {
                 runCatching { wm?.removeView(reticle) }
             }
@@ -1116,23 +1137,19 @@ object AutomationRecorderOverlay {
             removePickReticle(confirmed = confirmed)
 
             markerHandles.values.flatMap { it.views }.forEach { view ->
-                OverlayMotion.animateOverlayDismiss(view, confirmed = confirmed) {
-                    runCatching { wm?.removeView(view) }
-                }
+                dismissOrRemoveView(view, confirmed = confirmed)
             }
             markerHandles.clear()
 
             val canvas = canvasView
             canvasView = null
             if (canvas != null) {
-                OverlayMotion.animateOverlayDismiss(canvas, confirmed = confirmed) {
-                    runCatching { wm?.removeView(canvas) }
-                }
+                dismissOrRemoveView(canvas, confirmed = confirmed)
             }
 
             val bar = barView
             barView = null
-            if (bar != null) {
+            if (bar != null && bar.isAttachedToWindow) {
                 OverlayMotion.animateOverlayDismiss(bar, confirmed = confirmed, slideOffsetYPx = -16f * density) {
                     runCatching { wm?.removeView(bar) }
                     service.setEdgeOverlaysSuspended(false)
@@ -1140,9 +1157,27 @@ object AutomationRecorderOverlay {
                     onFinished?.invoke()
                 }
             } else {
+                if (bar != null) {
+                    bar.animate().cancel()
+                    runCatching { wm?.removeView(bar) }
+                }
                 service.setEdgeOverlaysSuspended(false)
                 onSessionEnded(this)
                 onFinished?.invoke()
+            }
+        }
+
+        private fun dismissOrRemoveView(
+            view: View,
+            confirmed: Boolean,
+        ) {
+            if (!view.isAttachedToWindow) {
+                view.animate().cancel()
+                runCatching { wm?.removeView(view) }
+                return
+            }
+            OverlayMotion.animateOverlayDismiss(view, confirmed = confirmed) {
+                runCatching { wm?.removeView(view) }
             }
         }
 
@@ -1152,12 +1187,22 @@ object AutomationRecorderOverlay {
             mainHandler.removeCallbacks(pollRunnable)
             arrowAnimators.values.forEach { it.cancel() }
             arrowAnimators.clear()
-            pickReticleView?.let { runCatching { wm?.removeView(it) } }
+            pickReticleView?.let {
+                it.animate().cancel()
+                runCatching { wm?.removeView(it) }
+            }
             pickReticleView = null
+            pickReticleParams = null
             clearAllMarkersImmediate()
-            canvasView?.let { runCatching { wm?.removeView(it) } }
+            canvasView?.let {
+                it.animate().cancel()
+                runCatching { wm?.removeView(it) }
+            }
             canvasView = null
-            barView?.let { runCatching { wm?.removeView(it) } }
+            barView?.let {
+                it.animate().cancel()
+                runCatching { wm?.removeView(it) }
+            }
             barView = null
             service.setEdgeOverlaysSuspended(false)
             onSessionEnded(this)
@@ -1273,13 +1318,7 @@ object AutomationRecorderOverlay {
 
                     is RecordedMarker.FindTextMarker -> {
                         ringPaint.strokeWidth = 2f * density
-                        ringPaint.color =
-                            Color.argb(
-                                145,
-                                Color.red(COLOR_TEXT_PICK),
-                                Color.green(COLOR_TEXT_PICK),
-                                Color.blue(COLOR_TEXT_PICK),
-                            )
+                        ringPaint.color = COLOR_TEXT_PICK_RING
                         canvas.drawCircle(marker.x, marker.y, 28f * density, ringPaint)
                     }
 
