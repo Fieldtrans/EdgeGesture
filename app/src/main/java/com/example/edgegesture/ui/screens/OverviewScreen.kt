@@ -1,9 +1,14 @@
 package com.example.edgegesture.ui.screens
 
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,10 +25,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
@@ -43,12 +50,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.AppLanguage
 import com.example.edgegesture.CrashReporter
+import com.example.edgegesture.EdgeTileService
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.R
 import com.example.edgegesture.automation.AutomationActivity
 import com.example.edgegesture.data.model.HookStatus
 import com.example.edgegesture.data.model.SettingsState
@@ -60,6 +70,7 @@ import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.dampedIconCue
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
+import android.graphics.drawable.Icon as AndroidIcon
 
 @Composable
 fun OverviewPage(
@@ -76,6 +87,7 @@ fun OverviewPage(
     val haptics = LocalAppHaptics.current
     var showCrashLogDialog by remember { mutableStateOf(false) }
     var showLsposedGuideDialog by remember { mutableStateOf(false) }
+    var showAppBlacklistSheet by remember { mutableStateOf(false) }
     var crashLog by remember { mutableStateOf<String?>(null) }
     val isTracker = settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
 
@@ -178,6 +190,129 @@ fun OverviewPage(
                     },
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+
+        SettingsSection(
+            title = t("场景防误触与快捷开关", "Scene Guard & Quick Tile"),
+            icon = Icons.Rounded.Shield,
+        ) {
+            SettingSwitch(
+                title = t("横屏自动暂停", "Pause in Landscape"),
+                description =
+                    t(
+                        "全屏游戏或横屏看视频时自动暂停边缘手势",
+                        "Automatically pause edge gestures in landscape games or videos",
+                    ),
+                checked = settings.pauseInLandscape,
+                onCheckedChange = { onSettingsChange(settings.copy(pauseInLandscape = it)) },
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            val blockedCount = settings.blockedPackages.size
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) {
+                            haptics?.click()
+                            showAppBlacklistSheet = true
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = t("应用黑名单", "App Blacklist"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (blockedCount == 0) {
+                                t("未设置", "None")
+                            } else {
+                                t("已选 $blockedCount 个应用", "$blockedCount apps paused")
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = t("快捷开关磁贴", "Quick Settings Tile"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                t(
+                                    "一键添加到系统下拉控制中心，随时开关边缘手势",
+                                    "Add the EdgeGesture toggle tile to Quick Settings",
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            haptics?.click()
+                            requestAddQuickSettingsTile(context)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(
+                            text = t("添加磁贴", "Add Tile"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = t("快捷开关磁贴", "Quick Settings Tile"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            t(
+                                "可在系统下拉控制中心编辑添加「边缘手势」磁贴",
+                                "Add the EdgeGesture tile from Quick Settings edit",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -334,6 +469,19 @@ fun OverviewPage(
         )
     }
 
+    if (showAppBlacklistSheet) {
+        AppBlacklistSheet(
+            blockedPackages = settings.blockedPackages,
+            onBlockedPackagesChange = { next ->
+                onSettingsChange(settings.copy(blockedPackages = next))
+            },
+            onDismiss = {
+                haptics?.click()
+                showAppBlacklistSheet = false
+            },
+        )
+    }
+
     if (showLsposedGuideDialog) {
         LsposedGuideDialog(
             onDismiss = {
@@ -460,4 +608,47 @@ private fun CrashLogDialog(
             }
         },
     )
+}
+
+@Suppress("NewApi")
+private fun requestAddQuickSettingsTile(context: Context) {
+    val statusBarManager = context.getSystemService(StatusBarManager::class.java)
+    if (statusBarManager == null) {
+        Toast.makeText(
+            context,
+            t("当前系统不支持快捷添加磁贴", "Quick Settings tile request is unavailable"),
+            Toast.LENGTH_SHORT,
+        ).show()
+        return
+    }
+    val component = ComponentName(context, EdgeTileService::class.java)
+    val icon = AndroidIcon.createWithResource(context, R.drawable.ic_qs_edge_gesture)
+    val label = t("边缘手势", "EdgeGesture")
+    runCatching {
+        statusBarManager.requestAddTileService(
+            component,
+            label,
+            icon,
+            context.mainExecutor,
+        ) { result ->
+            val message =
+                when (result) {
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                        t("已添加「边缘手势」磁贴", "EdgeGesture tile added")
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                        t("磁贴已在控制中心中", "Tile is already in Quick Settings")
+                    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED ->
+                        t("未添加磁贴", "Tile not added")
+                    else ->
+                        t("添加磁贴失败（错误码 $result）", "Failed to add tile (code $result)")
+                }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }.onFailure {
+        Toast.makeText(
+            context,
+            t("无法请求添加磁贴", "Unable to request tile addition"),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 }
