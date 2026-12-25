@@ -30,8 +30,10 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -45,6 +47,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -422,7 +425,7 @@ internal fun TaskListCard(
                             } else {
                                 t("需开启引擎", "Needs engine")
                             }
-                        task.enabled -> t("每天 %02d:%02d", "Daily %02d:%02d").format(task.hour, task.minute)
+                        task.enabled -> task.scheduleSummary()
                         else -> t("定时已关闭", "Schedule off")
                     }
                 val loopTag =
@@ -635,6 +638,7 @@ internal fun AddStepButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TaskControls(
     task: AutomationTask,
@@ -644,6 +648,8 @@ internal fun TaskControls(
     onRecord: () -> Unit,
     onDelete: () -> Unit,
     onOpenAccessibility: () -> Unit,
+    onCopyJson: () -> Unit = {},
+    onExportJson: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
@@ -785,7 +791,7 @@ internal fun TaskControls(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = t("每日执行", "Daily Schedule"),
+                        text = t("定时执行", "Schedule"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -794,7 +800,7 @@ internal fun TaskControls(
                             if (task.steps.isEmpty()) {
                                 t("添加步骤或录制后可开启", "Add steps or record first")
                             } else {
-                                t("解锁且空闲时执行，当天只尝试一次", "Runs once daily when unlocked and idle")
+                                t("按星期定时执行，解锁且空闲时尝试一次", "Runs once on scheduled days when unlocked and idle")
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -812,11 +818,12 @@ internal fun TaskControls(
             ListItem(
                 headlineContent = { Text(t("执行时间", "Scheduled Time")) },
                 supportingContent = {
+                    val summary = task.scheduleSummary()
                     Text(
                         if (task.enabled) {
-                            t("每天 %02d:%02d · 已启用", "Daily %02d:%02d · Active").format(task.hour, task.minute)
+                            t("$summary · 已启用", "$summary · Active")
                         } else {
-                            t("每天 %02d:%02d · 开启每日执行后生效", "Daily %02d:%02d · Enable schedule to activate").format(task.hour, task.minute)
+                            t("$summary · 开启定时后生效", "$summary · Enable schedule to activate")
                         },
                     )
                 },
@@ -855,6 +862,149 @@ internal fun TaskControls(
                             showTimePicker = true
                         },
             )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        AutomationTask.ALL_DAYS_MASK to t("每天", "Daily"),
+                        AutomationTask.WEEKDAYS_MASK to t("工作日", "Weekdays"),
+                        AutomationTask.WEEKENDS_MASK to t("周末", "Weekends"),
+                    ).forEach { (mask, label) ->
+                        FilterChip(
+                            selected = task.daysOfWeek == mask,
+                            enabled = !state.busy,
+                            onClick = {
+                                haptics?.click()
+                                if (task.daysOfWeek != mask) {
+                                    onSave(task.copy(daysOfWeek = mask))
+                                }
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                val dayLabels =
+                    listOf(
+                        t("一", "M"),
+                        t("二", "T"),
+                        t("三", "W"),
+                        t("四", "T"),
+                        t("五", "F"),
+                        t("六", "S"),
+                        t("日", "S"),
+                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    dayLabels.forEachIndexed { index, label ->
+                        val bit = 1 shl index
+                        val selected = (task.daysOfWeek and bit) != 0
+                        val chipBg by animateColorAsState(
+                            targetValue =
+                                if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                            animationSpec = tween(160),
+                            label = "dayChipBg$index",
+                        )
+                        val chipFg by animateColorAsState(
+                            targetValue =
+                                if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            animationSpec = tween(160),
+                            label = "dayChipFg$index",
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = chipBg,
+                            contentColor = chipFg,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .clickable(enabled = !state.busy) {
+                                        val nextMask = task.daysOfWeek xor bit
+                                        if (nextMask == 0) return@clickable
+                                        haptics?.click()
+                                        onSave(task.copy(daysOfWeek = nextMask))
+                                    },
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = task.catchUpOnUnlock,
+                            enabled = !state.busy,
+                            role = Role.Switch,
+                            onValueChange = { next ->
+                                haptics?.toggle(next)
+                                onSave(task.copy(catchUpOnUnlock = next))
+                            },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = t("解锁后自动补跑", "Catch-up After Unlock"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (task.catchUpOnUnlock) {
+                                t(
+                                    "锁屏错过定时后，解锁时倒计时 5 秒补跑（可跳过）",
+                                    "Runs with a skippable 5s countdown after unlocking",
+                                )
+                            } else {
+                                t(
+                                    "超过定时 15 分钟未执行则跳过当日",
+                                    "Skips the day if missed by over 15 minutes",
+                                )
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                SquishSwitch(
+                    checked = task.catchUpOnUnlock,
+                    enabled = !state.busy,
+                    onCheckedChange = null,
+                )
+            }
         }
         ExpandableSettingsSection(
             title = t("高级执行参数", "Advanced Parameters"),
@@ -898,6 +1048,26 @@ internal fun TaskControls(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(t("立即运行", "Run Now"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(
+                onClick = onCopyJson,
+                enabled = !state.busy,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(t("复制 JSON", "Copy JSON"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            FilledTonalButton(
+                onClick = onExportJson,
+                enabled = !state.busy,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.FileUpload, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(t("导出文件", "Export JSON"), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         TextButton(onClick = onDelete, enabled = !state.busy) {

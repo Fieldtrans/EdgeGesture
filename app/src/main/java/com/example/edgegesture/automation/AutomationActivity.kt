@@ -1,12 +1,18 @@
 package com.example.edgegesture.automation
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
@@ -32,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TouchApp
@@ -139,6 +146,7 @@ private fun AutomationScreen(
         onStop = model::stopRunning,
         onDismissError = model::dismissError,
         onRequestApps = model::ensureAppsLoaded,
+        onImportJson = model::importTaskJson,
     )
 }
 
@@ -158,15 +166,18 @@ internal fun AutomationContent(
     onStop: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onRequestApps: () -> Unit = {},
+    onImportJson: (String, (AutomationTask) -> Unit) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var selectedId by rememberSaveable(initialSelectedId) { mutableStateOf(initialSelectedId) }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var showHistory by rememberSaveable { mutableStateOf(false) }
     var recordId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var addStepMenuOpen by remember { mutableStateOf(false) }
     var editingStepIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingExportTask by remember { mutableStateOf<AutomationTask?>(null) }
 
     val selected = state.tasks.firstOrNull { it.id == selectedId }
     var showLsposedGuide by rememberSaveable { mutableStateOf(false) }
@@ -181,6 +192,26 @@ internal fun AutomationContent(
             }.getOrDefault(GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED)
         }
     val haptics = rememberAppHaptics(hapticEnabled)
+    val exportLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            val target = pendingExportTask
+            pendingExportTask = null
+            if (uri == null || target == null) return@rememberLauncherForActivityResult
+            runCatching {
+                val jsonBytes = target.toShareJsonString().toByteArray(Charsets.UTF_8)
+                val out = context.contentResolver.openOutputStream(uri) ?: error("Output stream unavailable")
+                out.use { it.write(jsonBytes) }
+            }.onSuccess {
+                haptics.confirm()
+                Toast.makeText(context, t("已导出任务 JSON", "Task JSON exported"), Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    t("导出失败：${err.message}", "Export failed: ${err.message}"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     LaunchedEffect(selectedId) {
         scrollBehavior.state.contentOffset = 0f
@@ -255,6 +286,15 @@ internal fun AutomationContent(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = {
+                                haptics.click()
+                                showImportDialog = true
+                            },
+                            enabled = !state.busy,
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, t("导入任务", "Import Task"))
+                        }
                         IconButton(
                             onClick = {
                                 haptics.click()
@@ -416,6 +456,23 @@ internal fun AutomationContent(
                                     haptics.click()
                                     runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                                 },
+                                onCopyJson = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("EdgeGestureTask", detailTask.toShareJsonString()))
+                                    haptics.confirm()
+                                    Toast.makeText(context, t("已复制任务 JSON", "Task JSON copied"), Toast.LENGTH_SHORT).show()
+                                },
+                                onExportJson = {
+                                    haptics.click()
+                                    pendingExportTask = detailTask
+                                    val safeName =
+                                        detailTask.name
+                                            .replace(Regex("""[\\/:*?"<>|]"""), "_")
+                                            .trim()
+                                            .ifBlank { "task" }
+                                            .take(48)
+                                    exportLauncher.launch("$safeName.json")
+                                },
                             )
                         }
                         item {
@@ -549,6 +606,24 @@ internal fun AutomationContent(
                     selectedId = null
                 },
                 onDismiss = { deleteId = null },
+            )
+        }
+        if (showImportDialog) {
+            ImportTaskDialog(
+                busy = state.busy,
+                onDismiss = { showImportDialog = false },
+                onImport = { rawJson ->
+                    onImportJson(rawJson) { imported ->
+                        haptics.confirm()
+                        showImportDialog = false
+                        selectedId = imported.id
+                        Toast.makeText(
+                            context,
+                            t("已导入：${imported.name}", "Imported: ${imported.name}"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
             )
         }
         if (showHistory) {

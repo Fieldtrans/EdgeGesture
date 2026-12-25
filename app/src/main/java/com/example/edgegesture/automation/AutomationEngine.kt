@@ -233,10 +233,26 @@ class AutomationEngine(
                 appUid = context.packageManager.getApplicationInfo(AutomationBridge.APP, 0).uid
                 val result = AutomationBridge.provider(context, "auto_connect", binder = binder)
                 plans = AutomationStore.tasks(JSONObject(requireNotNull(result.getString("json"))))
+                if (claimMissedTasks(Instant.now(), ZoneId.systemDefault())) {
+                    refresh()
+                }
                 scheduleNext()
             } catch (failure: Throwable) {
                 DebugLog.info("automation connect deferred: ${failure.message}")
                 handler.postDelayed(reconnect, 30_000)
+            }
+        }
+    }
+
+    fun triggerById(taskId: String) {
+        if (taskId.isBlank()) return
+        handler.post {
+            safely {
+                if (mode != "idle") return@safely
+                refresh()
+                val task = plans.firstOrNull { it.id == taskId } ?: return@safely
+                if (task.steps.isEmpty() || task.requiresAccessibility) return@safely
+                start(task, recording = false, isScheduled = false)
             }
         }
     }
@@ -358,8 +374,48 @@ class AutomationEngine(
         val zone = ZoneId.systemDefault()
         val at =
             plans.filter { it.enabled && it.steps.isNotEmpty() && !it.requiresAccessibility }
-                .minOfOrNull { it.nextTrigger(now, zone) } ?: return
+                .map { it.nextTrigger(now, zone) }
+                .filter { it < Long.MAX_VALUE }
+                .minOrNull() ?: return
         scheduleExactAlarm(AlarmManager.RTC_WAKEUP, at, "EdgeGesture automation")
+    }
+
+    private fun claimMissedTasks(
+        now: Instant,
+        zone: ZoneId,
+    ): Boolean {
+        val day = now.atZone(zone).toLocalDate().toString()
+        var changed = false
+        for (task in plans) {
+            if (!task.requiresAccessibility && task.isMissedWithoutCatchUp(now, zone)) {
+                val claimed =
+                    AutomationBridge.provider(
+                        context,
+                        "auto_claim",
+                        JSONObject().put("id", task.id).put("day", day),
+                    ).getBoolean("claimed")
+                if (claimed) {
+                    changed = true
+                    runCatching {
+                        AutomationBridge.provider(
+                            context,
+                            "auto_log",
+                            JSONObject()
+                                .put("id", task.id)
+                                .put("name", task.name)
+                                .put(
+                                    "message",
+                                    t(
+                                        "定时 · 锁屏错过定时（未开启解锁补跑）",
+                                        "Scheduled · Missed while locked (catch-up off)",
+                                    ),
+                                ),
+                        )
+                    }.onFailure { DebugLog.info("automation missed log: ${it.message}") }
+                }
+            }
+        }
+        return changed
     }
 
     private fun tick() {
@@ -368,6 +424,9 @@ class AutomationEngine(
             if (mode != "idle") return@safely
             val now = Instant.now()
             val zone = ZoneId.systemDefault()
+            if (claimMissedTasks(now, zone)) {
+                refresh()
+            }
             val due = plans.firstOrNull { it.due(now, zone) && !it.requiresAccessibility }
             if (due == null) {
                 scheduleNext()
