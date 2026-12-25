@@ -142,4 +142,28 @@ class AutomationStoreTest {
         assertEquals(listOf("签到", "任务二"), parsed.map { it.name })
         assertEquals(listOf(100L, 300L), parsed.map { it.at })
     }
+
+    @Test
+    fun tasksPreservesWeekdayMaskAndCatchUpAndSkipsInvalidMasks() {
+        val custom =
+            validTask.copy(
+                id = "weekday-task",
+                daysOfWeek = AutomationTask.WEEKDAYS_MASK,
+                catchUpOnUnlock = false,
+            )
+        val badMask = validTask.toJson().put("id", "bad-mask").put("daysOfWeek", 999)
+        val legacyDefault =
+            validTask.toJson().apply {
+                put("id", "legacy-task")
+                remove("daysOfWeek")
+                remove("catchUpOnUnlock")
+            }
+        val array = JSONArray().put(custom.toJson()).put(badMask).put(legacyDefault)
+        val parsed = AutomationStore.tasks(JSONObject().put("tasks", array))
+        assertEquals(listOf("weekday-task", "legacy-task"), parsed.map { it.id })
+        assertEquals(AutomationTask.WEEKDAYS_MASK, parsed[0].daysOfWeek)
+        assertEquals(false, parsed[0].catchUpOnUnlock)
+        assertEquals(AutomationTask.ALL_DAYS_MASK, parsed[1].daysOfWeek)
+        assertEquals(true, parsed[1].catchUpOnUnlock)
+    }
 }

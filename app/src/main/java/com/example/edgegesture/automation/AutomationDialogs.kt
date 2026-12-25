@@ -1,5 +1,9 @@
 package com.example.edgegesture.automation
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,10 +12,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -20,12 +26,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -607,6 +618,127 @@ internal fun CreateTaskDialog(
                 },
                 enabled = name.isNotBlank() && selected != null,
             ) { Text(t("创建", "Create")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
+    )
+}
+
+@Composable
+internal fun ImportTaskDialog(
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var jsonText by rememberSaveable { mutableStateOf("") }
+    var localError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val openFileLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            runCatching {
+                val input = context.contentResolver.openInputStream(uri) ?: error(t("无法打开文件", "Unable to open file"))
+                val maxBytes = 250_000
+                val bytes =
+                    input.use { stream ->
+                        val buffer = ByteArray(maxBytes + 1)
+                        var total = 0
+                        while (total < buffer.size) {
+                            val read = stream.read(buffer, total, buffer.size - total)
+                            if (read <= 0) break
+                            total += read
+                        }
+                        if (total > maxBytes) {
+                            error(t("文件过大（超过 250 KB）", "File too large (over 250 KB)"))
+                        }
+                        buffer.copyOf(total)
+                    }
+                bytes.toString(Charsets.UTF_8)
+            }.onSuccess { content ->
+                jsonText = content
+                localError = null
+            }.onFailure { err ->
+                localError = err.message ?: t("读取文件失败", "Failed to read file")
+            }
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.FileDownload, null) },
+        title = { Text(t("导入任务 JSON", "Import Task JSON")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip =
+                                clipboard?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                            if (clip.isNullOrBlank()) {
+                                localError = t("剪贴板为空", "Clipboard is empty")
+                            } else {
+                                jsonText = clip
+                                localError = null
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("粘贴剪贴板", "Paste"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    FilledTonalButton(
+                        onClick = { openFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("选择文件", "Choose File"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = {
+                        jsonText = it
+                        localError = null
+                    },
+                    label = { Text(t("任务 JSON 内容", "Task JSON")) },
+                    placeholder = {
+                        Text(t("粘贴 EdgeGestureTask JSON 或选择 .json 文件", "Paste EdgeGestureTask JSON or choose a .json file"))
+                    },
+                    isError = localError != null,
+                    supportingText = {
+                        Text(
+                            localError
+                                ?: t(
+                                    "导入后会自动生成新 ID 并关闭定时，确认无误后再开启。",
+                                    "Imported tasks receive a new ID with schedule disabled until you enable it.",
+                                ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && jsonText.isNotBlank(),
+                onClick = {
+                    val result = runCatching { AutomationTask.fromShareJsonString(jsonText) }
+                    if (result.isSuccess) {
+                        localError = null
+                        onImport(jsonText)
+                    } else {
+                        localError = result.exceptionOrNull()?.message ?: t("任务 JSON 格式无效", "Invalid task JSON")
+                    }
+                },
+            ) { Text(t("导入", "Import")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
     )

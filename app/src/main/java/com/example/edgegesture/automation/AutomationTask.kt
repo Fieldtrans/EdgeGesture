@@ -3,6 +3,7 @@ package com.example.edgegesture.automation
 import com.example.edgegesture.ui.utils.t
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -228,12 +229,35 @@ data class AutomationTask(
     val createdAt: Long = System.currentTimeMillis(),
     val repeatCount: Int = 1,
     val jitterDp: Int = 0,
+    val daysOfWeek: Int = ALL_DAYS_MASK,
+    val catchUpOnUnlock: Boolean = true,
 ) {
     val requiresAccessibility: Boolean
         get() = steps.any { it.requiresAccessibility }
 
     val hasRecordedTouches: Boolean
         get() = steps.any { it.kind == AutomationStep.KIND_TOUCH && it.points.isNotEmpty() }
+
+    fun isScheduledOn(dayOfWeek: DayOfWeek): Boolean = (daysOfWeek and (1 shl (dayOfWeek.value - 1))) != 0
+
+    fun scheduleSummary(): String {
+        val time = "%02d:%02d".format(hour, minute)
+        return when (daysOfWeek) {
+            0 -> t("未选择日期 · $time", "No days · $time")
+            ALL_DAYS_MASK -> t("每天 $time", "Daily $time")
+            WEEKDAYS_MASK -> t("工作日 $time", "Weekdays $time")
+            WEEKENDS_MASK -> t("周末 $time", "Weekends $time")
+            else -> {
+                val zhDays = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+                val enDays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                val indices = (0..6).filter { (daysOfWeek and (1 shl it)) != 0 }
+                t(
+                    "${indices.joinToString("、") { zhDays[it] }} $time",
+                    "${indices.joinToString(", ") { enDays[it] }} $time",
+                )
+            }
+        }
+    }
 
     fun toJson(): JSONObject =
         JSONObject()
@@ -252,24 +276,52 @@ data class AutomationTask(
             .put("createdAt", createdAt)
             .put("repeatCount", repeatCount)
             .put("jitterDp", jitterDp)
+            .put("daysOfWeek", daysOfWeek)
+            .put("catchUpOnUnlock", catchUpOnUnlock)
+
+    fun toShareJsonString(): String =
+        toJson().apply {
+            remove("lastAttemptDay")
+            put("schemaVersion", SHARE_SCHEMA_VERSION)
+            put("app", SHARE_APP_TAG)
+        }.toString(2)
 
     fun due(
         now: Instant,
         zone: ZoneId,
     ): Boolean {
-        if (!enabled || steps.isEmpty()) return false
+        if (!enabled || steps.isEmpty() || daysOfWeek == 0) return false
         val local = now.atZone(zone)
         val today = local.toLocalDate()
+        if (!isScheduledOn(today.dayOfWeek)) return false
         val scheduledToday = today.atTime(hour, minute).atZone(zone).toInstant()
+        val scheduledMs = scheduledToday.toEpochMilli()
+        val eligible =
+            lastAttemptDay < today.toString() &&
+                createdAt <= scheduledMs &&
+                !now.isBefore(scheduledToday)
+        if (!eligible) return false
+        return catchUpOnUnlock || (now.toEpochMilli() - scheduledMs <= STRICT_WINDOW_MS)
+    }
+
+    fun isMissedWithoutCatchUp(
+        now: Instant,
+        zone: ZoneId,
+    ): Boolean {
+        if (!enabled || steps.isEmpty() || catchUpOnUnlock || daysOfWeek == 0) return false
+        val today = now.atZone(zone).toLocalDate()
+        if (!isScheduledOn(today.dayOfWeek)) return false
+        val scheduledMs = today.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
         return lastAttemptDay < today.toString() &&
-            createdAt <= scheduledToday.toEpochMilli() &&
-            !now.isBefore(scheduledToday)
+            createdAt <= scheduledMs &&
+            now.toEpochMilli() - scheduledMs > STRICT_WINDOW_MS
     }
 
     fun nextTrigger(
         now: Instant,
         zone: ZoneId,
     ): Long {
+        if (daysOfWeek == 0) return Long.MAX_VALUE
         val local = now.atZone(zone)
         var day: LocalDate = maxOf(local.toLocalDate(), Instant.ofEpochMilli(createdAt).atZone(zone).toLocalDate())
         if (day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli() < createdAt) {
@@ -278,11 +330,27 @@ data class AutomationTask(
         if (lastAttemptDay.isNotEmpty() && lastAttemptDay >= day.toString()) {
             day = LocalDate.parse(lastAttemptDay).plusDays(1)
         }
-        val at = day.atTime(hour, minute).atZone(zone).toInstant()
-        return maxOf(now.toEpochMilli() + 1_000, at.toEpochMilli())
+        for (offset in 0..7) {
+            val candidate = day.plusDays(offset.toLong())
+            if (isScheduledOn(candidate.dayOfWeek)) {
+                val at = candidate.atTime(hour, minute).atZone(zone).toInstant()
+                return maxOf(now.toEpochMilli() + 1_000, at.toEpochMilli())
+            }
+        }
+        return Long.MAX_VALUE
     }
 
     companion object {
+        const val ALL_DAYS_MASK = 0b1111111
+        const val WEEKDAYS_MASK = 0b0011111
+        const val WEEKENDS_MASK = 0b1100000
+        const val STRICT_WINDOW_MS = 15 * 60_000L
+        const val ACTION_TRIGGER_AUTOMATION = "com.example.edgegesture.TRIGGER_AUTOMATION"
+        const val EXTRA_AUTOMATION_TASK_ID = "automation_task_id"
+        private const val SHARE_SCHEMA_VERSION = 1
+        private const val SHARE_APP_TAG = "EdgeGestureTask"
+        private const val MAX_SHARE_JSON_CHARS = 200_000
+
         fun checkInTemplate(
             name: String,
             packageName: String,
@@ -353,14 +421,48 @@ data class AutomationTask(
                     ),
             )
 
+        fun fromShareJsonString(text: String): AutomationTask {
+            val cleaned = text.removePrefix("\uFEFF").trim()
+            require(cleaned.isNotEmpty()) { t("任务 JSON 内容为空", "Task JSON is empty") }
+            require(cleaned.length <= MAX_SHARE_JSON_CHARS) {
+                t("任务 JSON 内容过大", "Task JSON is too large")
+            }
+            val root =
+                runCatching { JSONObject(cleaned) }.getOrElse {
+                    throw IllegalArgumentException(t("JSON 格式无效：${it.message}", "Invalid JSON: ${it.message}"))
+                }
+            val taskJson =
+                when {
+                    root.optString("app") == SHARE_APP_TAG && root.has("steps") -> root
+                    root.has("steps") -> root
+                    root.optJSONArray("tasks")?.let { it.length() > 0 } == true ->
+                        root.getJSONArray("tasks").optJSONObject(0)
+                            ?: throw IllegalArgumentException(t("tasks 数组格式无效", "Invalid tasks array entry"))
+                    else -> throw IllegalArgumentException(t("无法识别的任务 JSON 格式", "Unrecognized task JSON format"))
+                }
+            val candidate = JSONObject(taskJson.toString())
+            if (!candidate.has("id")) candidate.put("id", UUID.randomUUID().toString())
+            if (!candidate.has("createdAt")) candidate.put("createdAt", System.currentTimeMillis())
+            val validated = fromJson(candidate)
+            return validated.copy(
+                id = UUID.randomUUID().toString(),
+                enabled = false,
+                lastAttemptDay = "",
+                createdAt = System.currentTimeMillis(),
+            )
+        }
+
         fun fromJson(json: JSONObject): AutomationTask {
             require(json.toString().length <= 60_000) { t("单个任务轨迹过多，请缩短录制", "Task data too large; shorten the recording") }
             val raw = json.getJSONArray("steps")
             require(raw.length() <= 100) { t("最多保存 100 个步骤", "At most 100 steps allowed") }
             val repeatCount = json.optInt("repeatCount", 1)
             val jitterDp = json.optInt("jitterDp", 0)
+            val daysOfWeek = json.optInt("daysOfWeek", ALL_DAYS_MASK)
+            val catchUpOnUnlock = json.optBoolean("catchUpOnUnlock", true)
             require(repeatCount in 1..200) { t("任务循环次数需在 1–200 之间", "Task loop count must be between 1–200") }
             require(jitterDp in 0..24) { t("坐标抖动需在 0–24 dp 之间", "Coordinate jitter must be between 0–24 dp") }
+            require(daysOfWeek in 0..ALL_DAYS_MASK) { t("星期设置无效", "Invalid weekday mask") }
             val task =
                 AutomationTask(
                     id = json.getString("id"),
@@ -378,6 +480,8 @@ data class AutomationTask(
                     createdAt = json.getLong("createdAt"),
                     repeatCount = repeatCount,
                     jitterDp = jitterDp,
+                    daysOfWeek = daysOfWeek,
+                    catchUpOnUnlock = catchUpOnUnlock,
                 )
             require(task.id.length in 1..80 && task.name.isNotBlank() && task.name.length <= 80)
             require(task.packageName.length in 3..200 && task.activityName.length in 1..300)

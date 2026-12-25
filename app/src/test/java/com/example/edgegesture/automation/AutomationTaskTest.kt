@@ -2,12 +2,16 @@ package com.example.edgegesture.automation
 
 import com.example.edgegesture.AppLanguage
 import com.example.edgegesture.AppLanguageManager
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 
@@ -191,6 +195,130 @@ class AutomationTaskTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             AutomationTask.fromJson(task.copy(jitterDp = 30).toJson())
+        }
+    }
+
+    @Test fun weekdayMaskFiltersDueAndWrapsNextTrigger() {
+        // 2026-09-12 is Saturday, 2026-09-14 is Monday
+        val weekdaysTask = task.copy(daysOfWeek = AutomationTask.WEEKDAYS_MASK)
+        assertTrue(weekdaysTask.isScheduledOn(DayOfWeek.MONDAY))
+        assertTrue(weekdaysTask.isScheduledOn(DayOfWeek.FRIDAY))
+        assertFalse(weekdaysTask.isScheduledOn(DayOfWeek.SATURDAY))
+        assertFalse(weekdaysTask.isScheduledOn(DayOfWeek.SUNDAY))
+
+        val satNoon = Instant.parse("2026-09-12T04:00:00Z") // 12:00 Asia/Shanghai (Sat)
+        assertFalse(weekdaysTask.due(satNoon, zone))
+        // Mon 08:00 Asia/Shanghai
+        assertEquals(
+            Instant.parse("2026-09-14T00:00:00Z").toEpochMilli(),
+            weekdaysTask.nextTrigger(satNoon, zone),
+        )
+
+        val monOnly = task.copy(daysOfWeek = 1 shl (DayOfWeek.MONDAY.value - 1), lastAttemptDay = "2026-09-14")
+        val monMorning = Instant.parse("2026-09-14T01:00:00Z")
+        assertFalse(monOnly.due(monMorning, zone))
+        assertEquals(
+            Instant.parse("2026-09-21T00:00:00Z").toEpochMilli(),
+            monOnly.nextTrigger(monMorning, zone),
+        )
+
+        val noDays = task.copy(daysOfWeek = 0)
+        assertFalse(noDays.due(monMorning, zone))
+        assertEquals(Long.MAX_VALUE, noDays.nextTrigger(monMorning, zone))
+    }
+
+    @Test fun catchUpDisabledEnforcesStrictWindowAndFlagsMissed() {
+        val strictTask = task.copy(catchUpOnUnlock = false)
+        // 2026-09-12 08:00 Asia/Shanghai = 2026-09-12T00:00:00Z
+        val exact = Instant.parse("2026-09-12T00:00:00Z")
+        val within = Instant.parse("2026-09-12T00:15:00Z")
+        val missed = Instant.parse("2026-09-12T00:15:01Z")
+
+        assertTrue(strictTask.due(exact, zone))
+        assertFalse(strictTask.isMissedWithoutCatchUp(exact, zone))
+        assertTrue(strictTask.due(within, zone))
+        assertFalse(strictTask.isMissedWithoutCatchUp(within, zone))
+        assertFalse(strictTask.due(missed, zone))
+        assertTrue(strictTask.isMissedWithoutCatchUp(missed, zone))
+
+        // Already claimed, wrong day, or catch-up enabled should not report missed
+        assertFalse(strictTask.copy(lastAttemptDay = "2026-09-12").isMissedWithoutCatchUp(missed, zone))
+        assertFalse(strictTask.copy(daysOfWeek = AutomationTask.WEEKDAYS_MASK).isMissedWithoutCatchUp(missed, zone))
+        assertFalse(task.copy(catchUpOnUnlock = true).isMissedWithoutCatchUp(missed, zone))
+        assertFalse(strictTask.copy(enabled = false).isMissedWithoutCatchUp(missed, zone))
+    }
+
+    @Test fun scheduleSummaryFormatsBilingually() {
+        AppLanguageManager.setCurrentForTest(AppLanguage.ZH)
+        assertEquals("每天 08:00", task.scheduleSummary())
+        assertEquals("工作日 08:00", task.copy(daysOfWeek = AutomationTask.WEEKDAYS_MASK).scheduleSummary())
+        assertEquals("周末 09:30", task.copy(daysOfWeek = AutomationTask.WEEKENDS_MASK, hour = 9, minute = 30).scheduleSummary())
+        assertEquals("周一、周三 07:05", task.copy(daysOfWeek = 0b0000101, hour = 7, minute = 5).scheduleSummary())
+
+        AppLanguageManager.setCurrentForTest(AppLanguage.EN)
+        assertEquals("Daily 08:00", task.scheduleSummary())
+        assertEquals("Weekdays 08:00", task.copy(daysOfWeek = AutomationTask.WEEKDAYS_MASK).scheduleSummary())
+        assertEquals("Weekends 09:30", task.copy(daysOfWeek = AutomationTask.WEEKENDS_MASK, hour = 9, minute = 30).scheduleSummary())
+        assertEquals("Mon, Wed 07:05", task.copy(daysOfWeek = 0b0000101, hour = 7, minute = 5).scheduleSummary())
+    }
+
+    @Test fun invalidDaysOfWeekMaskIsRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AutomationTask.fromJson(task.toJson().put("daysOfWeek", -1))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AutomationTask.fromJson(task.toJson().put("daysOfWeek", 128))
+        }
+    }
+
+    @Test fun shareJsonRoundTripStripsRuntimeStateAndAcceptsFormats() {
+        val original =
+            task.copy(
+                id = "orig-id",
+                enabled = true,
+                lastAttemptDay = "2026-09-12",
+                daysOfWeek = AutomationTask.WEEKDAYS_MASK,
+                catchUpOnUnlock = false,
+            )
+        val shared = original.toShareJsonString()
+        val sharedObj = JSONObject(shared)
+        assertEquals(1, sharedObj.getInt("schemaVersion"))
+        assertEquals("EdgeGestureTask", sharedObj.getString("app"))
+        assertFalse(sharedObj.has("lastAttemptDay"))
+
+        // Parse with UTF-8 BOM
+        val imported = AutomationTask.fromShareJsonString("\uFEFF$shared")
+        assertNotEquals("orig-id", imported.id)
+        assertFalse(imported.enabled)
+        assertEquals("", imported.lastAttemptDay)
+        assertEquals(original.name, imported.name)
+        assertEquals(original.daysOfWeek, imported.daysOfWeek)
+        assertEquals(original.catchUpOnUnlock, imported.catchUpOnUnlock)
+        assertEquals(original.steps, imported.steps)
+
+        // Raw task JSON object with steps (missing id/createdAt)
+        val rawObj =
+            original.toJson().apply {
+                remove("id")
+                remove("createdAt")
+            }
+        val fromRaw = AutomationTask.fromShareJsonString(rawObj.toString())
+        assertFalse(fromRaw.enabled)
+        assertEquals("", fromRaw.lastAttemptDay)
+        assertEquals(original.name, fromRaw.name)
+
+        // {"tasks": [...]} wrapper format
+        val wrapped = JSONObject().put("tasks", JSONArray().put(original.toJson())).toString()
+        val fromWrapped = AutomationTask.fromShareJsonString(wrapped)
+        assertNotEquals("orig-id", fromWrapped.id)
+        assertFalse(fromWrapped.enabled)
+        assertEquals(original.daysOfWeek, fromWrapped.daysOfWeek)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AutomationTask.fromShareJsonString("{}")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AutomationTask.fromShareJsonString("   ")
         }
     }
 }

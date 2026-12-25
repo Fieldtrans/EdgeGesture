@@ -192,6 +192,34 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun importTaskJson(
+        rawJson: String,
+        onImported: (AutomationTask) -> Unit = {},
+    ) {
+        if (busy || pending) return
+        pending = true
+        viewModelScope.launch {
+            try {
+                val imported =
+                    withContext(Dispatchers.IO) {
+                        val parsed = AutomationTask.fromShareJsonString(rawJson)
+                        AutomationStore.save(context, parsed)
+                        runCatching { AutomationBridge.command(context, "sync") }
+                        EdgeAccessibilityService.activeInstance()?.let { AccessibilityAutomationRunner.scheduleNextDailyAlarm(it) }
+                        parsed
+                    }
+                refresh()
+                onImported(imported)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: t("导入任务失败", "Failed to import task")
+            } finally {
+                pending = false
+            }
+        }
+    }
+
     fun delete(id: String) {
         if (busy) return
         mutate {

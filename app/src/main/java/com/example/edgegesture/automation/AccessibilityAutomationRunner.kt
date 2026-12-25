@@ -48,6 +48,8 @@ object AccessibilityAutomationRunner {
     private const val POLL_INTERVAL_MS = 350L
     private const val SLEEP_SLICE_MS = 200L
     private const val APP_LAUNCH_TIMEOUT_MS = 15_000L
+    private const val CATCH_UP_COUNTDOWN_SECONDS = 5
+    private const val DELAYED_CATCH_UP_THRESHOLD_MS = 60_000L
 
     private val workerThread by lazy { HandlerThread("AutoXRunner").apply { start() } }
     private val workerHandler by lazy { Handler(workerThread.looper) }
@@ -55,6 +57,9 @@ object AccessibilityAutomationRunner {
     private val running = AtomicBoolean(false)
     private val interrupted = AtomicBoolean(false)
     private val receiverRegistered = AtomicBoolean(false)
+    private val unlockReceiverRegistered = AtomicBoolean(false)
+    private val catchUpCountdownActive = AtomicBoolean(false)
+    private val catchUpCancelled = AtomicBoolean(false)
     private val pillGeneration = AtomicInteger(0)
 
     @Volatile var mode: String = "idle"
@@ -82,17 +87,51 @@ object AccessibilityAutomationRunner {
                 intent: Intent,
             ) {
                 val service = EdgeAccessibilityService.activeInstance() ?: return
-                workerHandler.post { checkDueScheduledTasks(service) }
+                when (intent.action) {
+                    ALARM_ACTION -> workerHandler.post { checkDueScheduledTasks(service) }
+                    AutomationTask.ACTION_TRIGGER_AUTOMATION -> {
+                        val taskId = intent.getStringExtra(AutomationTask.EXTRA_AUTOMATION_TASK_ID).orEmpty()
+                        if (taskId.isBlank()) return
+                        workerHandler.post {
+                            runCatching {
+                                val data = AutomationStore.read(service)
+                                val task = AutomationStore.tasks(data).firstOrNull { it.id == taskId } ?: return@post
+                                if (!service.isEnhancedEngineActive() || task.requiresAccessibility) {
+                                    start(service, task, scheduled = false)
+                                }
+                            }.onFailure {
+                                DebugLog.info("autox trigger failed: ${it.message}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    private val unlockReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                if (intent.action != Intent.ACTION_USER_PRESENT) return
+                val service = EdgeAccessibilityService.activeInstance() ?: return
+                workerHandler.post { checkDueScheduledTasks(service, fromUnlock = true) }
             }
         }
 
     fun registerService(service: EdgeAccessibilityService) {
         if (receiverRegistered.compareAndSet(false, true)) {
             runCatching {
+                val filter =
+                    IntentFilter().apply {
+                        addAction(ALARM_ACTION)
+                        addAction(AutomationTask.ACTION_TRIGGER_AUTOMATION)
+                    }
                 VersionCompat.registerReceiverCompat(
                     service,
                     alarmReceiver,
-                    IntentFilter(ALARM_ACTION),
+                    filter,
                     exported = false,
                 )
             }.onFailure {
@@ -100,10 +139,24 @@ object AccessibilityAutomationRunner {
                 DebugLog.info("autox alarm receiver register failed: ${it.message}")
             }
         }
+        if (unlockReceiverRegistered.compareAndSet(false, true)) {
+            runCatching {
+                VersionCompat.registerReceiverCompat(
+                    service,
+                    unlockReceiver,
+                    IntentFilter(Intent.ACTION_USER_PRESENT),
+                    exported = true,
+                )
+            }.onFailure {
+                unlockReceiverRegistered.set(false)
+                DebugLog.info("autox unlock receiver register failed: ${it.message}")
+            }
+        }
         scheduleNextDailyAlarm(service)
     }
 
     fun unregisterService(service: EdgeAccessibilityService) {
+        cancelCatchUpCountdown()
         stop(t("无障碍服务已断开", "Accessibility service disconnected"))
         pillGeneration.incrementAndGet()
         mainHandler.post { hidePillInternal(service, immediate = true) }
@@ -113,10 +166,18 @@ object AccessibilityAutomationRunner {
         if (receiverRegistered.compareAndSet(true, false)) {
             runCatching { service.unregisterReceiver(alarmReceiver) }
         }
+        if (unlockReceiverRegistered.compareAndSet(true, false)) {
+            runCatching { service.unregisterReceiver(unlockReceiver) }
+        }
         runCatching {
             val am = service.getSystemService(AlarmManager::class.java)
             am?.cancel(alarmPendingIntent(service))
         }
+    }
+
+    private fun cancelCatchUpCountdown() {
+        catchUpCancelled.set(true)
+        catchUpCountdownActive.set(false)
     }
 
     private fun alarmPendingIntent(context: Context): PendingIntent =
@@ -142,7 +203,11 @@ object AccessibilityAutomationRunner {
                     }
                 val now = Instant.now()
                 val zone = ZoneId.systemDefault()
-                val nextAt = candidates.minOfOrNull { it.nextTrigger(now, zone) } ?: return@post
+                val nextAt =
+                    candidates
+                        .map { it.nextTrigger(now, zone) }
+                        .filter { it < Long.MAX_VALUE }
+                        .minOrNull() ?: return@post
                 runCatching {
                     am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextAt, pi)
                 }.onFailure {
@@ -154,13 +219,37 @@ object AccessibilityAutomationRunner {
         }
     }
 
-    fun checkDueScheduledTasks(service: EdgeAccessibilityService) {
-        if (running.get()) return
+    fun checkDueScheduledTasks(
+        service: EdgeAccessibilityService,
+        fromUnlock: Boolean = false,
+    ) {
+        if (running.get() || catchUpCountdownActive.get()) return
         runCatching {
-            val data = AutomationStore.read(service)
+            var data = AutomationStore.read(service)
             val lsposedActive = service.isEnhancedEngineActive()
             val now = Instant.now()
             val zone = ZoneId.systemDefault()
+            val today = now.atZone(zone).toLocalDate().toString()
+            var claimedAnyMissed = false
+            for (task in AutomationStore.tasks(data)) {
+                if ((!lsposedActive || task.requiresAccessibility) && task.isMissedWithoutCatchUp(now, zone)) {
+                    if (AutomationStore.claimDay(service, task.id, today)) {
+                        claimedAnyMissed = true
+                        AutomationStore.log(
+                            service,
+                            task.id,
+                            task.name,
+                            t(
+                                "定时 · 锁屏错过定时（未开启解锁补跑）",
+                                "Scheduled · Missed while locked (catch-up off)",
+                            ),
+                        )
+                    }
+                }
+            }
+            if (claimedAnyMissed) {
+                data = AutomationStore.read(service)
+            }
             val due =
                 AutomationStore.tasks(data).firstOrNull {
                     it.due(now, zone) && (!lsposedActive || it.requiresAccessibility)
@@ -174,8 +263,18 @@ object AccessibilityAutomationRunner {
                 am?.setAndAllowWhileIdle(AlarmManager.RTC, System.currentTimeMillis() + 60_000L, alarmPendingIntent(service))
                 return
             }
-            val today = now.atZone(zone).toLocalDate().toString()
-            if (AutomationStore.claimDay(service, due.id, today)) {
+            val scheduledTodayMs =
+                now.atZone(zone).toLocalDate()
+                    .atTime(due.hour, due.minute)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            val isDelayedCatchUp =
+                due.catchUpOnUnlock &&
+                    (fromUnlock || now.toEpochMilli() - scheduledTodayMs >= DELAYED_CATCH_UP_THRESHOLD_MS)
+            if (isDelayedCatchUp) {
+                startCatchUpCountdown(service, due, today)
+            } else if (AutomationStore.claimDay(service, due.id, today)) {
                 start(service, due, scheduled = true)
             } else {
                 scheduleNextDailyAlarm(service)
@@ -183,6 +282,96 @@ object AccessibilityAutomationRunner {
         }.onFailure {
             DebugLog.info("autox due check failed: ${it.message}")
         }
+    }
+
+    private fun startCatchUpCountdown(
+        service: EdgeAccessibilityService,
+        task: AutomationTask,
+        day: String,
+    ) {
+        if (!catchUpCountdownActive.compareAndSet(false, true)) return
+        AppLanguageManager.sync(service)
+        catchUpCancelled.set(false)
+        val countdownToken = pillGeneration.incrementAndGet()
+        val initialText =
+            t(
+                "解锁补跑：${task.name}（${CATCH_UP_COUNTDOWN_SECONDS}s）",
+                "Catch-up: ${task.name} (${CATCH_UP_COUNTDOWN_SECONDS}s)",
+            )
+        showPill(
+            service = service,
+            token = countdownToken,
+            initialText = initialText,
+            actionText = t("跳过今天", "Skip"),
+            onAction = {
+                catchUpCancelled.set(true)
+                workerHandler.post {
+                    finishCatchUpSkip(service, task, day, countdownToken)
+                }
+            },
+        )
+        workerHandler.postDelayed({ tickCatchUpCountdown(service, task, day, countdownToken, CATCH_UP_COUNTDOWN_SECONDS - 1) }, 1_000L)
+    }
+
+    private fun finishCatchUpSkip(
+        service: EdgeAccessibilityService,
+        task: AutomationTask,
+        day: String,
+        countdownToken: Int,
+    ) {
+        if (!catchUpCountdownActive.compareAndSet(true, false)) return
+        hidePill(service, countdownToken, confirmed = false)
+        if (AutomationStore.claimDay(service, task.id, day)) {
+            AutomationStore.log(
+                service,
+                task.id,
+                task.name,
+                t("定时 · 已跳过今日解锁补跑", "Scheduled · Skipped today's unlock catch-up"),
+            )
+        }
+        scheduleNextDailyAlarm(service)
+    }
+
+    private fun tickCatchUpCountdown(
+        service: EdgeAccessibilityService,
+        task: AutomationTask,
+        day: String,
+        countdownToken: Int,
+        remainingSec: Int,
+    ) {
+        if (!catchUpCountdownActive.get()) return
+        if (catchUpCancelled.get()) {
+            finishCatchUpSkip(service, task, day, countdownToken)
+            return
+        }
+        if (running.get() || EdgeAccessibilityService.activeInstance() !== service || countdownToken != pillGeneration.get()) {
+            catchUpCountdownActive.set(false)
+            return
+        }
+        if (!DeviceState.canRunGestures(service)) {
+            catchUpCountdownActive.set(false)
+            hidePill(service, countdownToken, confirmed = false)
+            scheduleNextDailyAlarm(service)
+            return
+        }
+        if (remainingSec <= 0) {
+            if (!catchUpCountdownActive.compareAndSet(true, false)) return
+            hidePill(service, countdownToken, confirmed = false)
+            if (AutomationStore.claimDay(service, task.id, day)) {
+                start(service, task, scheduled = true)
+            } else {
+                scheduleNextDailyAlarm(service)
+            }
+            return
+        }
+        updateStatus(
+            countdownToken,
+            t(
+                "解锁补跑：${task.name}（${remainingSec}s）",
+                "Catch-up: ${task.name} (${remainingSec}s)",
+            ),
+        )
+        workerHandler.postDelayed({ tickCatchUpCountdown(service, task, day, countdownToken, remainingSec - 1) }, 1_000L)
     }
 
     fun stop(reason: String = t("已停止", "Stopped")) {
@@ -209,6 +398,7 @@ object AccessibilityAutomationRunner {
             return false
         }
 
+        cancelCatchUpCountdown()
         interrupted.set(false)
         val runToken = pillGeneration.incrementAndGet()
         activeService = service
@@ -562,6 +752,8 @@ object AccessibilityAutomationRunner {
         service: EdgeAccessibilityService,
         token: Int,
         initialText: String,
+        actionText: String = t("停止", "Stop"),
+        onAction: () -> Unit = { stop(t("用户点击停止", "Stopped by user")) },
     ) {
         mainHandler.post {
             if (token != pillGeneration.get()) return@post
@@ -593,20 +785,20 @@ object AccessibilityAutomationRunner {
                     maxWidth = (screenW - (116 * density).toInt()).coerceAtLeast((120 * density).toInt())
                 }
 
-            val stopBtn =
+            val actionBtn =
                 TextView(service).apply {
-                    text = t("停止", "Stop")
+                    text = actionText
                     setTextColor(Color.rgb(255, 180, 171))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     maxLines = 1
                     setPadding((12 * density).toInt(), (2 * density).toInt(), (4 * density).toInt(), (2 * density).toInt())
                     setOnClickListener {
-                        stop(t("用户点击停止", "Stopped by user"))
+                        onAction()
                     }
                 }
 
             container.addView(label)
-            container.addView(stopBtn)
+            container.addView(actionBtn)
 
             val params =
                 WindowManager.LayoutParams(
