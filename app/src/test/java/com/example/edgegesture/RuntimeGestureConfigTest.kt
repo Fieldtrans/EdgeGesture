@@ -5,6 +5,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,6 +20,7 @@ class RuntimeGestureConfigTest {
     private var prevPointerDwellMode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE
     private var prevPointerDwellMs: Int = GestureConfig.DEFAULT_POINTER_DWELL_MS
     private var prevPauseInLandscape: Boolean = false
+    private var prevPauseOnKeyboard: Boolean = false
     private var prevBlockedPackages: Set<String> = emptySet()
     private var prevIndependentEdgeRegions: Boolean = false
     private var prevLeftTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
@@ -26,6 +28,9 @@ class RuntimeGestureConfigTest {
     private var prevRightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
     private var prevRightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
     private var prevZoneActionsEnabled: Boolean = false
+    private var prevSwipeGesturesEnabled: Boolean = false
+    private var prevDoubleTapEnabled: Boolean = false
+    private var prevLongPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS
     private val prevActions = mutableMapOf<String, String>()
 
     @Before
@@ -39,6 +44,7 @@ class RuntimeGestureConfigTest {
         prevPointerDwellMode = RuntimeGestureConfig.pointerDwellMode
         prevPointerDwellMs = RuntimeGestureConfig.pointerDwellMs
         prevPauseInLandscape = RuntimeGestureConfig.pauseInLandscape
+        prevPauseOnKeyboard = RuntimeGestureConfig.pauseOnKeyboard
         prevBlockedPackages = RuntimeGestureConfig.blockedPackages
         prevIndependentEdgeRegions = RuntimeGestureConfig.independentEdgeRegions
         prevLeftTriggerStartPercent = RuntimeGestureConfig.leftTriggerStartPercent
@@ -46,15 +52,18 @@ class RuntimeGestureConfigTest {
         prevRightTriggerStartPercent = RuntimeGestureConfig.rightTriggerStartPercent
         prevRightTriggerEndPercent = RuntimeGestureConfig.rightTriggerEndPercent
         prevZoneActionsEnabled = RuntimeGestureConfig.zoneActionsEnabled
+        prevSwipeGesturesEnabled = RuntimeGestureConfig.swipeGesturesEnabled
+        prevDoubleTapEnabled = RuntimeGestureConfig.doubleTapEnabled
+        prevLongPressTimeoutMs = RuntimeGestureConfig.longPressTimeoutMs
         prevActions.clear()
         GestureConfig.edges.forEach { edgeName ->
             val edge = EdgeGestureDetector.Edge.valueOf(edgeName.uppercase())
             GestureConfig.gestures.forEach { gesture ->
                 prevActions[GestureConfig.actionKey(edgeName, gesture)] =
-                    RuntimeGestureConfig.actionFor(edge, gesture)
+                    RuntimeGestureConfig.rawActionFor(edge, gesture)
                 GestureConfig.zones.forEach { zone ->
                     prevActions[GestureConfig.zoneActionKey(edgeName, zone, gesture)] =
-                        withZoneEnabled { RuntimeGestureConfig.actionFor(edge, zone, gesture) }
+                        RuntimeGestureConfig.rawActionFor(edge, zone, gesture)
                 }
             }
         }
@@ -71,8 +80,11 @@ class RuntimeGestureConfigTest {
             when (firstArg<String>()) {
                 GestureConfig.KEY_ENABLED -> prevEnabled
                 GestureConfig.KEY_PAUSE_IN_LANDSCAPE -> prevPauseInLandscape
+                GestureConfig.KEY_PAUSE_ON_KEYBOARD -> prevPauseOnKeyboard
                 GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS -> prevIndependentEdgeRegions
                 GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> prevZoneActionsEnabled
+                GestureConfig.KEY_SWIPE_GESTURES_ENABLED -> prevSwipeGesturesEnabled
+                GestureConfig.KEY_DOUBLE_TAP_ENABLED -> prevDoubleTapEnabled
                 else -> secondArg()
             }
         }
@@ -83,6 +95,7 @@ class RuntimeGestureConfigTest {
                 GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT -> prevNotificationHotspotEndPercent
                 GestureConfig.KEY_POINTER_TOUCH_AREA_DP -> prevPointerTouchAreaDp
                 GestureConfig.KEY_POINTER_DWELL_MS -> prevPointerDwellMs
+                GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS -> prevLongPressTimeoutMs
                 GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT -> prevLeftTriggerStartPercent
                 GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT -> prevLeftTriggerEndPercent
                 GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT -> prevRightTriggerStartPercent
@@ -134,8 +147,11 @@ class RuntimeGestureConfigTest {
             when (firstArg<String>()) {
                 GestureConfig.KEY_ENABLED,
                 GestureConfig.KEY_PAUSE_IN_LANDSCAPE,
+                GestureConfig.KEY_PAUSE_ON_KEYBOARD,
                 GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS,
                 GestureConfig.KEY_ZONE_ACTIONS_ENABLED,
+                GestureConfig.KEY_SWIPE_GESTURES_ENABLED,
+                GestureConfig.KEY_DOUBLE_TAP_ENABLED,
                 -> true
                 else -> secondArg()
             }
@@ -147,6 +163,7 @@ class RuntimeGestureConfigTest {
                 GestureConfig.KEY_NOTIFICATION_HOTSPOT_END_PERCENT -> 150
                 GestureConfig.KEY_POINTER_TOUCH_AREA_DP -> 1
                 GestureConfig.KEY_POINTER_DWELL_MS -> 100
+                GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS -> 9999
                 GestureConfig.KEY_LEFT_TRIGGER_START_PERCENT -> 70
                 GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT -> 20
                 GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT -> -5
@@ -160,6 +177,9 @@ class RuntimeGestureConfigTest {
                 GestureConfig.KEY_POINTER_DWELL_MODE -> "invalid_dwell"
                 GestureConfig.KEY_BLOCKED_PACKAGES -> "com.game.test,android,com.example.edgegesture"
                 GestureConfig.actionKey("left", "swipe_up") -> GestureConfig.ACTION_BACK
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_DOWN) -> GestureConfig.ACTION_HOME
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_IN) -> GestureConfig.ACTION_LAST_APP
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_LONG_PRESS) -> GestureConfig.ACTION_SCREENSHOT
                 GestureConfig.actionKey("right", "swipe_up") -> GestureConfig.ACTION_POWER_MENU
                 GestureConfig.actionKey("right", "double_click") -> GestureConfig.ACTION_ONE_HAND_TAP
                 GestureConfig.zoneActionKey("left", "top", "swipe_up") -> GestureConfig.ACTION_QUICK_SETTINGS
@@ -178,7 +198,21 @@ class RuntimeGestureConfigTest {
         assertEquals(GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE, RuntimeGestureConfig.notificationShadeMode)
         assertEquals(GestureConfig.DEFAULT_POINTER_DWELL_MODE, RuntimeGestureConfig.pointerDwellMode)
         assertEquals(GestureConfig.POINTER_DWELL_MIN_MS, RuntimeGestureConfig.pointerDwellMs)
+        assertEquals(GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS, RuntimeGestureConfig.longPressTimeoutMs)
+        assertEquals(
+            GestureConfig.ACTION_HOME,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_DOWN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_LAST_APP,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_IN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_SCREENSHOT,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_LONG_PRESS),
+        )
         assertTrue(RuntimeGestureConfig.pauseInLandscape)
+        assertTrue(RuntimeGestureConfig.pauseOnKeyboard)
         assertEquals(setOf("com.game.test"), RuntimeGestureConfig.blockedPackages)
         assertEquals(20 to 70, RuntimeGestureConfig.triggerRangeFor(EdgeGestureDetector.Edge.LEFT))
         assertEquals(0 to 100, RuntimeGestureConfig.triggerRangeFor(EdgeGestureDetector.Edge.RIGHT))
@@ -200,5 +234,96 @@ class RuntimeGestureConfigTest {
         )
         assertTrue(RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.LEFT, "swipe_up"))
         assertEquals(false, RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.RIGHT, "swipe_up"))
+    }
+
+    @Test
+    fun featureSwitchesGateSwipeAndDoubleTapWithoutErasingSavedActions() {
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        val actions =
+            mapOf(
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_UP) to GestureConfig.ACTION_BACK,
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_DOWN) to GestureConfig.ACTION_HOME,
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_IN) to GestureConfig.ACTION_LAST_APP,
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_DOUBLE_CLICK) to GestureConfig.ACTION_RECENTS,
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_LONG_PRESS) to GestureConfig.ACTION_SCREENSHOT,
+            )
+        every { prefs.contains(any()) } answers { firstArg<String>() in actions }
+        every { prefs.getBoolean(any(), any()) } answers {
+            when (firstArg<String>()) {
+                GestureConfig.KEY_SWIPE_GESTURES_ENABLED -> false
+                GestureConfig.KEY_DOUBLE_TAP_ENABLED -> false
+                GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> false
+                else -> secondArg()
+            }
+        }
+        every { prefs.getInt(any(), any()) } answers { secondArg() }
+        every { prefs.getString(any(), any()) } answers { actions[firstArg<String>()] ?: secondArg() }
+
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_DOWN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_IN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_DOUBLE_CLICK),
+        )
+        assertEquals(
+            GestureConfig.ACTION_SCREENSHOT,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_LONG_PRESS),
+        )
+
+        RuntimeGestureConfig.swipeGesturesEnabled = true
+        RuntimeGestureConfig.doubleTapEnabled = true
+        assertEquals(
+            GestureConfig.ACTION_BACK,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_HOME,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_DOWN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_LAST_APP,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_IN),
+        )
+        assertEquals(
+            GestureConfig.ACTION_RECENTS,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_DOUBLE_CLICK),
+        )
+    }
+
+    @Test
+    fun allEdgesReportNoActionWhenEveryGestureIsSetToNone() {
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.contains(any()) } returns false
+        every { prefs.getBoolean(any(), any()) } answers {
+            when (firstArg<String>()) {
+                GestureConfig.KEY_ENABLED,
+                GestureConfig.KEY_SWIPE_GESTURES_ENABLED,
+                GestureConfig.KEY_DOUBLE_TAP_ENABLED,
+                -> true
+                GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> false
+                else -> secondArg()
+            }
+        }
+        every { prefs.getInt(any(), any()) } answers { secondArg() }
+        every { prefs.getString(any(), any()) } answers {
+            val key = firstArg<String>()
+            if (key.startsWith("action_")) GestureConfig.ACTION_NONE else secondArg()
+        }
+
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+
+        assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
+        assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
     }
 }

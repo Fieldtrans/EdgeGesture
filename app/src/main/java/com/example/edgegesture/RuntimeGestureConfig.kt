@@ -18,6 +18,8 @@ object RuntimeGestureConfig {
 
     @Volatile var doubleTapTimeoutMs: Int = GestureConfig.DEFAULT_DOUBLE_TAP_TIMEOUT_MS
 
+    @Volatile var longPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS
+
     @Volatile var notificationShadeMode: String = GestureConfig.DEFAULT_NOTIFICATION_SHADE_MODE
 
     @Volatile var notificationTopEdgeDp: Int = GestureConfig.DEFAULT_NOTIFICATION_TOP_EDGE_DP
@@ -78,6 +80,8 @@ object RuntimeGestureConfig {
 
     @Volatile var pauseInLandscape: Boolean = GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE
 
+    @Volatile var pauseOnKeyboard: Boolean = GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD
+
     @Volatile var blockedPackages: Set<String> = emptySet()
 
     @Volatile var independentEdgeRegions: Boolean = GestureConfig.DEFAULT_INDEPENDENT_EDGE_REGIONS
@@ -91,6 +95,12 @@ object RuntimeGestureConfig {
     @Volatile var rightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
 
     @Volatile var zoneActionsEnabled: Boolean = GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED
+
+    @Volatile var swipeGesturesEnabled: Boolean = GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED
+
+    @Volatile var doubleTapEnabled: Boolean = GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED
+
+    @Volatile var verboseLogging: Boolean = GestureConfig.DEFAULT_VERBOSE_LOGGING
 
     @Volatile var hapticFeedbackEnabled: Boolean = GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED
     private val actionByKey =
@@ -126,8 +136,16 @@ object RuntimeGestureConfig {
         return minOf(start, end) to maxOf(start, end)
     }
 
+    private fun isGestureFeatureEnabled(gesture: String): Boolean {
+        return when {
+            GestureConfig.isSwipeGesture(gesture) -> swipeGesturesEnabled
+            gesture == GestureConfig.GESTURE_DOUBLE_CLICK -> doubleTapEnabled
+            else -> true
+        }
+    }
+
     @Synchronized
-    fun actionFor(
+    internal fun rawActionFor(
         edge: EdgeGestureDetector.Edge,
         gesture: String,
     ): String {
@@ -136,17 +154,36 @@ object RuntimeGestureConfig {
     }
 
     @Synchronized
+    internal fun rawActionFor(
+        edge: EdgeGestureDetector.Edge,
+        zone: String,
+        gesture: String,
+    ): String {
+        val normalizedZone = zone.takeIf { it in GestureConfig.zones } ?: return rawActionFor(edge, gesture)
+        val zoneKey = GestureConfig.zoneActionKey(edge.name.lowercase(), normalizedZone, gesture)
+        return actionByKey[zoneKey] ?: rawActionFor(edge, gesture)
+    }
+
+    @Synchronized
+    fun actionFor(
+        edge: EdgeGestureDetector.Edge,
+        gesture: String,
+    ): String {
+        if (!isGestureFeatureEnabled(gesture)) return GestureConfig.ACTION_NONE
+        return rawActionFor(edge, gesture)
+    }
+
+    @Synchronized
     fun actionFor(
         edge: EdgeGestureDetector.Edge,
         zone: String,
         gesture: String,
     ): String {
+        if (!isGestureFeatureEnabled(gesture)) return GestureConfig.ACTION_NONE
         if (!zoneActionsEnabled) {
-            return actionFor(edge, gesture)
+            return rawActionFor(edge, gesture)
         }
-        val normalizedZone = zone.takeIf { it in GestureConfig.zones } ?: return actionFor(edge, gesture)
-        val zoneKey = GestureConfig.zoneActionKey(edge.name.lowercase(), normalizedZone, gesture)
-        return actionByKey[zoneKey] ?: actionFor(edge, gesture)
+        return rawActionFor(edge, zone, gesture)
     }
 
     @Synchronized
@@ -163,6 +200,13 @@ object RuntimeGestureConfig {
     }
 
     @Synchronized
+    fun hasAnyActionForEdge(edge: EdgeGestureDetector.Edge): Boolean {
+        return GestureConfig.gestures.any { gesture ->
+            hasAnyActionFor(edge, gesture)
+        }
+    }
+
+    @Synchronized
     fun updateFromIntent(intent: Intent) {
         enabled = intent.getBooleanExtra(GestureConfig.KEY_ENABLED, enabled)
         edgeWidthDp = intent.getIntExtra(GestureConfig.KEY_EDGE_WIDTH_DP, edgeWidthDp)
@@ -171,6 +215,9 @@ object RuntimeGestureConfig {
         triggerRegionEndPercent = intent.getIntExtra(GestureConfig.KEY_TRIGGER_REGION_END_PERCENT, triggerRegionEndPercent)
         swipeAngleDegrees = intent.getIntExtra(GestureConfig.KEY_SWIPE_ANGLE_DEGREES, swipeAngleDegrees)
         doubleTapTimeoutMs = intent.getIntExtra(GestureConfig.KEY_DOUBLE_TAP_TIMEOUT_MS, doubleTapTimeoutMs)
+        longPressTimeoutMs =
+            intent.getIntExtra(GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS, longPressTimeoutMs)
+                .coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS)
         notificationShadeMode =
             GestureConfig.sanitizeNotificationShadeMode(
                 intent.getStringExtra(GestureConfig.KEY_NOTIFICATION_SHADE_MODE) ?: notificationShadeMode,
@@ -221,6 +268,7 @@ object RuntimeGestureConfig {
             intent.getIntExtra(GestureConfig.KEY_POINTER_DWELL_MS, pointerDwellMs)
                 .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
         pauseInLandscape = intent.getBooleanExtra(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
+        pauseOnKeyboard = intent.getBooleanExtra(GestureConfig.KEY_PAUSE_ON_KEYBOARD, pauseOnKeyboard)
         if (intent.hasExtra(GestureConfig.KEY_BLOCKED_PACKAGES)) {
             blockedPackages = SceneGuard.parseBlockedPackages(intent.getStringExtra(GestureConfig.KEY_BLOCKED_PACKAGES))
         }
@@ -239,6 +287,9 @@ object RuntimeGestureConfig {
         rightTriggerStartPercent = minOf(rawRightStart, rawRightEnd)
         rightTriggerEndPercent = maxOf(rawRightStart, rawRightEnd)
         zoneActionsEnabled = intent.getBooleanExtra(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, zoneActionsEnabled)
+        swipeGesturesEnabled = intent.getBooleanExtra(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, swipeGesturesEnabled)
+        doubleTapEnabled = intent.getBooleanExtra(GestureConfig.KEY_DOUBLE_TAP_ENABLED, doubleTapEnabled)
+        verboseLogging = intent.getBooleanExtra(GestureConfig.KEY_VERBOSE_LOGGING, verboseLogging)
         hapticFeedbackEnabled = intent.getBooleanExtra(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->
@@ -272,6 +323,9 @@ object RuntimeGestureConfig {
         triggerRegionEndPercent = prefs.getInt(GestureConfig.KEY_TRIGGER_REGION_END_PERCENT, triggerRegionEndPercent)
         swipeAngleDegrees = prefs.getInt(GestureConfig.KEY_SWIPE_ANGLE_DEGREES, swipeAngleDegrees)
         doubleTapTimeoutMs = prefs.getInt(GestureConfig.KEY_DOUBLE_TAP_TIMEOUT_MS, doubleTapTimeoutMs)
+        longPressTimeoutMs =
+            prefs.getInt(GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS, longPressTimeoutMs)
+                .coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS)
         notificationShadeMode =
             GestureConfig.sanitizeNotificationShadeMode(
                 prefs.getString(GestureConfig.KEY_NOTIFICATION_SHADE_MODE, notificationShadeMode),
@@ -322,6 +376,7 @@ object RuntimeGestureConfig {
             prefs.getInt(GestureConfig.KEY_POINTER_DWELL_MS, pointerDwellMs)
                 .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
         pauseInLandscape = prefs.getBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
+        pauseOnKeyboard = prefs.getBoolean(GestureConfig.KEY_PAUSE_ON_KEYBOARD, pauseOnKeyboard)
         if (prefs.contains(GestureConfig.KEY_BLOCKED_PACKAGES)) {
             blockedPackages = SceneGuard.parseBlockedPackages(prefs.getString(GestureConfig.KEY_BLOCKED_PACKAGES, ""))
         }
@@ -340,6 +395,19 @@ object RuntimeGestureConfig {
         rightTriggerStartPercent = minOf(rawRightStart, rawRightEnd)
         rightTriggerEndPercent = maxOf(rawRightStart, rawRightEnd)
         zoneActionsEnabled = prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, zoneActionsEnabled)
+        swipeGesturesEnabled =
+            if (prefs.contains(GestureConfig.KEY_ENABLED)) {
+                GestureConfig.resolveSwipeGesturesEnabled(prefs)
+            } else {
+                prefs.getBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, swipeGesturesEnabled)
+            }
+        doubleTapEnabled =
+            if (prefs.contains(GestureConfig.KEY_ENABLED)) {
+                GestureConfig.resolveDoubleTapEnabled(prefs)
+            } else {
+                prefs.getBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, doubleTapEnabled)
+            }
+        verboseLogging = prefs.getBoolean(GestureConfig.KEY_VERBOSE_LOGGING, verboseLogging)
         hapticFeedbackEnabled = prefs.getBoolean(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->

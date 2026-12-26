@@ -2,6 +2,7 @@ package com.example.edgegesture
 
 import android.content.Context
 import android.os.Build
+import com.example.edgegesture.logging.AppLogger
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -26,6 +27,7 @@ object CrashReporter {
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
                 saveCrashLog(appContext, thread, throwable)
+                AppLogger.recordCrash(appContext, throwable, thread.name)
             } catch (_: Throwable) {
                 // Don't crash the crash handler
             }

@@ -96,4 +96,63 @@ class EdgeGestureDetectorDoubleTapTest {
             ),
         )
     }
+
+    @Test
+    fun interTapGapMatchesWhenSecondTapHoldExceedsTotalTimeout() {
+        val tap1UpTime = 1_000L
+        val tap2DownTime = 1_180L
+        val tap2UpTime = 1_270L
+        val timeoutMs = 220L
+
+        // True inter-tap gap (Tap 2 DOWN - Tap 1 UP = 180ms) matches timeout even though Tap 2 UP - Tap 1 UP = 270ms.
+        assertTrue(
+            EdgeGestureDetector.isDoubleTapMatch(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = tap2DownTime - tap1UpTime,
+                timeoutMs = timeoutMs,
+                dx = 8f,
+                dy = 12f,
+                slopPx = 192f,
+                sinceLastTriggerMs = Long.MAX_VALUE,
+            ),
+        )
+        assertFalse(
+            EdgeGestureDetector.isDoubleTapMatch(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = tap2UpTime - tap1UpTime,
+                timeoutMs = timeoutMs,
+                dx = 8f,
+                dy = 12f,
+                slopPx = 192f,
+                sinceLastTriggerMs = Long.MAX_VALUE,
+            ),
+        )
+    }
+
+    @Test
+    fun pendingDoubleTapStaysValidDuringSecondTapHoldPastTimeout() {
+        val tap1UpTime = 1_000L
+        val tap2DownTime = 1_150L
+        val moveTime = 1_265L
+        val timeoutMs = 220L
+
+        assertTrue(
+            EdgeGestureDetector.isPendingDoubleTapValid(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = tap2DownTime - tap1UpTime,
+                timeoutMs = timeoutMs,
+            ),
+        )
+        assertFalse(
+            EdgeGestureDetector.isPendingDoubleTapValid(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = moveTime - tap1UpTime,
+                timeoutMs = timeoutMs,
+            ),
+        )
+    }
 }

@@ -1,6 +1,7 @@
 package com.example.edgegesture
 
 import android.content.res.Configuration
+import android.os.IBinder
 import android.view.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,11 +70,79 @@ class SceneGuardTest {
     @Test
     fun gestureConfig_allActionKeysIncludesBaseAndZoneKeys() {
         val keys = GestureConfig.allActionKeys()
-        // 2 edges * 2 gestures = 4 base keys; 2 edges * 3 zones * 2 gestures = 12 zone keys
-        assertEquals(16, keys.size)
+        // 2 edges * 5 gestures = 10 base keys; 2 edges * 3 zones * 5 gestures = 30 zone keys
+        assertEquals(40, keys.size)
         assertTrue("action_left_swipe_up" in keys)
+        assertTrue("action_left_swipe_down" in keys)
+        assertTrue("action_left_swipe_in" in keys)
         assertTrue("action_right_double_click" in keys)
+        assertTrue("action_right_long_press" in keys)
         assertTrue("action_left_top_swipe_up" in keys)
         assertTrue("action_right_bottom_double_click" in keys)
+        assertTrue("action_left_mid_swipe_in" in keys)
+        assertTrue("action_right_top_long_press" in keys)
+    }
+
+    @Test
+    fun imeWindowVisVisible_checksVisibleFlagBit() {
+        assertFalse(SceneGuard.isImeWindowVisVisible(0))
+        assertFalse(SceneGuard.isImeWindowVisVisible(0x1))
+        assertTrue(SceneGuard.isImeWindowVisVisible(0x2))
+        assertTrue(SceneGuard.isImeWindowVisVisible(0x3))
+    }
+
+    @Test
+    fun extractImeVisFromArgs_supportsAndroid8Through17Signatures() {
+        val binder = io.mockk.mockk<IBinder>()
+
+        // Android 8-9: (IBinder token, int vis, int backDisposition, boolean showImeSwitcher)
+        val api27 =
+            SceneGuard.extractImeVisFromArgs(
+                arrayOf(
+                    IBinder::class.java,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ),
+                arrayOf(binder, 0x3, 0, true),
+            )
+        assertEquals(0 to 0x3, api27)
+
+        // Android 10-13: (int displayId, IBinder token, int vis, int backDisposition, boolean showImeSwitcher)
+        val api30 =
+            SceneGuard.extractImeVisFromArgs(
+                arrayOf(
+                    Int::class.javaPrimitiveType!!,
+                    IBinder::class.java,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ),
+                arrayOf(0, binder, 0x2, 0, false),
+            )
+        assertEquals(0 to 0x2, api30)
+
+        // Android 14-17: (int displayId, int vis, int backDisposition, boolean showImeSwitcher)
+        val api37 =
+            SceneGuard.extractImeVisFromArgs(
+                arrayOf(
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Int::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                ),
+                arrayOf(2, 0x2, 0, true),
+            )
+        assertEquals(2 to 0x2, api37)
+    }
+
+    @Test
+    fun updateAccessibilityKeyboardVisible_returnsTrueOnlyOnStateChange() {
+        SceneGuard.resetKeyboardStateForTests()
+        assertFalse(SceneGuard.updateAccessibilityKeyboardVisible(false))
+        assertTrue(SceneGuard.updateAccessibilityKeyboardVisible(true))
+        assertFalse(SceneGuard.updateAccessibilityKeyboardVisible(true))
+        assertTrue(SceneGuard.updateAccessibilityKeyboardVisible(false))
+        SceneGuard.resetKeyboardStateForTests()
     }
 }

@@ -25,6 +25,7 @@ class PointerDwellMachine(
         data class LongPressArmed(
             val anchorX: Float,
             val anchorY: Float,
+            val armedAtMs: Long = 0L,
         ) : State()
 
         data class DragArmed(
@@ -32,6 +33,7 @@ class PointerDwellMachine(
             val startY: Float,
             val endX: Float,
             val endY: Float,
+            val holdBeforeDragMs: Long = 0L,
         ) : State()
     }
 
@@ -53,6 +55,7 @@ class PointerDwellMachine(
             val endX: Float,
             val endY: Float,
             val durationMs: Long = DEFAULT_DRAG_DURATION_MS,
+            val holdBeforeDragMs: Long = 0L,
         ) : ReleaseAction()
     }
 
@@ -104,7 +107,12 @@ class PointerDwellMachine(
                     } else {
                         val elapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L)
                         if (elapsedMs >= effectiveDwellMs) {
-                            val armed = State.LongPressArmed(anchorX = current.anchorX, anchorY = current.anchorY)
+                            val armed =
+                                State.LongPressArmed(
+                                    anchorX = current.anchorX,
+                                    anchorY = current.anchorY,
+                                    armedAtMs = nowMs,
+                                )
                             state = armed
                             StepResult(
                                 state = armed,
@@ -131,12 +139,14 @@ class PointerDwellMachine(
                         }
                     } else {
                         if (distance >= dragThresholdPx) {
+                            val holdBeforeDragMs = (nowMs - current.armedAtMs).coerceAtLeast(0L)
                             val drag =
                                 State.DragArmed(
                                     startX = current.anchorX,
                                     startY = current.anchorY,
                                     endX = x,
                                     endY = y,
+                                    holdBeforeDragMs = holdBeforeDragMs,
                                 )
                             state = drag
                             StepResult(
@@ -200,29 +210,69 @@ class PointerDwellMachine(
                     endX = x,
                     endY = y,
                     durationMs = DEFAULT_DRAG_DURATION_MS,
+                    holdBeforeDragMs = current.holdBeforeDragMs,
                 )
         }
     }
 
     companion object {
-        const val DEFAULT_JITTER_SLOP_DP = 7f
-        const val DEFAULT_CANCEL_ARMED_SLOP_DP = 12f
-        const val DEFAULT_DRAG_THRESHOLD_DP = 14f
+        const val DEFAULT_JITTER_SLOP_DP = 11f
+        const val DEFAULT_CANCEL_ARMED_SLOP_DP = 15f
+        const val DEFAULT_DRAG_THRESHOLD_DP = 16f
+        const val MAX_GAIN_SCALED_JITTER_SLOP_DP = 26f
+        const val SMOOTHING_FAST_STEP_DP = 14f
         const val DEFAULT_LONG_PRESS_DURATION_MS = 580L
         const val DEFAULT_DRAG_DURATION_MS = 260L
+        const val LONG_PRESS_BEFORE_DRAG_THRESHOLD_MS = 260L
+        const val DRAG_SETTLE_HOLD_MS = 45L
         const val TICK_INTERVAL_MS = 16L
         const val MIN_VISIBLE_CHARGE_PROGRESS = 0.08f
+
+        fun computeGainScaledThresholdsDp(gainScale: Float): Triple<Float, Float, Float> {
+            val effectiveGain = gainScale.coerceIn(1f, 3.5f)
+            val jitterDp =
+                (DEFAULT_JITTER_SLOP_DP * (1f + (effectiveGain - 1f) * 0.55f))
+                    .coerceIn(DEFAULT_JITTER_SLOP_DP, MAX_GAIN_SCALED_JITTER_SLOP_DP)
+            val cancelArmedDp = maxOf(DEFAULT_CANCEL_ARMED_SLOP_DP, jitterDp + 4f)
+            val dragDp = maxOf(DEFAULT_DRAG_THRESHOLD_DP, jitterDp + 5f)
+            return Triple(jitterDp, cancelArmedDp, dragDp)
+        }
+
+        fun computeSmoothingAlpha(
+            stepDistanceDp: Float,
+            smoothingPercent: Int,
+        ): Float {
+            val s = smoothingPercent.coerceIn(0, 90) / 100f
+            if (s <= 0.01f) return 1f
+            val minAlpha = (0.55f - s * 0.45f).coerceIn(0.14f, 0.55f)
+            val speedT = (stepDistanceDp.coerceAtLeast(0f) / SMOOTHING_FAST_STEP_DP).coerceIn(0f, 1f)
+            return (minAlpha + (1f - minAlpha) * speedT).coerceIn(minAlpha, 1f)
+        }
+
+        fun computeAdaptiveDragDurationMs(
+            startX: Float,
+            startY: Float,
+            endX: Float,
+            endY: Float,
+            density: Float,
+        ): Long {
+            val safeDensity = density.coerceAtLeast(1f)
+            val distDp = hypot(endX - startX, endY - startY) / safeDensity
+            return (180L + (distDp * 0.55f).toLong()).coerceIn(200L, 480L)
+        }
 
         fun fromDensity(
             density: Float,
             dwellDurationMs: Long = GestureConfig.DEFAULT_POINTER_DWELL_MS.toLong(),
             mode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE,
+            gainScale: Float = 1f,
         ): PointerDwellMachine {
             val safeDensity = density.coerceAtLeast(1f)
+            val (jitterDp, cancelArmedDp, dragDp) = computeGainScaledThresholdsDp(gainScale)
             return PointerDwellMachine(
-                jitterSlopPx = DEFAULT_JITTER_SLOP_DP * safeDensity,
-                cancelArmedSlopPx = DEFAULT_CANCEL_ARMED_SLOP_DP * safeDensity,
-                dragThresholdPx = DEFAULT_DRAG_THRESHOLD_DP * safeDensity,
+                jitterSlopPx = jitterDp * safeDensity,
+                cancelArmedSlopPx = cancelArmedDp * safeDensity,
+                dragThresholdPx = dragDp * safeDensity,
                 dwellDurationMs = dwellDurationMs,
                 mode = mode,
             )

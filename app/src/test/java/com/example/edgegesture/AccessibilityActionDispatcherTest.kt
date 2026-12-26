@@ -47,7 +47,7 @@ class AccessibilityActionDispatcherTest {
 
         for ((action, expectedGlobalAction) in cases) {
             every {
-                RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, "double_click")
+                RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, "mid", "double_click")
             } returns action
             AccessibilityActionDispatcher.perform(
                 service = service,
@@ -67,7 +67,7 @@ class AccessibilityActionDispatcherTest {
     fun perform_ignoresGestureWhenDeviceCannotRunGestures() {
         every { DeviceState.canRunGestures(any()) } returns false
         every {
-            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, "double_click")
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, "mid", "double_click")
         } returns GestureConfig.ACTION_BACK
 
         AccessibilityActionDispatcher.perform(

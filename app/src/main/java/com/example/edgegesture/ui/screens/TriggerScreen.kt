@@ -110,7 +110,7 @@ fun TriggerPage(
                     )
                     SettingsDivider()
                     SettingSlider(
-                        title = t("上划触发距离", "Swipe-Up Distance"),
+                        title = t("滑动触发距离", "Swipe Distance"),
                         valueText = "${settings.swipeDistanceDp}dp",
                         description = t("距离越大，越不容易误触。", "A longer distance reduces accidental triggers."),
                         value = settings.swipeDistanceDp,

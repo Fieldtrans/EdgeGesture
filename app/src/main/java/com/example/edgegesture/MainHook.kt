@@ -13,6 +13,7 @@ import android.view.InputEvent
 import android.view.MotionEvent
 import com.example.edgegesture.automation.AutomationEngine
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.logging.AppLogger
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XC_MethodReplacement
@@ -21,13 +22,14 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class MainHook : IXposedHookLoadPackage {
     companion object {
         private const val TAG = "EdgeGesture"
         private const val MAX_HELD_TOUCH_EVENTS = 32
-        private const val GESTURE_SWIPE_UP = "swipe_up"
+        private val PROVIDER_RETRY_DELAYS_MS = longArrayOf(2_000L, 3_000L, 5_000L, 8_000L, 10_000L, 15_000L, 20_000L)
     }
 
     private val configHandler by lazy {
@@ -57,8 +59,19 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var systemContext: Context? = null
     private val inputLock = Any()
     private val heldTouchEvents = ArrayDeque<MotionEvent>()
+    private val physicalTouchActive = AtomicBoolean(false)
+    private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = false)
 
-    private val detector =
+    @Volatile private var pendingLongPressRunnable: Runnable? = null
+
+    private fun cancelScheduledLongPress() {
+        longPressIndicator.cancel()
+        val pending = pendingLongPressRunnable ?: return
+        pendingLongPressRunnable = null
+        mainHandler.removeCallbacks(pending)
+    }
+
+    private val detector: EdgeGestureDetector =
         EdgeGestureDetector(
             object : EdgeGestureDetector.Callbacks {
                 override fun onGesture(
@@ -98,6 +111,59 @@ class MainHook : IXposedHookLoadPackage {
                         }
                     }
                 }
+
+                override fun onScheduleLongPress(
+                    edge: EdgeGestureDetector.Edge,
+                    x: Float,
+                    y: Float,
+                    delayMs: Long,
+                    sessionId: Long,
+                ) {
+                    cancelScheduledLongPress()
+                    systemContext?.let { ctx ->
+                        longPressIndicator.startCharging(ctx, edge, x, y, delayMs)
+                    }
+                    val runnable =
+                        Runnable {
+                            pendingLongPressRunnable = null
+                            val ctx = systemContext ?: return@Runnable
+                            val triggered =
+                                synchronized(inputLock) {
+                                    detector.triggerLongPress(ctx, sessionId)
+                                } ?: return@Runnable
+                            recycleHeldTouchEvents()
+                            val action =
+                                RuntimeGestureConfig.actionFor(
+                                    triggered.edge,
+                                    triggered.zone,
+                                    triggered.gesture,
+                                )
+                            if (action == GestureConfig.ACTION_SCREENSHOT || action == GestureConfig.ACTION_LOCK_SCREEN) {
+                                longPressIndicator.dismissImmediate()
+                            } else {
+                                longPressIndicator.complete()
+                            }
+                            GestureActionDispatcher.perform(
+                                context = ctx,
+                                edge = triggered.edge,
+                                zone = triggered.zone,
+                                gesture = triggered.gesture,
+                                startX = triggered.startX,
+                                startY = triggered.startY,
+                                x = triggered.x,
+                                y = triggered.y,
+                            )
+                            if (action == GestureConfig.ACTION_ONE_HAND_TAP && !physicalTouchActive.get()) {
+                                OneHandPointer.cancel()
+                            }
+                        }
+                    pendingLongPressRunnable = runnable
+                    mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+                }
+
+                override fun onCancelLongPress() {
+                    cancelScheduledLongPress()
+                }
             },
         )
 
@@ -109,9 +175,40 @@ class MainHook : IXposedHookLoadPackage {
         }
 
         if (lpparam.packageName == "android") {
-            XposedBridge.log("$TAG: loaded")
+            AppLogger.initHook()
+            AppLogger.i("Hook", "loaded in system_server")
             hookInputManager(lpparam.classLoader)
+            hookSystemImeVisibility(lpparam.classLoader)
         }
+    }
+
+    private fun hookSystemImeVisibility(classLoader: ClassLoader) {
+        val hook =
+            object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val method = param.method as? Method ?: return
+                    val args = param.args ?: return
+                    val (displayId, vis) = SceneGuard.extractImeVisFromArgs(method.parameterTypes, args) ?: return
+                    if (displayId == 0) {
+                        SceneGuard.updateSystemImeWindowStatus(vis)
+                    }
+                }
+            }
+        val sbmsHooked =
+            runCatching {
+                val sbms = XposedHelpers.findClass("com.android.server.statusbar.StatusBarManagerService", classLoader)
+                XposedBridge.hookAllMethods(sbms, "setImeWindowStatus", hook).size
+            }.getOrDefault(0)
+        if (sbmsHooked > 0) {
+            AppLogger.i("Hook", "hooked StatusBarManagerService.setImeWindowStatus ($sbmsHooked)")
+            return
+        }
+        val immsHooked =
+            runCatching {
+                val imms = XposedHelpers.findClass("com.android.server.inputmethod.InputMethodManagerService", classLoader)
+                XposedBridge.hookAllMethods(imms, "setImeWindowStatus", hook).size
+            }.getOrDefault(0)
+        AppLogger.i("Hook", "hooked InputMethodManagerService.setImeWindowStatus ($immsHooked)")
     }
 
     private fun hookModuleHealth(classLoader: ClassLoader) {
@@ -143,7 +240,7 @@ class MainHook : IXposedHookLoadPackage {
             hookSetInputFilter(ims, classLoader)
             hookInputManagerStart(ims, classLoader)
         } catch (t: Throwable) {
-            XposedBridge.log("$TAG: hookInputManager failed: ${t.message}")
+            AppLogger.e("Hook", "hookInputManager failed: ${t.message}", t)
         }
     }
 
@@ -167,7 +264,7 @@ class MainHook : IXposedHookLoadPackage {
                             installedFilter = wrapper
                             inputFilterRegistered = true
                             param.args[0] = wrapper
-                            XposedBridge.log("$TAG: wrapped external input filter (hasDelegate=${incoming != null})")
+                            AppLogger.i("Hook", "wrapped external input filter (hasDelegate=${incoming != null})")
                             systemContext?.let { ctx ->
                                 markRuntimeStatus(ctx, "setInputFilter wrapped")
                             }
@@ -188,9 +285,9 @@ class MainHook : IXposedHookLoadPackage {
                 },
             )
 
-            XposedBridge.log("$TAG: hooked setInputFilter")
+            AppLogger.i("Hook", "hooked setInputFilter")
         } catch (t: Throwable) {
-            XposedBridge.log("$TAG: setInputFilter hook failed: ${t.message}")
+            AppLogger.e("Hook", "setInputFilter hook failed: ${t.message}", t)
         }
     }
 
@@ -209,6 +306,7 @@ class MainHook : IXposedHookLoadPackage {
 
                         val context = XposedHelpers.getObjectField(param.thisObject, "mContext") as Context
                         systemContext = context
+                        AppLogger.attachHookContext(context, configHandler)
                         automation =
                             AutomationEngine(context) {
                                 registerInputFilter(param.thisObject, classLoader)
@@ -224,9 +322,9 @@ class MainHook : IXposedHookLoadPackage {
                 },
             )
 
-            XposedBridge.log("$TAG: hooked InputManagerService.start")
+            AppLogger.i("Hook", "hooked InputManagerService.start")
         } catch (t: Throwable) {
-            XposedBridge.log("$TAG: start hook failed: ${t.message}")
+            AppLogger.e("Hook", "start hook failed: ${t.message}", t)
         }
     }
 
@@ -291,7 +389,7 @@ class MainHook : IXposedHookLoadPackage {
                         inputFilterRegistered = false
                         automation?.onInputUnavailable()
                         resetInputState()
-                        XposedBridge.log("$TAG: input filter uninstalled")
+                        AppLogger.w("Hook", "input filter uninstalled")
                         systemContext?.let { ctx ->
                             configHandler.post {
                                 DebugLog.clearStatus(ctx, GestureConfig.KEY_STATUS_STARTED_AT, "input filter uninstalled")
@@ -350,9 +448,9 @@ class MainHook : IXposedHookLoadPackage {
             } finally {
                 settingOwnFilter = false
             }
-            XposedBridge.log("$TAG: input filter registered (hasDelegate=${externalFilter != null})")
+            AppLogger.i("Hook", "input filter registered (hasDelegate=${externalFilter != null})")
         } catch (t: Throwable) {
-            XposedBridge.log("$TAG: input filter failed: ${t.message}")
+            AppLogger.e("Hook", "input filter failed: ${t.message}", t)
         } finally {
             registeringInputFilter = false
         }
@@ -479,11 +577,17 @@ class MainHook : IXposedHookLoadPackage {
             return EdgeGestureDetector.Decision.FORWARD
         }
 
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            // A new physical stream must never inherit an old pointer/claimed gesture.
-            OneHandPointer.onPhysicalDown()
-            OneHandPointer.cancel()
-            recycleHeldTouchEvents()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                physicalTouchActive.set(true)
+                // A new physical stream must never inherit an old pointer/claimed gesture.
+                OneHandPointer.onPhysicalDown()
+                OneHandPointer.cancel()
+                recycleHeldTouchEvents()
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL,
+            -> physicalTouchActive.set(false)
         }
         val context = systemContext ?: return EdgeGestureDetector.Decision.FORWARD
         val isDown = event.actionMasked == MotionEvent.ACTION_DOWN
@@ -567,6 +671,7 @@ class MainHook : IXposedHookLoadPackage {
                         "android.intent.action.USER_SWITCHED",
                         -> {
                             automation?.onScreenOff()
+                            SceneGuard.resetSystemImeVisible()
                             resetInputState()
                             DebugLog.info("input state reset by ${intent.action}")
                         }
@@ -632,6 +737,8 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun resetInputState() {
+        physicalTouchActive.set(false)
+        cancelScheduledLongPress()
         OneHandPointer.cancel()
         synchronized(inputLock) { detector.reset() }
         recycleHeldTouchEvents()
@@ -669,13 +776,21 @@ class MainHook : IXposedHookLoadPackage {
                 applyRuntimeConfig(context)
                 automation?.connect()
                 markRuntimeStatus(context, reason)
-                DebugLog.info("runtime refreshed by $reason enabled=${RuntimeGestureConfig.enabled}")
+                AppLogger.i(
+                    "Config",
+                    "runtime refreshed by $reason " +
+                        "enabled=${RuntimeGestureConfig.enabled} " +
+                        "swipe=${RuntimeGestureConfig.swipeGesturesEnabled} " +
+                        "doubleTap=${RuntimeGestureConfig.doubleTapEnabled} " +
+                        "verbose=${RuntimeGestureConfig.verboseLogging}",
+                )
             }
         } catch (t: Throwable) {
             // Keep the last valid configuration; an unavailable provider is not an empty config.
-            XposedBridge.log("$TAG: config read deferred: ${t.message}")
-            if (attempt < 5) {
-                configHandler.postDelayed({ readSavedConfig(context, reason, generation, attempt + 1) }, 5_000L)
+            AppLogger.w("Config", "config read deferred (attempt=$attempt): ${t.message}")
+            if (attempt < PROVIDER_RETRY_DELAYS_MS.size) {
+                val delayMs = PROVIDER_RETRY_DELAYS_MS[attempt]
+                configHandler.postDelayed({ readSavedConfig(context, reason, generation, attempt + 1) }, delayMs)
             }
         }
     }
@@ -703,8 +818,11 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun runtimeSummary(): String {
-        return "input filter enabled; leftUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GESTURE_SWIPE_UP)} " +
-            "rightUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, GESTURE_SWIPE_UP)} " +
+        return "input filter enabled; " +
+            "leftUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_UP)} " +
+            "rightUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_SWIPE_UP)} " +
+            "swipe=${RuntimeGestureConfig.swipeGesturesEnabled} " +
+            "doubleTap=${RuntimeGestureConfig.doubleTapEnabled} " +
             "edge=${RuntimeGestureConfig.edgeWidthDp} distance=${RuntimeGestureConfig.swipeDistanceDp} " +
             "angle=${RuntimeGestureConfig.swipeAngleDegrees} style=${RuntimeGestureConfig.pointerControlStyle}"
     }

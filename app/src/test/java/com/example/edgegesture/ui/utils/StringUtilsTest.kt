@@ -21,7 +21,10 @@ class StringUtilsTest {
         assertEquals("custom_edge", edgeLabel("custom_edge"))
 
         assertEquals("双击", gestureLabel("double_click"))
+        assertEquals("长按", gestureLabel("long_press"))
         assertEquals("上划", gestureLabel("swipe_up"))
+        assertEquals("下划", gestureLabel("swipe_down"))
+        assertEquals("内划", gestureLabel("swipe_in"))
         assertEquals("custom_gesture", gestureLabel("custom_gesture"))
 
         assertEquals("无动作", actionLabel(GestureConfig.ACTION_NONE))
@@ -60,7 +63,10 @@ class StringUtilsTest {
         assertEquals("Left Edge", edgeLabel("left"))
         assertEquals("Right Edge", edgeLabel("right"))
         assertEquals("Double Tap", gestureLabel("double_click"))
+        assertEquals("Long Press", gestureLabel("long_press"))
         assertEquals("Swipe Up", gestureLabel("swipe_up"))
+        assertEquals("Swipe Down", gestureLabel("swipe_down"))
+        assertEquals("Swipe Inward", gestureLabel("swipe_in"))
         assertEquals("No Action", actionLabel(GestureConfig.ACTION_NONE))
         assertEquals("One-Hand Tap", actionLabel(GestureConfig.ACTION_ONE_HAND_TAP))
         assertEquals("Back", actionLabel(GestureConfig.ACTION_BACK))
@@ -87,6 +93,9 @@ class StringUtilsTest {
     @Test
     fun actionValuesForGesture_matchesConfigContract() {
         assertEquals(GestureConfig.actionValues, actionValuesForGesture("swipe_up"))
+        assertEquals(GestureConfig.actionValues, actionValuesForGesture("swipe_down"))
+        assertEquals(GestureConfig.actionValues, actionValuesForGesture("swipe_in"))
+        assertEquals(GestureConfig.actionValues, actionValuesForGesture("long_press"))
         assertEquals(
             GestureConfig.actionValues.filter { it != GestureConfig.ACTION_ONE_HAND_TAP },
             actionValuesForGesture("double_click"),

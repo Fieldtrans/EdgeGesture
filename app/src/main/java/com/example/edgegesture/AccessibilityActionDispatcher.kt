@@ -181,7 +181,22 @@ object AccessibilityActionDispatcher {
                     "accessibility one-hand tap deferred to pointer layer",
                 )
 
-            else -> DebugLog.info("accessibility no action mapped")
+            else -> {
+                DebugLog.info("accessibility no action mapped")
+                return
+            }
+        }
+        val showPulse =
+            action != GestureConfig.ACTION_NONE &&
+                action != GestureConfig.ACTION_ONE_HAND_TAP &&
+                action != GestureConfig.ACTION_SCREENSHOT &&
+                action != GestureConfig.ACTION_LOCK_SCREEN
+        if (showPulse) {
+            if (gesture == GestureConfig.GESTURE_DOUBLE_CLICK) {
+                EdgeFeedbackOverlay.showDoubleTapPulse(service, edge, x, y, useAccessibilityLayer = true)
+            } else if (gesture != GestureConfig.GESTURE_LONG_PRESS) {
+                EdgeFeedbackOverlay.showEdgeActionPulse(service, edge, x, y, useAccessibilityLayer = true)
+            }
         }
     }
 
@@ -265,7 +280,7 @@ object AccessibilityActionDispatcher {
 
     private const val APP_PACKAGE = "com.example.edgegesture"
     private const val AUTOMATION_ACTIVITY = "com.example.edgegesture.automation.AutomationActivity"
-    private const val LAST_APP_SECOND_PULSE_DELAY_MS = 140L
+    private const val LAST_APP_SECOND_PULSE_DELAY_MS = 185L
     private const val RECENTS_COOLDOWN_MS = 350L
     private const val TAP_DURATION_MS = 45L
     private const val TAP_MOVE_EPSILON_PX = 0.1f

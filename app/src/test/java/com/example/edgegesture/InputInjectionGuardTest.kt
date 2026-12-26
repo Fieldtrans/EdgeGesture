@@ -27,4 +27,20 @@ class InputInjectionGuardTest {
         every { injected.downTime } returns 201L
         assertFalse(InputInjectionGuard.isInjected(injected))
     }
+
+    @Test
+    fun `virtual deviceId zero bypasses only when registered`() {
+        InputInjectionGuard.registerTap(300L)
+        val virtual = mockk<MotionEvent>()
+        every { virtual.deviceId } returns 0
+        every { virtual.downTime } returns 300L
+        assertTrue(InputInjectionGuard.isInjected(virtual))
+
+        every { virtual.downTime } returns 301L
+        assertFalse(InputInjectionGuard.isInjected(virtual))
+
+        every { virtual.deviceId } returns 5
+        every { virtual.downTime } returns 300L
+        assertFalse(InputInjectionGuard.isInjected(virtual))
+    }
 }

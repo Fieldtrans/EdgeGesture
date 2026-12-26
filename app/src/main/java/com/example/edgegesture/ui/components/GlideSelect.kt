@@ -8,8 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -64,6 +66,8 @@ import kotlinx.coroutines.launch
 
 private val GLIDE_ROW_HEIGHT = 44.dp
 private val GLIDE_MENU_PADDING = 6.dp
+private val GLIDE_MAX_MENU_HEIGHT = 340.dp
+private const val GLIDE_SCROLL_THRESHOLD = 7
 private const val GLIDE_POP_DURATION_MS = 180
 private const val GLIDE_MOVE_DURATION_MS = 220
 private val GlideEmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
@@ -217,6 +221,8 @@ private fun <T> GlidePopupMenu(
     var activeIndex by remember(options, selectedIndex) { mutableIntStateOf(initialHighlight) }
     var highlightVisible by remember(options, selectedIndex) { mutableStateOf(selectedIndex in options.indices) }
     var isPicking by remember { mutableStateOf(false) }
+    val isScrollable = options.size > GLIDE_SCROLL_THRESHOLD
+    val scrollState = rememberScrollState()
 
     val popProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -224,6 +230,12 @@ private fun <T> GlidePopupMenu(
             targetValue = 1f,
             animationSpec = tween(durationMillis = GLIDE_POP_DURATION_MS, easing = GlideEmphasizedEasing),
         )
+    }
+
+    LaunchedEffect(isScrollable, selectedIndex) {
+        if (isScrollable && selectedIndex > 2) {
+            scrollState.scrollTo(((selectedIndex - 2) * rowHeightPx).toInt().coerceAtLeast(0))
+        }
     }
 
     val highlightOffsetYState =
@@ -263,94 +275,142 @@ private fun <T> GlidePopupMenu(
                         transformOrigin = TransformOrigin(if (alignEnd) 1f else 0f, 0f)
                     },
         ) {
+            val dragGlideModifier =
+                Modifier.pointerInput(options) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (isPicking) {
+                                do {
+                                    val ev = awaitPointerEvent()
+                                } while (ev.changes.any { it.pressed })
+                                continue
+                            }
+                            val resolveIndex = { y: Float ->
+                                (y / rowHeightPx).toInt().coerceIn(0, options.lastIndex)
+                            }
+                            val downIndex = resolveIndex(down.position.y)
+                            val movedOnDown = !highlightVisible || downIndex != activeIndex
+                            highlightVisible = true
+                            if (downIndex != activeIndex) {
+                                activeIndex = downIndex
+                                latestHaptics?.sliderTick()
+                            } else {
+                                latestHaptics?.press()
+                            }
+
+                            var lastInside = true
+                            var releasedIndex = downIndex
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val pos = change.position
+                                val inside =
+                                    pos.x >= -paddingPx &&
+                                        pos.x <= size.width + paddingPx &&
+                                        pos.y >= -paddingPx &&
+                                        pos.y <= size.height + paddingPx
+                                lastInside = inside
+                                if (inside) {
+                                    val nextIndex = resolveIndex(pos.y)
+                                    releasedIndex = nextIndex
+                                    if (nextIndex != activeIndex) {
+                                        activeIndex = nextIndex
+                                        latestHaptics?.sliderTick()
+                                    }
+                                }
+                                if (!change.pressed) break
+                            }
+
+                            if (lastInside && releasedIndex in options.indices) {
+                                isPicking = true
+                                latestHaptics?.confirm()
+                                val chosen = options[releasedIndex].value
+                                scope.launch {
+                                    if (movedOnDown) {
+                                        delay(90L)
+                                    }
+                                    latestOnSelect(chosen)
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
+
             Box(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(GLIDE_MENU_PADDING)
-                        .pointerInput(options) {
-                            awaitEachGesture {
-                                if (isPicking) return@awaitEachGesture
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val resolveIndex = { y: Float ->
-                                    ((y) / rowHeightPx).toInt().coerceIn(0, options.lastIndex)
-                                }
-                                val downIndex = resolveIndex(down.position.y)
-                                val movedOnDown = !highlightVisible || downIndex != activeIndex
-                                highlightVisible = true
-                                if (downIndex != activeIndex) {
-                                    activeIndex = downIndex
-                                    latestHaptics?.sliderTick()
-                                } else {
-                                    latestHaptics?.press()
-                                }
-
-                                var lastInside = true
-                                var releasedIndex = downIndex
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    val pos = change.position
-                                    val inside =
-                                        pos.x >= -paddingPx &&
-                                            pos.x <= size.width + paddingPx &&
-                                            pos.y >= -paddingPx &&
-                                            pos.y <= size.height + paddingPx
-                                    lastInside = inside
-                                    if (inside) {
-                                        val nextIndex = resolveIndex(pos.y)
-                                        releasedIndex = nextIndex
-                                        if (nextIndex != activeIndex) {
-                                            activeIndex = nextIndex
-                                            latestHaptics?.sliderTick()
-                                        }
-                                    }
-                                    if (!change.pressed) break
-                                }
-
-                                if (lastInside && releasedIndex in options.indices) {
-                                    isPicking = true
-                                    latestHaptics?.confirm()
-                                    val chosen = options[releasedIndex].value
-                                    scope.launch {
-                                        if (movedOnDown) {
-                                            delay(90L)
-                                        }
-                                        latestOnSelect(chosen)
-                                    }
-                                }
-                            }
-                        },
+                        .then(
+                            if (isScrollable) {
+                                Modifier
+                                    .heightIn(max = GLIDE_MAX_MENU_HEIGHT)
+                                    .verticalScroll(scrollState)
+                            } else {
+                                Modifier
+                            },
+                        ),
             ) {
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .height(GLIDE_ROW_HEIGHT)
-                            .offset { IntOffset(0, highlightOffsetYState.value.roundToPx()) }
-                            .graphicsLayer { alpha = highlightAlphaState.value }
-                            .background(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
-                                shape = RoundedCornerShape(10.dp),
-                            ),
-                )
+                            .padding(GLIDE_MENU_PADDING)
+                            .then(if (!isScrollable) dragGlideModifier else Modifier),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(GLIDE_ROW_HEIGHT)
+                                .offset { IntOffset(0, highlightOffsetYState.value.roundToPx()) }
+                                .graphicsLayer { alpha = highlightAlphaState.value }
+                                .background(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                                    shape = RoundedCornerShape(10.dp),
+                                ),
+                    )
 
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    options.forEachIndexed { index, option ->
-                        val isHighlighted = highlightVisible && activeIndex == index
-                        val isCurrent = showCheckmark && selectedIndex == index
-                        val contentColor =
-                            if (isHighlighted) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(GLIDE_ROW_HEIGHT)
-                                    .semantics(mergeDescendants = true) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        options.forEachIndexed { index, option ->
+                            val isHighlighted = highlightVisible && activeIndex == index
+                            val isCurrent = showCheckmark && selectedIndex == index
+                            val contentColor =
+                                if (isHighlighted) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            val rowInteractionSource = remember { MutableInteractionSource() }
+                            val rowInteractionModifier =
+                                if (isScrollable) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(
+                                            enabled = !isPicking,
+                                            interactionSource = rowInteractionSource,
+                                            indication = null,
+                                            role = if (showCheckmark) Role.RadioButton else Role.Button,
+                                        ) {
+                                            if (isPicking) return@clickable
+                                            val moved = !highlightVisible || index != activeIndex
+                                            highlightVisible = true
+                                            activeIndex = index
+                                            isPicking = true
+                                            latestHaptics?.confirm()
+                                            scope.launch {
+                                                if (moved) {
+                                                    delay(110L)
+                                                }
+                                                latestOnSelect(option.value)
+                                            }
+                                        }
+                                        .semantics(mergeDescendants = true) {
+                                            if (showCheckmark) selected = isCurrent
+                                        }
+                                } else {
+                                    Modifier.semantics(mergeDescendants = true) {
                                         role = if (showCheckmark) Role.RadioButton else Role.Button
                                         if (showCheckmark) selected = isCurrent
                                         onClick(label = option.label) {
@@ -362,58 +422,66 @@ private fun <T> GlidePopupMenu(
                                             true
                                         }
                                     }
-                                    .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (option.icon != null) {
-                                Icon(
-                                    imageVector = option.icon,
-                                    contentDescription = null,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isHighlighted || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                color = contentColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (showTags && !option.tag.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color =
-                                        if (isHighlighted) {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f)
-                                        },
-                                ) {
-                                    Text(
-                                        text = option.tag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color =
-                                            if (isHighlighted) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                }
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(GLIDE_ROW_HEIGHT)
+                                        .then(rowInteractionModifier)
+                                        .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (option.icon != null) {
+                                    Icon(
+                                        imageVector = option.icon,
+                                        contentDescription = null,
+                                        tint = contentColor,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
-                            }
-                            if (isCurrent) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isHighlighted || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (showTags && !option.tag.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color =
+                                            if (isHighlighted) {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f)
+                                            },
+                                    ) {
+                                        Text(
+                                            text = option.tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color =
+                                                if (isHighlighted) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                         }
                     }

@@ -60,6 +60,11 @@ data class SettingsState(
     val rightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT,
     val rightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
     val zoneActionsEnabled: Boolean = GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED,
+    val longPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS,
+    val pauseOnKeyboard: Boolean = GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD,
+    val swipeGesturesEnabled: Boolean = GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED,
+    val doubleTapEnabled: Boolean = GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED,
+    val verboseLogging: Boolean = GestureConfig.DEFAULT_VERBOSE_LOGGING,
 ) {
     /**
      * Get pointer color as Compose Color
@@ -104,6 +109,7 @@ data class SettingsState(
             .put("triggerRegionEndPercent", triggerRegionEndPercent)
             .put("swipeAngleDegrees", swipeAngleDegrees)
             .put("doubleTapTimeoutMs", doubleTapTimeoutMs)
+            .put("longPressTimeoutMs", longPressTimeoutMs)
             .put("notificationShadeMode", notificationShadeMode)
             .put("notificationTopEdgeDp", notificationTopEdgeDp)
             .put("notificationHotspotStartPercent", notificationHotspotStartPercent)
@@ -134,6 +140,7 @@ data class SettingsState(
             .put("pointerDwellMode", pointerDwellMode)
             .put("pointerDwellMs", pointerDwellMs)
             .put("pauseInLandscape", pauseInLandscape)
+            .put("pauseOnKeyboard", pauseOnKeyboard)
             .put("blockedPackages", blockedArray)
             .put("independentEdgeRegions", independentEdgeRegions)
             .put("leftTriggerStartPercent", leftTriggerStartPercent)
@@ -141,6 +148,9 @@ data class SettingsState(
             .put("rightTriggerStartPercent", rightTriggerStartPercent)
             .put("rightTriggerEndPercent", rightTriggerEndPercent)
             .put("zoneActionsEnabled", zoneActionsEnabled)
+            .put("swipeGesturesEnabled", swipeGesturesEnabled)
+            .put("doubleTapEnabled", doubleTapEnabled)
+            .put("verboseLogging", verboseLogging)
             .put("actionByKey", actions)
             .toString(2)
     }
@@ -233,6 +243,8 @@ data class SettingsState(
             }
 
             val actionsJson = json.optJSONObject("actionByKey") ?: json.optJSONObject("actions")
+            val explicitSwipeKeys = mutableSetOf<String>()
+            val explicitDoubleTapKeys = mutableSetOf<String>()
             val actionByKey =
                 buildMap {
                     GestureConfig.edges.forEach { edge ->
@@ -252,6 +264,12 @@ data class SettingsState(
                                 } else {
                                     GestureConfig.defaultAction(edge, gesture)
                                 }
+                            if (imported.isNotEmpty()) {
+                                when {
+                                    GestureConfig.isSwipeGesture(gesture) -> explicitSwipeKeys.add(key)
+                                    gesture == GestureConfig.GESTURE_DOUBLE_CLICK -> explicitDoubleTapKeys.add(key)
+                                }
+                            }
                             put(key, baseAction)
                             GestureConfig.zones.forEach { zone ->
                                 val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
@@ -272,10 +290,32 @@ data class SettingsState(
                                     } else {
                                         baseAction
                                     }
+                                if (importedZone.isNotEmpty()) {
+                                    when {
+                                        GestureConfig.isSwipeGesture(gesture) -> explicitSwipeKeys.add(zoneKey)
+                                        gesture == GestureConfig.GESTURE_DOUBLE_CLICK -> explicitDoubleTapKeys.add(zoneKey)
+                                    }
+                                }
                                 put(zoneKey, zoneAction)
                             }
                         }
                     }
+                }
+            val inferredSwipeEnabled =
+                if (json.has("swipeGesturesEnabled") && !json.isNull("swipeGesturesEnabled")) {
+                    json.optBoolean("swipeGesturesEnabled", GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED)
+                } else if (actionsJson != null) {
+                    explicitSwipeKeys.any { key -> actionByKey[key] != GestureConfig.ACTION_NONE }
+                } else {
+                    GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED
+                }
+            val inferredDoubleTapEnabled =
+                if (json.has("doubleTapEnabled") && !json.isNull("doubleTapEnabled")) {
+                    json.optBoolean("doubleTapEnabled", GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED)
+                } else if (actionsJson != null) {
+                    explicitDoubleTapKeys.any { key -> actionByKey[key] != GestureConfig.ACTION_NONE }
+                } else {
+                    GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED
                 }
             val rawPointerDwellMode =
                 if (!json.isNull("pointerDwellMode")) {
@@ -490,6 +530,15 @@ data class SettingsState(
                 rightTriggerEndPercent = maxOf(rawRightTriggerStart, rawRightTriggerEnd),
                 zoneActionsEnabled =
                     json.optBoolean("zoneActionsEnabled", GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED),
+                longPressTimeoutMs =
+                    json.optInt(
+                        "longPressTimeoutMs",
+                        GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS,
+                    ).coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS),
+                pauseOnKeyboard = json.optBoolean("pauseOnKeyboard", GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD),
+                swipeGesturesEnabled = inferredSwipeEnabled,
+                doubleTapEnabled = inferredDoubleTapEnabled,
+                verboseLogging = json.optBoolean("verboseLogging", GestureConfig.DEFAULT_VERBOSE_LOGGING),
             )
         }
     }

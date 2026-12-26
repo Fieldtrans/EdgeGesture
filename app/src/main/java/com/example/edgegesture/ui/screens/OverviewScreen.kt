@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,24 +21,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,16 +44,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.AppLanguage
-import com.example.edgegesture.CrashReporter
 import com.example.edgegesture.EdgeTileService
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.R
@@ -66,10 +65,14 @@ import com.example.edgegesture.ui.components.GlideOption
 import com.example.edgegesture.ui.components.GlideSelect
 import com.example.edgegesture.ui.components.IconCueStyle
 import com.example.edgegesture.ui.components.SettingSwitch
+import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.dampedIconCue
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.graphics.drawable.Icon as AndroidIcon
 
 @Composable
@@ -85,10 +88,42 @@ fun OverviewPage(
 ) {
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
-    var showCrashLogDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var showDiagnosticsSheet by remember { mutableStateOf(false) }
     var showLsposedGuideDialog by remember { mutableStateOf(false) }
     var showAppBlacklistSheet by remember { mutableStateOf(false) }
-    var crashLog by remember { mutableStateOf<String?>(null) }
+    var pendingDiagnosticReport by remember { mutableStateOf<String?>(null) }
+    val exportDiagnosticsLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("text/plain"),
+        ) { uri ->
+            val payload = pendingDiagnosticReport
+            pendingDiagnosticReport = null
+            if (uri == null || payload.isNullOrBlank()) return@rememberLauncherForActivityResult
+            scope.launch {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openOutputStream(uri)?.use { output ->
+                                output.write(payload.toByteArray(Charsets.UTF_8))
+                            } ?: error("openOutputStream returned null")
+                        }
+                    }
+                result.onSuccess {
+                    Toast.makeText(
+                        context,
+                        t("诊断报告已导出", "Diagnostic report exported"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }.onFailure { e ->
+                    Toast.makeText(
+                        context,
+                        t("导出失败：${e.message}", "Export failed: ${e.message}"),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
     val isTracker = settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
 
     Column(
@@ -99,6 +134,7 @@ fun OverviewPage(
             settings = settings,
             hookStatus = hookStatus,
             onSettingsChange = onSettingsChange,
+            onOpenActions = onOpenActions,
         )
 
         EngineModeCard(
@@ -170,10 +206,35 @@ fun OverviewPage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val hasLongPressAction =
+                    GestureConfig.edges.any { edge ->
+                        val baseKey = GestureConfig.actionKey(edge, GestureConfig.GESTURE_LONG_PRESS)
+                        if (!settings.zoneActionsEnabled) {
+                            (settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE) != GestureConfig.ACTION_NONE
+                        } else {
+                            GestureConfig.zones.any { zone ->
+                                val zoneKey = GestureConfig.zoneActionKey(edge, zone, GestureConfig.GESTURE_LONG_PRESS)
+                                val fallback = settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE
+                                (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                            }
+                        }
+                    }
+                val activeParts =
+                    buildList {
+                        if (settings.swipeGesturesEnabled) add(t("滑动", "Swipe"))
+                        if (settings.doubleTapEnabled) add(t("双击", "2×Tap"))
+                        if (hasLongPressAction) add(t("长按", "Hold"))
+                    }
+                val actionsMetric =
+                    if (activeParts.isEmpty()) {
+                        t("未开启 · 点击启用", "Off · Tap to enable")
+                    } else {
+                        t("已启：${activeParts.joinToString(" · ")}", "On: ${activeParts.joinToString(" · ")}")
+                    }
                 BentoTile(
                     icon = Icons.Rounded.AccountTree,
                     title = t("手势动作", "Actions"),
-                    metric = t("左右边缘 · 上划/双击", "L/R · Swipe & Tap"),
+                    metric = actionsMetric,
                     iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onOpenActions,
@@ -193,131 +254,14 @@ fun OverviewPage(
             }
         }
 
-        SettingsSection(
-            title = t("场景防误触与快捷开关", "Scene Guard & Quick Tile"),
-            icon = Icons.Rounded.Shield,
-        ) {
-            SettingSwitch(
-                title = t("横屏自动暂停", "Pause in Landscape"),
-                description =
-                    t(
-                        "全屏游戏或横屏看视频时自动暂停边缘手势",
-                        "Automatically pause edge gestures in landscape games or videos",
-                    ),
-                checked = settings.pauseInLandscape,
-                onCheckedChange = { onSettingsChange(settings.copy(pauseInLandscape = it)) },
-            )
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-            val blockedCount = settings.blockedPackages.size
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) {
-                            haptics?.click()
-                            showAppBlacklistSheet = true
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = t("应用黑名单", "App Blacklist"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            if (blockedCount == 0) {
-                                t("未设置", "None")
-                            } else {
-                                t("已选 $blockedCount 个应用", "$blockedCount apps paused")
-                            },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = t("快捷开关磁贴", "Quick Settings Tile"),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text =
-                                t(
-                                    "一键添加到系统下拉控制中心，随时开关边缘手势",
-                                    "Add the EdgeGesture toggle tile to Quick Settings",
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            haptics?.click()
-                            requestAddQuickSettingsTile(context)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Text(
-                            text = t("添加磁贴", "Add Tile"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = t("快捷开关磁贴", "Quick Settings Tile"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            t(
-                                "可在系统下拉控制中心编辑添加「边缘手势」磁贴",
-                                "Add the EdgeGesture tile from Quick Settings edit",
-                            ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
+        SceneGuardSection(
+            settings = settings,
+            onSettingsChange = onSettingsChange,
+            onOpenAppBlacklist = { showAppBlacklistSheet = true },
+        )
 
         SettingsSection(
-            title = t("系统与触觉", "System & Haptics"),
+            title = t("系统与快捷", "System & Controls"),
             icon = Icons.Rounded.Vibration,
             iconModifier =
                 Modifier.dampedIconCue(
@@ -336,7 +280,7 @@ fun OverviewPage(
                 onCheckedChange = { onSettingsChange(settings.copy(hapticFeedbackEnabled = it)) },
                 forceHaptic = true,
             )
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            SettingsDivider()
             Row(
                 modifier =
                     Modifier
@@ -388,6 +332,92 @@ fun OverviewPage(
                     modifier = Modifier.widthIn(max = 168.dp),
                 )
             }
+            SettingsDivider()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = t("快捷开关磁贴", "Quick Settings Tile"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                t(
+                                    "一键添加到系统下拉控制中心，随时开关边缘手势",
+                                    "Add the EdgeGesture toggle tile to Quick Settings",
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(role = Role.Button) {
+                                    haptics?.click()
+                                    requestAddQuickSettingsTile(context)
+                                },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = t("添加磁贴", "Add Tile"),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = t("快捷开关磁贴", "Quick Settings Tile"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            t(
+                                "可在系统下拉控制中心编辑添加「边缘手势」磁贴",
+                                "Add the EdgeGesture tile from Quick Settings edit",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         Row(
@@ -397,8 +427,7 @@ fun OverviewPage(
             FilledTonalButton(
                 onClick = {
                     haptics?.click()
-                    crashLog = CrashReporter.getLastCrashLog(context)
-                    showCrashLogDialog = true
+                    showDiagnosticsSheet = true
                 },
                 shape = RoundedCornerShape(16.dp),
                 colors =
@@ -415,7 +444,7 @@ fun OverviewPage(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = t("崩溃日志", "Crash Log"),
+                    text = t("诊断日志", "Diagnostics"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -491,17 +520,19 @@ fun OverviewPage(
         )
     }
 
-    if (showCrashLogDialog) {
-        CrashLogDialog(
-            crashLog = crashLog,
-            onClear = {
-                haptics?.click()
-                CrashReporter.clearCrashLog(context)
-                crashLog = null
+    if (showDiagnosticsSheet) {
+        DiagnosticsSheet(
+            settings = settings,
+            hookStatus = hookStatus,
+            onSettingsChange = onSettingsChange,
+            onOpenActions = onOpenActions,
+            onExportDiagnostics = { report ->
+                pendingDiagnosticReport = report
+                exportDiagnosticsLauncher.launch("EdgeGesture-diagnostics.txt")
             },
             onDismiss = {
                 haptics?.click()
-                showCrashLogDialog = false
+                showDiagnosticsSheet = false
             },
         )
     }
@@ -552,59 +583,6 @@ private fun LsposedGuideDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(t("知道了", "Got it"))
-            }
-        },
-    )
-}
-
-@Composable
-private fun CrashLogDialog(
-    crashLog: String?,
-    onClear: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val content = crashLog?.takeIf { it.isNotBlank() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(t("崩溃日志", "Crash Log")) },
-        text = {
-            if (content == null) {
-                Text(
-                    text = t("暂无崩溃日志。", "No crash log saved yet."),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = content,
-                        modifier =
-                            Modifier
-                                .heightIn(max = 420.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(t("关闭", "Close"))
-            }
-        },
-        dismissButton = {
-            if (content != null) {
-                TextButton(onClick = onClear) {
-                    Text(t("清除", "Clear"))
-                }
             }
         },
     )

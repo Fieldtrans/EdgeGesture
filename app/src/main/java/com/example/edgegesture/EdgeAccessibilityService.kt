@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -18,6 +20,8 @@ import android.view.accessibility.AccessibilityEvent
 import com.example.edgegesture.automation.AccessibilityAutomationRunner
 import com.example.edgegesture.automation.AutomationRecorderOverlay
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.logging.AppLogger
+import com.example.edgegesture.logging.LogLevel
 import com.example.edgegesture.ui.utils.t
 import kotlin.math.abs
 
@@ -42,6 +46,9 @@ class EdgeAccessibilityService : AccessibilityService() {
                     }
                     Intent.ACTION_SCREEN_OFF -> {
                         cancelActiveSessions()
+                        if (SceneGuard.updateAccessibilityKeyboardVisible(false)) {
+                            refreshEdgeOverlays()
+                        }
                         DebugLog.info("accessibility input state reset by screen off")
                     }
                 }
@@ -54,15 +61,30 @@ class EdgeAccessibilityService : AccessibilityService() {
         AppLanguageManager.sync(this)
         loadRuntimeConfig()
         registerConfigReceiver()
+        syncKeyboardVisibility()
         refreshEdgeOverlays()
         AccessibilityAutomationRunner.registerService(this)
-        DebugLog.always("accessibility service connected")
+        AppLogger.a11y(LogLevel.INFO, "Service", "accessibility service connected")
+    }
+
+    private fun syncKeyboardVisibility(): Boolean {
+        val visible = SceneGuard.detectAccessibilityImeVisible(runCatching { windows }.getOrNull())
+        return SceneGuard.updateAccessibilityKeyboardVisible(visible)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (SceneGuard.updateAccessibilityForegroundPackage(this, event.packageName?.toString())) {
-                refreshEdgeOverlays()
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val pkgChanged = SceneGuard.updateAccessibilityForegroundPackage(this, event.packageName?.toString())
+                val imeChanged = syncKeyboardVisibility()
+                if (pkgChanged || imeChanged) {
+                    refreshEdgeOverlays()
+                }
+            }
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                if (syncKeyboardVisibility()) {
+                    refreshEdgeOverlays()
+                }
             }
         }
     }
@@ -72,6 +94,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         AutomationRecorderOverlay.onConfigurationChanged(this)
+        syncKeyboardVisibility()
         refreshEdgeOverlays()
     }
 
@@ -150,21 +173,21 @@ class EdgeAccessibilityService : AccessibilityService() {
         if (!RuntimeGestureConfig.enabled) {
             removeEdgeOverlays()
             overlaySignature = OverlaySignature.disabled()
-            DebugLog.info("accessibility overlay disabled by config")
+            AppLogger.a11y(LogLevel.INFO, "Overlay", "accessibility overlay disabled by config")
             return
         }
 
         if (isEnhancedEngineActive()) {
             removeEdgeOverlays()
             overlaySignature = OverlaySignature.disabled()
-            DebugLog.info("accessibility overlay paused because LSPosed engine is active")
+            AppLogger.a11y(LogLevel.INFO, "Overlay", "accessibility overlay paused because LSPosed engine is active")
             return
         }
 
         if (SceneGuard.isBlockedInAccessibility(this)) {
             removeEdgeOverlays()
             overlaySignature = OverlaySignature.disabled()
-            DebugLog.info("accessibility overlay paused by scene guard")
+            AppLogger.a11y(LogLevel.INFO, "Overlay", "accessibility overlay paused by scene guard")
             return
         }
 
@@ -183,6 +206,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         val rightHeight = (rightBottom - rightTop).coerceAtLeast(1)
         val leftSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.LEFT)
         val rightSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.RIGHT)
+        val leftSwipeIn = RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_IN)
+        val rightSwipeIn = RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_SWIPE_IN)
         val nextSignature =
             OverlaySignature(
                 enabled = true,
@@ -196,6 +221,8 @@ class EdgeAccessibilityService : AccessibilityService() {
                 screenHeight = screenHeight,
                 leftSupported = leftSupported,
                 rightSupported = rightSupported,
+                leftSwipeIn = leftSwipeIn,
+                rightSwipeIn = rightSwipeIn,
             )
         if (overlaySignature == nextSignature) {
             return
@@ -227,7 +254,9 @@ class EdgeAccessibilityService : AccessibilityService() {
         }
         overlaySignature = nextSignature
 
-        DebugLog.info(
+        AppLogger.a11y(
+            LogLevel.INFO,
+            "Overlay",
             "accessibility overlays refreshed width=${edgeWidthPx}px " +
                 "left=$leftTop..${leftTop + leftHeight} right=$rightTop..${rightTop + rightHeight}",
         )
@@ -243,10 +272,20 @@ class EdgeAccessibilityService : AccessibilityService() {
         systemGestureGapPx: Int,
     ) {
         val controller = EdgeTouchController(this, edge, screenWidth, screenHeight)
+        val overlayWidth = width
+        val overlayHeight = height
         val view =
             View(this).apply {
                 setBackgroundColor(0x00000000)
                 isHapticFeedbackEnabled = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    systemGestureExclusionRects =
+                        if (RuntimeGestureConfig.hasAnyActionFor(edge, GestureConfig.GESTURE_SWIPE_IN)) {
+                            listOf(Rect(0, 0, overlayWidth, overlayHeight))
+                        } else {
+                            emptyList()
+                        }
+                }
                 setOnTouchListener { _, event -> controller.onTouch(event) }
             }
 
@@ -277,7 +316,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             edgeViews[edge] = view
             touchControllers[edge] = controller
         }.onFailure {
-            DebugLog.always("accessibility add overlay failed edge=$edge message=${it.message}")
+            AppLogger.a11y(LogLevel.ERROR, "Overlay", "accessibility add overlay failed edge=$edge message=${it.message}", it)
         }
     }
 
@@ -341,6 +380,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         val screenHeight: Int,
         val leftSupported: Boolean,
         val rightSupported: Boolean,
+        val leftSwipeIn: Boolean,
+        val rightSwipeIn: Boolean,
     ) {
         companion object {
             fun disabled() =
@@ -356,13 +397,14 @@ class EdgeAccessibilityService : AccessibilityService() {
                     screenHeight = 0,
                     leftSupported = false,
                     rightSupported = false,
+                    leftSwipeIn = false,
+                    rightSwipeIn = false,
                 )
         }
     }
 
     private fun hasSupportedAccessibilityAction(edge: EdgeGestureDetector.Edge): Boolean {
-        return RuntimeGestureConfig.hasAnyActionFor(edge, "swipe_up") ||
-            RuntimeGestureConfig.hasAnyActionFor(edge, "double_click")
+        return RuntimeGestureConfig.hasAnyActionForEdge(edge)
     }
 
     internal fun isEnhancedEngineActive(): Boolean {
@@ -427,12 +469,22 @@ class EdgeAccessibilityService : AccessibilityService() {
     ) {
         private var session: TouchSession? = null
         private var pendingTap: PendingTap? = null
+        private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = true)
 
         fun cleanup() {
+            cancelLongPress(session)
+            longPressIndicator.dismissImmediate()
             session?.pointerController?.cancel(immediate = true)
             session = null
             pendingTap?.passThroughTap?.let { service.cancelPassThroughTap(it) }
             pendingTap = null
+        }
+
+        private fun cancelLongPress(target: TouchSession?) {
+            longPressIndicator.cancel()
+            val runnable = target?.longPressRunnable ?: return
+            target.longPressRunnable = null
+            service.mainHandler.removeCallbacks(runnable)
         }
 
         fun onTouch(event: MotionEvent): Boolean {
@@ -443,18 +495,95 @@ class EdgeAccessibilityService : AccessibilityService() {
 
             return when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (SceneGuard.isBlockedInAccessibility(service)) {
+                        cleanup()
+                        return false
+                    }
+                    cancelLongPress(session)
                     session?.pointerController?.cancel(immediate = true)
-                    session =
+                    val zone = verticalZone(event.rawY)
+                    val pending = pendingTap
+                    val doubleAction = RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_DOUBLE_CLICK)
+                    val isPotentialSecondTap =
+                        pending != null &&
+                            EdgeGestureDetector.isDoubleTapActionMatch(pending.action, doubleAction) &&
+                            event.eventTime - pending.eventTime in 0L..doubleTapTimeoutMs()
+                    if (isPotentialSecondTap) {
+                        service.cancelPassThroughTap(pending.passThroughTap)
+                        pendingTap = pending.copy(passThroughTap = null)
+                    }
+                    val newSession =
                         TouchSession(
                             downX = event.rawX,
                             downY = event.rawY,
                             createdAt = event.eventTime,
-                            zone = verticalZone(event.rawY),
+                            zone = zone,
                         )
+                    session = newSession
+                    if (!isPotentialSecondTap &&
+                        RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_LONG_PRESS) !=
+                        GestureConfig.ACTION_NONE
+                    ) {
+                        val delayMs = longPressTimeoutMs()
+                        longPressIndicator.startCharging(service, edge, event.rawX, event.rawY, delayMs)
+                        val runnable =
+                            Runnable {
+                                newSession.longPressRunnable = null
+                                if (session !== newSession || newSession.claimedGesture != null) return@Runnable
+                                val action =
+                                    RuntimeGestureConfig.actionFor(
+                                        edge,
+                                        newSession.zone,
+                                        GestureConfig.GESTURE_LONG_PRESS,
+                                    )
+                                if (action == GestureConfig.ACTION_NONE) {
+                                    longPressIndicator.cancel()
+                                    return@Runnable
+                                }
+                                if (action == GestureConfig.ACTION_SCREENSHOT || action == GestureConfig.ACTION_LOCK_SCREEN) {
+                                    longPressIndicator.dismissImmediate()
+                                } else {
+                                    longPressIndicator.complete()
+                                }
+                                newSession.claimedGesture = GestureConfig.GESTURE_LONG_PRESS
+                                pendingTap?.let { service.cancelPassThroughTap(it.passThroughTap) }
+                                pendingTap = null
+                                if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                                    newSession.actionDispatched = true
+                                    newSession.pointerController =
+                                        AccessibilityPointerController(
+                                            service = service,
+                                            edge = edge,
+                                            screenWidth = screenWidth,
+                                            screenHeight = screenHeight,
+                                            downX = newSession.downX,
+                                            downY = newSession.downY,
+                                            notificationOnly = false,
+                                        ).also {
+                                            it.start(newSession.lastX, newSession.lastY)
+                                        }
+                                } else {
+                                    newSession.actionDispatched = true
+                                    AccessibilityActionDispatcher.perform(
+                                        service = service,
+                                        edge = edge,
+                                        zone = newSession.zone,
+                                        gesture = GestureConfig.GESTURE_LONG_PRESS,
+                                        startX = newSession.downX,
+                                        startY = newSession.downY,
+                                        x = newSession.lastX,
+                                        y = newSession.lastY,
+                                    )
+                                }
+                            }
+                        newSession.longPressRunnable = runnable
+                        service.mainHandler.postDelayed(runnable, delayMs)
+                    }
                     true
                 }
 
                 MotionEvent.ACTION_POINTER_DOWN -> {
+                    cancelLongPress(session)
                     val activePointer = session?.pointerController
                     if (activePointer != null) {
                         activePointer.cancel()
@@ -474,6 +603,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
+                    cancelLongPress(session)
                     session?.pointerController?.cancel()
                     session = null
                     true
@@ -485,44 +615,87 @@ class EdgeAccessibilityService : AccessibilityService() {
 
         private fun handleMove(event: MotionEvent) {
             val current = session ?: return
+            current.lastX = event.rawX
+            current.lastY = event.rawY
             current.pointerController?.let {
                 it.moveTo(event.rawX, event.rawY)
                 return
             }
-            if (current.swipeUpConfirmed) return
+            if (current.claimedGesture != null) return
 
+            val density = service.resources.displayMetrics.density
             val dx = event.rawX - current.downX
             val dy = event.rawY - current.downY
-            val thresholdPx =
-                RuntimeGestureConfig.swipeDistanceDp *
-                    service.resources.displayMetrics.density
-            if (isConfirmedSwipeUp(dx, dy, thresholdPx)) {
-                current.swipeUpConfirmed = true
-                pendingTap?.let { service.cancelPassThroughTap(it.passThroughTap) }
-                pendingTap = null
-                val action = RuntimeGestureConfig.actionFor(edge, current.zone, "swipe_up")
-                if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
-                    current.pointerController =
-                        AccessibilityPointerController(
-                            service = service,
-                            edge = edge,
-                            screenWidth = screenWidth,
-                            screenHeight = screenHeight,
-                            downX = current.downX,
-                            downY = current.downY,
-                            notificationOnly = false,
-                        ).also {
-                            it.start(event.rawX, event.rawY)
-                        }
-                    DebugLog.info("accessibility pointer started edge=$edge zone=${current.zone}")
-                } else {
-                    DebugLog.info("accessibility swipe confirmed edge=$edge zone=${current.zone}")
-                }
+            val tapSlop = TAP_SLOP_DP * density
+            if (abs(dx) > tapSlop || abs(dy) > tapSlop) {
+                cancelLongPress(current)
+            }
+
+            val thresholdPx = RuntimeGestureConfig.swipeDistanceDp * density
+            val angleDeg = RuntimeGestureConfig.swipeAngleDegrees
+            val swipeUpEnabled =
+                RuntimeGestureConfig.actionFor(edge, current.zone, GestureConfig.GESTURE_SWIPE_UP) !=
+                    GestureConfig.ACTION_NONE
+            val swipeDownEnabled =
+                RuntimeGestureConfig.actionFor(edge, current.zone, GestureConfig.GESTURE_SWIPE_DOWN) !=
+                    GestureConfig.ACTION_NONE
+            val swipeInEnabled =
+                RuntimeGestureConfig.actionFor(edge, current.zone, GestureConfig.GESTURE_SWIPE_IN) !=
+                    GestureConfig.ACTION_NONE
+
+            val matchedGesture =
+                when {
+                    swipeInEnabled && EdgeGestureDetector.isSwipeInMatch(edge, dx, dy, thresholdPx, angleDeg) ->
+                        GestureConfig.GESTURE_SWIPE_IN
+                    swipeUpEnabled &&
+                        EdgeGestureDetector.isSwipeUpMatch(
+                            dx,
+                            dy,
+                            thresholdPx,
+                            angleDeg,
+                            requireVerticalDominance = swipeInEnabled,
+                        ) ->
+                        GestureConfig.GESTURE_SWIPE_UP
+                    swipeDownEnabled &&
+                        EdgeGestureDetector.isSwipeDownMatch(
+                            dx,
+                            dy,
+                            thresholdPx,
+                            angleDeg,
+                            requireVerticalDominance = swipeInEnabled,
+                        ) ->
+                        GestureConfig.GESTURE_SWIPE_DOWN
+                    else -> null
+                } ?: return
+
+            cancelLongPress(current)
+            current.claimedGesture = matchedGesture
+            pendingTap?.let { service.cancelPassThroughTap(it.passThroughTap) }
+            pendingTap = null
+            val action = RuntimeGestureConfig.actionFor(edge, current.zone, matchedGesture)
+            if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                current.actionDispatched = true
+                current.pointerController =
+                    AccessibilityPointerController(
+                        service = service,
+                        edge = edge,
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                        downX = current.downX,
+                        downY = current.downY,
+                        notificationOnly = false,
+                    ).also {
+                        it.start(event.rawX, event.rawY)
+                    }
+                DebugLog.info("accessibility pointer started edge=$edge zone=${current.zone} gesture=$matchedGesture")
+            } else {
+                DebugLog.info("accessibility swipe confirmed edge=$edge zone=${current.zone} gesture=$matchedGesture")
             }
         }
 
         private fun handleUp(event: MotionEvent) {
             val current = session ?: return
+            cancelLongPress(current)
             session = null
 
             current.pointerController?.let {
@@ -531,17 +704,20 @@ class EdgeAccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (current.swipeUpConfirmed) {
-                AccessibilityActionDispatcher.perform(
-                    service = service,
-                    edge = edge,
-                    zone = current.zone,
-                    gesture = "swipe_up",
-                    startX = current.downX,
-                    startY = current.downY,
-                    x = event.rawX,
-                    y = event.rawY,
-                )
+            val claimedGesture = current.claimedGesture
+            if (claimedGesture != null) {
+                if (!current.actionDispatched) {
+                    AccessibilityActionDispatcher.perform(
+                        service = service,
+                        edge = edge,
+                        zone = current.zone,
+                        gesture = claimedGesture,
+                        startX = current.downX,
+                        startY = current.downY,
+                        x = event.rawX,
+                        y = event.rawY,
+                    )
+                }
                 return
             }
 
@@ -558,7 +734,7 @@ class EdgeAccessibilityService : AccessibilityService() {
         ) {
             val pending = pendingTap
             val currentAction = RuntimeGestureConfig.actionFor(edge, current.zone, "double_click")
-            if (pending != null && isMatchingDoubleTap(pending, currentAction, event)) {
+            if (pending != null && isMatchingDoubleTap(pending, current, currentAction, event)) {
                 service.cancelPassThroughTap(pending.passThroughTap)
                 pendingTap = null
                 AccessibilityActionDispatcher.perform(
@@ -607,6 +783,7 @@ class EdgeAccessibilityService : AccessibilityService() {
 
         private fun isMatchingDoubleTap(
             pending: PendingTap,
+            current: TouchSession,
             currentAction: String,
             event: MotionEvent,
         ): Boolean {
@@ -615,7 +792,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                 EdgeGestureDetector.isDoubleTapMatch(
                     pendingEdge = edge,
                     currentEdge = edge,
-                    deltaTimeMs = event.eventTime - pending.eventTime,
+                    deltaTimeMs = current.createdAt - pending.eventTime,
                     timeoutMs = doubleTapTimeoutMs(),
                     dx = event.rawX - pending.x,
                     dy = event.rawY - pending.y,
@@ -631,17 +808,11 @@ class EdgeAccessibilityService : AccessibilityService() {
             ).toLong()
         }
 
-        private fun isConfirmedSwipeUp(
-            dx: Float,
-            dy: Float,
-            thresholdPx: Float,
-        ): Boolean {
-            if (dy >= 0f) return false
-            val vertical = abs(dy)
-            val horizontal = abs(dx)
-            val tolerance = RuntimeGestureConfig.swipeAngleDegrees.coerceIn(5, 85)
-            val verticalRatio = (1.65f - (tolerance - 5f) / 80f * 0.75f).coerceIn(0.9f, 1.65f)
-            return vertical >= thresholdPx && vertical > horizontal * verticalRatio
+        private fun longPressTimeoutMs(): Long {
+            return RuntimeGestureConfig.longPressTimeoutMs.coerceIn(
+                GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS,
+                GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS,
+            ).toLong()
         }
 
         private fun verticalZone(rawY: Float): String {
@@ -654,7 +825,11 @@ class EdgeAccessibilityService : AccessibilityService() {
             val downY: Float,
             val createdAt: Long,
             val zone: String,
-            var swipeUpConfirmed: Boolean = false,
+            var lastX: Float = downX,
+            var lastY: Float = downY,
+            var claimedGesture: String? = null,
+            var actionDispatched: Boolean = false,
+            var longPressRunnable: Runnable? = null,
             var pointerController: AccessibilityPointerController? = null,
         )
 

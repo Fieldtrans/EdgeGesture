@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0 - 2026-12-26
+
+- Added 5 edge gestures (`Swipe Up`, `Swipe Down`, `Swipe In`, `Double-Tap`, `Long-Press`), 12 bindable actions (including Recents on swipe-up/down, Screenshot, Lock Screen, Split Screen, Last App, and Automation tasks), independent Left/Right vertical ranges, optional Top/Mid/Bottom 3-zone actions, and long-press zone preset sync with undo (#1).
+- Added independent toggles for Swipe Gestures and Double-Tap with a one-time v3 schema upgrade migration that restores pre-existing non-`none` actions from v1.4.2 or earlier dev builds while keeping fresh installs clean.
+- Added pointer hover dwell long-press and live drag-and-drop across both engines (LSPosed live `ACTION_DOWN`/`MOVE`/`UP` injection and Accessibility 2-stage `continueStroke`), plus velocity-aware pointer smoothing, gain-scaled dwell jitter tolerance, anchored dwell ring rendering, active-dwell timeout extension, thread-safety locking, and virtual `deviceId <= 0` guard hardening.
+- Fixed `GlideSelect` ANR freeze when selecting `无动作` or switching actions (#2) by exiting the pointer loop immediately on selection and adding scrollable menus for long action lists; added full-`none` path regression tests.
+- Redesigned Scene Guard into Material 3 Expressive Bento tiles and polished `AppBlacklistSheet`; added opt-in **Pause on Keyboard** (default **OFF** so users can keep using edge gestures while typing, #1) and the system Quick Settings tile.
+- Replaced ad-hoc logging with **Timber 5.0.1** dual-process rolling logs (`RollingLogStore`, `XposedHookTree` mirroring to `XposedBridge.log`, `logcat`, and debounced IPC) and a new in-app `DiagnosticsSheet` with live health warnings, verbose trace toggle, filtering, copy, and `.txt` export.
+- Added `ScreenshotHelper` priority screenshots for LSPosed on HyperOS/newer Android, hardened cold-boot recovery (`SavedConfigProvider` 63s retry + durable `devicePrefs` mirror), and refined `HeroGestureCard` status accuracy.
+- Upgraded Automation with weekday schedules, post-unlock 5-second skippable catch-up countdowns, and single-task JSON import/export/clipboard sharing.
+
 ## 1.4.2 - 2026-12-25
 
 - Added full English + Simplified Chinese language support with an in-app `GlideSelect` language switcher (`Follow System` / `简体中文` / `English`) and Android 13+ per-app language config (`locales_config.xml`).

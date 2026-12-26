@@ -27,11 +27,15 @@ import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import com.example.edgegesture.compat.VersionCompat
+import com.example.edgegesture.logging.AppLogger
 import de.robv.android.xposed.XposedBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 object OneHandPointer {
@@ -56,6 +60,16 @@ object OneHandPointer {
         @Volatile var lastY: Float,
     )
 
+    private class LiveDragStroke(
+        val contextRef: WeakReference<Context>,
+        val downTime: Long,
+        val touchArea: Float,
+        var lastX: Float,
+        var lastY: Float,
+        var heartbeatRunnable: Runnable? = null,
+        var inDrag: Boolean = false,
+    )
+
     @Volatile private var cachedSetDisplayIdMethod: Method? = null
 
     @Volatile private var cachedImInjectMethod: Method? = null
@@ -74,8 +88,8 @@ object OneHandPointer {
         val width: Float,
         val height: Float,
         val margin: Float,
-        var anchorX: Float,
-        var anchorY: Float,
+        @Volatile var anchorX: Float,
+        @Volatile var anchorY: Float,
         val controlRadius: Float,
         val controlAlpha: Int,
         val sensitivity: Float,
@@ -97,21 +111,28 @@ object OneHandPointer {
         var lastFingerY: Float,
         var basePointerX: Float,
         var basePointerY: Float,
-        var pointerX: Float,
-        var pointerY: Float,
+        @Volatile var pointerX: Float,
+        @Volatile var pointerY: Float,
         var targetX: Float,
         var targetY: Float,
         var waitingForControlOrigin: Boolean = true,
         var settleMoveCount: Int = CONTROL_START_SKIP_MOVES,
-        var timeoutRunnable: Runnable? = null,
+        @Volatile var timeoutRunnable: Runnable? = null,
         var notificationShadeRunnable: Runnable? = null,
         var notificationShadeTriggered: Boolean = false,
         var notificationPreviewProgress: Float = 0f,
         var wasInsideCancelCircle: Boolean = true,
         var wasInsideHotspot: Boolean = false,
+        val dwellLock: Any = Any(),
+        val density: Float = 1f,
+        val startedAtMs: Long = SystemClock.uptimeMillis(),
+        @Volatile var everLeftCancelCircle: Boolean = false,
+        @Volatile var everArmedDwell: Boolean = false,
+        var dwellChargeResetCount: Int = 0,
         val dwellMachine: PointerDwellMachine,
-        var dwellResult: PointerDwellMachine.StepResult = dwellMachine.lastResult,
-        var dwellTickRunnable: Runnable? = null,
+        @Volatile var dwellResult: PointerDwellMachine.StepResult = dwellMachine.lastResult,
+        @Volatile var dwellTickRunnable: Runnable? = null,
+        @Volatile var liveStroke: LiveDragStroke? = null,
     )
 
     fun isActive(): Boolean {
@@ -126,7 +147,10 @@ object OneHandPointer {
                 session.also { session = null }
             } ?: return
         stopDwellTicker(current)
-        current.dwellMachine.reset()
+        abortLiveDwellStroke(current)
+        synchronized(current.dwellLock) {
+            current.dwellResult = current.dwellMachine.reset()
+        }
         cancelNotificationShadeHold(current)
         cancelTimeout(current)
         dismissWithAnimation(current, confirmed = false)
@@ -246,6 +270,20 @@ object OneHandPointer {
                 )
             }
 
+        val initialDensity = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val initialBaseSensitivity =
+            if (controlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                (RuntimeGestureConfig.trackerSensitivity / 100f).coerceAtLeast(0.1f)
+            } else {
+                sensitivity.coerceAtLeast(0.1f)
+            }
+        val initialModeGain =
+            if (controlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                TRACKER_CURSOR_GAIN
+            } else {
+                LINE_ARROW_GAIN
+            }
+        val initialGain = initialBaseSensitivity * initialModeGain * (maxPointerSpeed / bounds.second).coerceIn(0.4f, 5f)
         val newSession =
             Session(
                 contextRef = java.lang.ref.WeakReference(context.applicationContext ?: context),
@@ -282,14 +320,16 @@ object OneHandPointer {
                 targetY = initialPointer.second,
                 waitingForControlOrigin = false,
                 settleMoveCount = 0,
+                density = initialDensity,
                 dwellMachine =
                     PointerDwellMachine.fromDensity(
-                        density = context.resources.displayMetrics.density,
+                        density = initialDensity,
                         dwellDurationMs =
                             RuntimeGestureConfig.pointerDwellMs
                                 .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
                                 .toLong(),
                         mode = RuntimeGestureConfig.pointerDwellMode,
+                        gainScale = initialGain,
                     ),
             )
         val installed =
@@ -339,7 +379,12 @@ object OneHandPointer {
         scheduleTimeout(newSession)
         updateNotificationShadeHold(newSession)
         updateDwell(newSession, SystemClock.uptimeMillis())
-        DebugLog.info("one hand pointer started")
+        AppLogger.i(
+            "Pointer",
+            "started style=$controlStyle dwellMode=${RuntimeGestureConfig.pointerDwellMode} " +
+                "dwellMs=${RuntimeGestureConfig.pointerDwellMs} gain=${"%.2f".format(initialGain)} " +
+                "cancelDp=${RuntimeGestureConfig.pointerRadiusDp} smoothing=${RuntimeGestureConfig.pointerSmoothing}",
+        )
         return true
     }
 
@@ -472,9 +517,22 @@ object OneHandPointer {
     }
 
     private fun renderPointerAtTarget(current: Session) {
-        current.pointerX = current.targetX
-        current.pointerY = current.targetY
+        val smoothingPercent =
+            if (current.controlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                RuntimeGestureConfig.trackerSmoothing
+            } else {
+                RuntimeGestureConfig.pointerSmoothing
+            }
+        val stepDp =
+            hypot(current.targetX - current.pointerX, current.targetY - current.pointerY) /
+                current.density.coerceAtLeast(1f)
+        val alpha = PointerDwellMachine.computeSmoothingAlpha(stepDp, smoothingPercent)
+        current.pointerX += (current.targetX - current.pointerX) * alpha
+        current.pointerY += (current.targetY - current.pointerY) * alpha
         val insideCancel = shouldCancelClick(current)
+        if (!insideCancel) {
+            current.everLeftCancelCircle = true
+        }
         if (insideCancel != current.wasInsideCancelCircle) {
             current.wasInsideCancelCircle = insideCancel
             current.contextRef.get()?.let { ctx ->
@@ -482,6 +540,10 @@ object OneHandPointer {
             }
         }
         updateDwell(current, SystemClock.uptimeMillis())
+        val isDragArmed = synchronized(current.dwellLock) { current.dwellResult.state is PointerDwellMachine.State.DragArmed }
+        if (isDragArmed && current.liveStroke != null) {
+            moveLiveDwellStroke(current, current.pointerX, current.pointerY)
+        }
         current.overlay.moveTo(
             current.anchorX,
             current.anchorY,
@@ -602,8 +664,20 @@ object OneHandPointer {
         val arrowTipY = current.pointerY
         val tapTouchArea = current.touchArea
         val shouldClick = click && !shouldCancelClick(current)
-        val releaseAction = current.dwellMachine.resolveRelease(arrowTipX, arrowTipY)
-        current.dwellResult = current.dwellMachine.reset()
+        val (releaseAction, wasDragging, chargeResets) =
+            synchronized(current.dwellLock) {
+                val action = current.dwellMachine.resolveRelease(arrowTipX, arrowTipY)
+                val dragging = current.dwellMachine.state is PointerDwellMachine.State.DragArmed
+                current.dwellResult = current.dwellMachine.reset()
+                Triple(action, dragging, current.dwellChargeResetCount)
+            }
+        val existingLiveStroke = current.liveStroke
+        current.liveStroke = null
+        AppLogger.i(
+            "Pointer",
+            "finish click=$click shouldClick=$shouldClick action=${releaseAction::class.simpleName} " +
+                "leftCancel=${current.everLeftCancelCircle} armed=${current.everArmedDwell} chargeResets=$chargeResets",
+        )
 
         synchronized(sessionLock) {
             if (session === current) {
@@ -617,7 +691,8 @@ object OneHandPointer {
         val appContext = context.applicationContext ?: context
         if (shouldClick) {
             val notificationTap =
-                RuntimeGestureConfig.notificationShadeMode ==
+                !wasDragging &&
+                    RuntimeGestureConfig.notificationShadeMode ==
                     GestureConfig.NOTIFICATION_SHADE_RELEASE &&
                     isInsideNotificationHotspot(current, arrowTipX, arrowTipY)
             val hapticCue =
@@ -629,6 +704,150 @@ object OneHandPointer {
             HapticEngine.perform(appContext, hapticCue)
             postToMain {
                 cancelPendingPostTap()
+                if (existingLiveStroke != null) {
+                    cancelLiveStrokeHeartbeat(existingLiveStroke)
+                    if (notificationTap) {
+                        injectCancelForLiveStroke(existingLiveStroke)
+                    } else if (!shouldDispatchPostTap(
+                            physicalStreamGeneration.get(),
+                            finishedPhysicalGen,
+                            cancelGeneration.get(),
+                            finishedCancelGen,
+                        )
+                    ) {
+                        injectCancelForLiveStroke(existingLiveStroke)
+                        return@postToMain
+                    } else if (!DeviceState.canRunGestures(appContext)) {
+                        injectCancelForLiveStroke(existingLiveStroke)
+                        return@postToMain
+                    } else {
+                        when (releaseAction) {
+                            is PointerDwellMachine.ReleaseAction.Drag -> {
+                                ClickFeedbackOverlay(
+                                    appContext,
+                                    releaseAction.endX,
+                                    releaseAction.endY,
+                                    tapTouchArea,
+                                    current.color,
+                                    FeedbackKind.DRAG,
+                                ).show()
+                                existingLiveStroke.lastX = releaseAction.endX
+                                existingLiveStroke.lastY = releaseAction.endY
+                                injectSingleTouchEvent(
+                                    context = appContext,
+                                    downTime = existingLiveStroke.downTime,
+                                    eventTime = SystemClock.uptimeMillis(),
+                                    action = MotionEvent.ACTION_MOVE,
+                                    x = releaseAction.endX,
+                                    y = releaseAction.endY,
+                                    touchArea = existingLiveStroke.touchArea,
+                                )
+                                injectSingleTouchEvent(
+                                    context = appContext,
+                                    downTime = existingLiveStroke.downTime,
+                                    eventTime = SystemClock.uptimeMillis(),
+                                    action = MotionEvent.ACTION_UP,
+                                    x = releaseAction.endX,
+                                    y = releaseAction.endY,
+                                    touchArea = existingLiveStroke.touchArea,
+                                )
+                                DebugLog.info(
+                                    "live drag dropped (${releaseAction.startX},${releaseAction.startY})" +
+                                        "->(${releaseAction.endX},${releaseAction.endY})",
+                                )
+                                return@postToMain
+                            }
+
+                            is PointerDwellMachine.ReleaseAction.LongPress -> {
+                                ClickFeedbackOverlay(
+                                    appContext,
+                                    releaseAction.x,
+                                    releaseAction.y,
+                                    tapTouchArea,
+                                    current.color,
+                                    FeedbackKind.LONG_PRESS,
+                                ).show()
+                                val elapsed = (SystemClock.uptimeMillis() - existingLiveStroke.downTime).coerceAtLeast(0L)
+                                val remaining = (releaseAction.durationMs - elapsed).coerceAtLeast(0L)
+                                if (remaining == 0L) {
+                                    injectSingleTouchEvent(
+                                        context = appContext,
+                                        downTime = existingLiveStroke.downTime,
+                                        eventTime = SystemClock.uptimeMillis(),
+                                        action = MotionEvent.ACTION_UP,
+                                        x = releaseAction.x,
+                                        y = releaseAction.y,
+                                        touchArea = existingLiveStroke.touchArea,
+                                    )
+                                    DebugLog.info("live long press finished immediately x=${releaseAction.x} y=${releaseAction.y}")
+                                } else {
+                                    val synthetic =
+                                        ActiveSyntheticStroke(
+                                            contextRef = existingLiveStroke.contextRef,
+                                            downTime = existingLiveStroke.downTime,
+                                            touchArea = existingLiveStroke.touchArea,
+                                            lastX = releaseAction.x,
+                                            lastY = releaseAction.y,
+                                        )
+                                    synchronized(pendingRunnablesLock) {
+                                        activeSyntheticStroke = synthetic
+                                    }
+                                    var hb = LONG_PRESS_HEARTBEAT_MS
+                                    while (hb < remaining) {
+                                        schedulePostGesture(hb) {
+                                            if (!isStrokeValid(appContext, synthetic, finishedPhysicalGen, finishedCancelGen)) {
+                                                abortActiveStroke(synthetic)
+                                                return@schedulePostGesture
+                                            }
+                                            injectSingleTouchEvent(
+                                                context = appContext,
+                                                downTime = synthetic.downTime,
+                                                eventTime = SystemClock.uptimeMillis(),
+                                                action = MotionEvent.ACTION_MOVE,
+                                                x = releaseAction.x,
+                                                y = releaseAction.y,
+                                                touchArea = synthetic.touchArea,
+                                            )
+                                        }
+                                        hb += LONG_PRESS_HEARTBEAT_MS
+                                    }
+                                    schedulePostGesture(remaining) {
+                                        if (!isStrokeValid(appContext, synthetic, finishedPhysicalGen, finishedCancelGen)) {
+                                            abortActiveStroke(synthetic)
+                                            return@schedulePostGesture
+                                        }
+                                        val shouldFinish =
+                                            synchronized(pendingRunnablesLock) {
+                                                if (activeSyntheticStroke === synthetic) {
+                                                    activeSyntheticStroke = null
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                        if (shouldFinish) {
+                                            injectSingleTouchEvent(
+                                                context = appContext,
+                                                downTime = synthetic.downTime,
+                                                eventTime = SystemClock.uptimeMillis(),
+                                                action = MotionEvent.ACTION_UP,
+                                                x = releaseAction.x,
+                                                y = releaseAction.y,
+                                                touchArea = synthetic.touchArea,
+                                            )
+                                            DebugLog.info("live long press completed x=${releaseAction.x} y=${releaseAction.y}")
+                                        }
+                                    }
+                                }
+                                return@postToMain
+                            }
+
+                            is PointerDwellMachine.ReleaseAction.Tap -> {
+                                injectCancelForLiveStroke(existingLiveStroke)
+                            }
+                        }
+                    }
+                }
                 if (notificationTap) {
                     schedulePostGesture(TAP_AFTER_OVERLAY_DISMISS_MS) {
                         if (!shouldDispatchPostTap(
@@ -660,7 +879,13 @@ object OneHandPointer {
                             is PointerDwellMachine.ReleaseAction.LongPress -> releaseAction.x to releaseAction.y
                             is PointerDwellMachine.ReleaseAction.Drag -> releaseAction.endX to releaseAction.endY
                         }
-                    ClickFeedbackOverlay(appContext, feedbackX, feedbackY, tapTouchArea, current.color).show()
+                    val feedbackKind =
+                        when (releaseAction) {
+                            is PointerDwellMachine.ReleaseAction.Tap -> FeedbackKind.TAP
+                            is PointerDwellMachine.ReleaseAction.LongPress -> FeedbackKind.LONG_PRESS
+                            is PointerDwellMachine.ReleaseAction.Drag -> FeedbackKind.DRAG
+                        }
+                    ClickFeedbackOverlay(appContext, feedbackX, feedbackY, tapTouchArea, current.color, feedbackKind).show()
                     schedulePostGesture(TAP_AFTER_OVERLAY_DISMISS_MS) {
                         if (!shouldDispatchPostTap(
                                 physicalStreamGeneration.get(),
@@ -692,6 +917,14 @@ object OneHandPointer {
                                 }
 
                                 is PointerDwellMachine.ReleaseAction.Drag -> {
+                                    val adaptiveDuration =
+                                        PointerDwellMachine.computeAdaptiveDragDurationMs(
+                                            startX = releaseAction.startX,
+                                            startY = releaseAction.startY,
+                                            endX = releaseAction.endX,
+                                            endY = releaseAction.endY,
+                                            density = appContext.resources.displayMetrics.density,
+                                        )
                                     injectDrag(
                                         appContext,
                                         releaseAction.startX,
@@ -699,7 +932,7 @@ object OneHandPointer {
                                         releaseAction.endX,
                                         releaseAction.endY,
                                         tapTouchArea,
-                                        releaseAction.durationMs,
+                                        adaptiveDuration,
                                         finishedPhysicalGen,
                                         finishedCancelGen,
                                     )
@@ -711,9 +944,17 @@ object OneHandPointer {
                     }
                 }
             }
-        } else if (click) {
-            HapticEngine.perform(appContext, HapticEngine.HapticCue.CANCEL)
-            DebugLog.info("tap canceled length=${lineLength(current)}")
+        } else {
+            if (existingLiveStroke != null) {
+                postToMain {
+                    cancelLiveStrokeHeartbeat(existingLiveStroke)
+                    injectCancelForLiveStroke(existingLiveStroke)
+                }
+            }
+            if (click) {
+                HapticEngine.perform(appContext, HapticEngine.HapticCue.CANCEL)
+                DebugLog.info("tap canceled length=${lineLength(current)}")
+            }
         }
     }
 
@@ -721,29 +962,68 @@ object OneHandPointer {
         current: Session,
         nowMs: Long,
     ) {
+        val px = current.pointerX
+        val py = current.pointerY
         val insideCancel = shouldCancelClick(current)
-        val insideHotspot = isInsideNotificationHotspot(current, current.pointerX, current.pointerY)
-        val result =
-            current.dwellMachine.update(
-                x = current.pointerX,
-                y = current.pointerY,
-                nowMs = nowMs,
-                cancelled = insideCancel,
-                insideNotificationHotspot = insideHotspot,
-                mode = RuntimeGestureConfig.pointerDwellMode,
-                dwellDurationMs =
-                    RuntimeGestureConfig.pointerDwellMs
-                        .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
-                        .toLong(),
-            )
-        current.dwellResult = result
+        val activeMode = GestureConfig.sanitizePointerDwellMode(RuntimeGestureConfig.pointerDwellMode)
+        val result: PointerDwellMachine.StepResult
+        val isCurrentlyTap: Boolean
+        synchronized(current.dwellLock) {
+            val prevState = current.dwellMachine.state
+            val isCurrentlyDragging = prevState is PointerDwellMachine.State.DragArmed
+            val insideHotspot =
+                if (isCurrentlyDragging) {
+                    false
+                } else {
+                    isInsideNotificationHotspot(current, px, py)
+                }
+            result =
+                current.dwellMachine.update(
+                    x = px,
+                    y = py,
+                    nowMs = nowMs,
+                    cancelled = insideCancel,
+                    insideNotificationHotspot = insideHotspot,
+                    mode = activeMode,
+                    dwellDurationMs =
+                        RuntimeGestureConfig.pointerDwellMs
+                            .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+                            .toLong(),
+                )
+            if (prevState is PointerDwellMachine.State.Charging &&
+                result.state is PointerDwellMachine.State.Charging &&
+                prevState.startedAtMs != result.state.startedAtMs
+            ) {
+                current.dwellChargeResetCount += 1
+            }
+            current.dwellResult = result
+            isCurrentlyTap = result.state is PointerDwellMachine.State.Tap
+        }
+        if (isCurrentlyTap && current.liveStroke != null) {
+            abortLiveDwellStroke(current)
+        }
         if (result.justArmed) {
+            current.everArmedDwell = true
+            AppLogger.i("Pointer", "dwell armed mode=$activeMode x=$px y=$py")
             current.contextRef.get()?.let { ctx ->
                 HapticEngine.perform(ctx, HapticEngine.HapticCue.ACTION_CONFIRM)
             }
+            if (activeMode == GestureConfig.POINTER_DWELL_LONG_PRESS_DRAG) {
+                val armed = result.state as? PointerDwellMachine.State.LongPressArmed
+                if (armed != null) {
+                    startLiveDwellStroke(current, armed.anchorX, armed.anchorY)
+                }
+            }
         } else if (result.justStartedDrag) {
+            AppLogger.i(
+                "Pointer",
+                "dwell drag started (${result.dragStartX},${result.dragStartY})->($px,$py)",
+            )
             current.contextRef.get()?.let { ctx ->
                 HapticEngine.perform(ctx, HapticEngine.HapticCue.THRESHOLD_TICK)
+            }
+            if (current.liveStroke != null) {
+                moveLiveDwellStroke(current, px, py)
             }
         }
         if (result.needsTick) {
@@ -753,46 +1033,184 @@ object OneHandPointer {
         }
     }
 
-    private fun startDwellTickerIfNeeded(current: Session) {
-        if (current.dwellTickRunnable != null) return
-        val runnable =
-            object : Runnable {
-                override fun run() {
-                    if (session !== current) {
-                        current.dwellTickRunnable = null
-                        return
-                    }
-                    updateDwell(current, SystemClock.uptimeMillis())
-                    current.overlay.moveTo(
-                        current.anchorX,
-                        current.anchorY,
-                        current.controlRadius,
-                        current.controlAlpha,
-                        current.arrowSize,
-                        current.lineWidth,
-                        current.trackerBallSize,
-                        current.touchArea,
-                        current.color,
-                        current.pointerX,
-                        current.pointerY,
-                        current.controlStyle,
-                        current.notificationPreviewProgress,
-                        current.dwellResult,
-                    )
-                    if (current.dwellResult.needsTick && session === current) {
-                        ensureMainHandler().postDelayed(this, PointerDwellMachine.TICK_INTERVAL_MS)
-                    } else {
-                        current.dwellTickRunnable = null
+    private fun startLiveDwellStroke(
+        current: Session,
+        anchorX: Float,
+        anchorY: Float,
+    ) {
+        val ctx = current.contextRef.get() ?: return
+        postToMain {
+            if (session !== current || current.liveStroke != null) return@postToMain
+            val downTime = SystemClock.uptimeMillis()
+            val stroke =
+                LiveDragStroke(
+                    contextRef = current.contextRef,
+                    downTime = downTime,
+                    touchArea = current.touchArea,
+                    lastX = anchorX,
+                    lastY = anchorY,
+                )
+            InputInjectionGuard.registerTap(downTime)
+            val downOk =
+                injectSingleTouchEvent(
+                    context = ctx,
+                    downTime = downTime,
+                    eventTime = downTime,
+                    action = MotionEvent.ACTION_DOWN,
+                    x = anchorX,
+                    y = anchorY,
+                    touchArea = current.touchArea,
+                )
+            if (!downOk) {
+                AppLogger.w("Pointer", "live dwell ACTION_DOWN failed x=$anchorX y=$anchorY")
+                return@postToMain
+            }
+            current.liveStroke = stroke
+            val heartbeat =
+                object : Runnable {
+                    override fun run() {
+                        if (session !== current || current.liveStroke !== stroke || stroke.inDrag) {
+                            stroke.heartbeatRunnable = null
+                            return
+                        }
+                        if (!DeviceState.canRunGestures(ctx)) {
+                            abortLiveDwellStroke(current)
+                            return
+                        }
+                        injectSingleTouchEvent(
+                            context = ctx,
+                            downTime = stroke.downTime,
+                            eventTime = SystemClock.uptimeMillis(),
+                            action = MotionEvent.ACTION_MOVE,
+                            x = stroke.lastX,
+                            y = stroke.lastY,
+                            touchArea = stroke.touchArea,
+                        )
+                        ensureMainHandler().postDelayed(this, LONG_PRESS_HEARTBEAT_MS)
                     }
                 }
+            stroke.heartbeatRunnable = heartbeat
+            ensureMainHandler().postDelayed(heartbeat, LONG_PRESS_HEARTBEAT_MS)
+            AppLogger.i("Pointer", "live dwell started x=$anchorX y=$anchorY")
+        }
+    }
+
+    private fun moveLiveDwellStroke(
+        current: Session,
+        x: Float,
+        y: Float,
+    ) {
+        val ctx = current.contextRef.get() ?: return
+        postToMain {
+            val stroke = current.liveStroke ?: return@postToMain
+            if (session !== current) return@postToMain
+            if (!stroke.inDrag) {
+                stroke.inDrag = true
+                cancelLiveStrokeHeartbeat(stroke)
             }
-        current.dwellTickRunnable = runnable
+            val dx = x - stroke.lastX
+            val dy = y - stroke.lastY
+            if (dx * dx + dy * dy < 0.25f) return@postToMain
+            stroke.lastX = x
+            stroke.lastY = y
+            injectSingleTouchEvent(
+                context = ctx,
+                downTime = stroke.downTime,
+                eventTime = SystemClock.uptimeMillis(),
+                action = MotionEvent.ACTION_MOVE,
+                x = x,
+                y = y,
+                touchArea = stroke.touchArea,
+            )
+        }
+    }
+
+    private fun abortLiveDwellStroke(current: Session) {
+        val stroke = current.liveStroke ?: return
+        current.liveStroke = null
+        postToMain {
+            cancelLiveStrokeHeartbeat(stroke)
+            injectCancelForLiveStroke(stroke)
+        }
+    }
+
+    private fun cancelLiveStrokeHeartbeat(stroke: LiveDragStroke) {
+        val runnable = stroke.heartbeatRunnable ?: return
+        stroke.heartbeatRunnable = null
+        mainHandler?.removeCallbacks(runnable)
+    }
+
+    private fun injectCancelForLiveStroke(stroke: LiveDragStroke) {
+        stroke.contextRef.get()?.let { ctx ->
+            injectSingleTouchEvent(
+                context = ctx,
+                downTime = stroke.downTime,
+                eventTime = SystemClock.uptimeMillis(),
+                action = MotionEvent.ACTION_CANCEL,
+                x = stroke.lastX,
+                y = stroke.lastY,
+                touchArea = stroke.touchArea,
+            )
+            DebugLog.info("live dwell stroke cancelled")
+        }
+    }
+
+    private fun startDwellTickerIfNeeded(current: Session) {
+        val runnable =
+            synchronized(current.dwellLock) {
+                if (current.dwellTickRunnable != null) return
+                lateinit var task: Runnable
+                task =
+                    object : Runnable {
+                        override fun run() {
+                            if (session !== current) {
+                                synchronized(current.dwellLock) {
+                                    if (current.dwellTickRunnable === task) {
+                                        current.dwellTickRunnable = null
+                                    }
+                                }
+                                return
+                            }
+                            updateDwell(current, SystemClock.uptimeMillis())
+                            val snapshot = current.dwellResult
+                            current.overlay.moveTo(
+                                current.anchorX,
+                                current.anchorY,
+                                current.controlRadius,
+                                current.controlAlpha,
+                                current.arrowSize,
+                                current.lineWidth,
+                                current.trackerBallSize,
+                                current.touchArea,
+                                current.color,
+                                current.pointerX,
+                                current.pointerY,
+                                current.controlStyle,
+                                current.notificationPreviewProgress,
+                                snapshot,
+                            )
+                            if (snapshot.needsTick && session === current) {
+                                ensureMainHandler().postDelayed(this, PointerDwellMachine.TICK_INTERVAL_MS)
+                            } else {
+                                synchronized(current.dwellLock) {
+                                    if (current.dwellTickRunnable === task) {
+                                        current.dwellTickRunnable = null
+                                    }
+                                }
+                            }
+                        }
+                    }
+                current.dwellTickRunnable = task
+                task
+            }
         ensureMainHandler().postDelayed(runnable, PointerDwellMachine.TICK_INTERVAL_MS)
     }
 
     private fun stopDwellTicker(current: Session) {
-        val runnable = current.dwellTickRunnable ?: return
-        current.dwellTickRunnable = null
+        val runnable =
+            synchronized(current.dwellLock) {
+                current.dwellTickRunnable.also { current.dwellTickRunnable = null }
+            } ?: return
         mainHandler?.removeCallbacks(runnable)
     }
 
@@ -804,8 +1222,22 @@ object OneHandPointer {
     }
 
     private fun scheduleTimeout(current: Session) {
-        val runnable =
+        lateinit var runnable: Runnable
+        runnable =
             Runnable {
+                val timeoutMs = RuntimeGestureConfig.pointerTimeoutMs.coerceIn(2_000, 10_000).toLong()
+                val dwellState = synchronized(current.dwellLock) { current.dwellMachine.state }
+                if (session === current &&
+                    dwellState !is PointerDwellMachine.State.Tap &&
+                    SystemClock.uptimeMillis() - current.startedAtMs < MAX_ACTIVE_DWELL_SESSION_MS
+                ) {
+                    postToMain {
+                        if (session === current && current.timeoutRunnable === runnable) {
+                            mainHandler?.postDelayed(runnable, timeoutMs)
+                        }
+                    }
+                    return@Runnable
+                }
                 val active =
                     synchronized(sessionLock) {
                         if (session !== current) {
@@ -817,10 +1249,13 @@ object OneHandPointer {
                     }
                 if (!active) return@Runnable
                 stopDwellTicker(current)
-                current.dwellMachine.reset()
+                abortLiveDwellStroke(current)
+                synchronized(current.dwellLock) {
+                    current.dwellResult = current.dwellMachine.reset()
+                }
                 cancelNotificationShadeHold(current)
                 dismissWithAnimation(current, confirmed = false)
-                DebugLog.info("pointer auto canceled by timeout")
+                AppLogger.i("Pointer", "pointer auto canceled by timeout")
             }
         current.timeoutRunnable = runnable
         postToMain {
@@ -839,6 +1274,28 @@ object OneHandPointer {
     }
 
     private fun updateNotificationShadeHold(current: Session) {
+        if (current.dwellMachine.state is PointerDwellMachine.State.DragArmed) {
+            if (current.notificationPreviewProgress != 0f) {
+                current.notificationPreviewProgress = 0f
+                current.overlay.moveTo(
+                    current.anchorX,
+                    current.anchorY,
+                    current.controlRadius,
+                    current.controlAlpha,
+                    current.arrowSize,
+                    current.lineWidth,
+                    current.trackerBallSize,
+                    current.touchArea,
+                    current.color,
+                    current.pointerX,
+                    current.pointerY,
+                    current.controlStyle,
+                    0f,
+                    current.dwellResult,
+                )
+            }
+            return
+        }
         updateNotificationPreview(current)
 
         if (RuntimeGestureConfig.notificationShadeMode != GestureConfig.NOTIFICATION_SHADE_TOUCH) return
@@ -1134,12 +1591,13 @@ object OneHandPointer {
         }
 
         val safeDuration = durationMs.coerceAtLeast(DRAG_MOVE_STEPS * 4L)
-        for (i in 1..DRAG_MOVE_STEPS) {
-            val fraction = i.toFloat() / (DRAG_MOVE_STEPS + 1).toFloat()
+        val steps = (safeDuration / 16L).toInt().coerceIn(DRAG_MOVE_STEPS, 26)
+        for (i in 1..steps) {
+            val fraction = i.toFloat() / (steps + 1).toFloat()
             val eased = fraction * fraction * (3f - 2f * fraction)
             val stepX = startX + (endX - startX) * eased
             val stepY = startY + (endY - startY) * eased
-            val stepDelay = (safeDuration * i / (DRAG_MOVE_STEPS + 1)).coerceAtLeast(1L)
+            val stepDelay = (safeDuration * i / (steps + 1)).coerceAtLeast(1L)
             schedulePostGesture(stepDelay) {
                 if (!isStrokeValid(context, stroke, finishedPhysicalGen, finishedCancelGen)) {
                     abortActiveStroke(stroke)
@@ -1159,7 +1617,26 @@ object OneHandPointer {
             }
         }
 
+        // Landing settle hold so sliders/scrolls drop accurately without unwanted fling.
         schedulePostGesture(safeDuration) {
+            if (!isStrokeValid(context, stroke, finishedPhysicalGen, finishedCancelGen)) {
+                abortActiveStroke(stroke)
+                return@schedulePostGesture
+            }
+            stroke.lastX = endX
+            stroke.lastY = endY
+            injectSingleTouchEvent(
+                context = context,
+                downTime = downTime,
+                eventTime = SystemClock.uptimeMillis(),
+                action = MotionEvent.ACTION_MOVE,
+                x = endX,
+                y = endY,
+                touchArea = touchArea,
+            )
+        }
+
+        schedulePostGesture(safeDuration + PointerDwellMachine.DRAG_SETTLE_HOLD_MS) {
             if (!isStrokeValid(context, stroke, finishedPhysicalGen, finishedCancelGen)) {
                 abortActiveStroke(stroke)
                 return@schedulePostGesture
@@ -1714,6 +2191,23 @@ object OneHandPointer {
             private var displayedNotificationProgress = 0f
             private var notificationPreviewAnimator: ValueAnimator? = null
             private var notificationPreviewReady = false
+            private var armPopProgress = 1f
+            private var armPopAnimator: ValueAnimator? = null
+            private var dwellLoopActive = false
+            private val dwellLoopRunnable: Runnable =
+                object : Runnable {
+                    override fun run() {
+                        if (!dwellLoopActive) return
+                        if (dwellState is PointerDwellMachine.State.LongPressArmed ||
+                            dwellState is PointerDwellMachine.State.DragArmed
+                        ) {
+                            postInvalidateOnAnimation()
+                            postOnAnimation(this)
+                        } else {
+                            dwellLoopActive = false
+                        }
+                    }
+                }
             private var cachedMistShader: Shader? = null
             private var cachedMistLeft = -1f
             private var cachedMistRight = -1f
@@ -1779,9 +2273,49 @@ object OneHandPointer {
             private val notificationAreaRect = RectF()
 
             fun cancelNotificationPreviewAnimator() {
+                stopDwellVisualAnimations()
                 val prev = notificationPreviewAnimator
                 notificationPreviewAnimator = null
                 prev?.cancel()
+            }
+
+            private fun startArmPopAnimation() {
+                armPopAnimator?.cancel()
+                armPopProgress = 0f
+                armPopAnimator =
+                    ValueAnimator.ofFloat(0f, 1f).apply {
+                        duration = 220L
+                        interpolator = DecelerateInterpolator(1.2f)
+                        addUpdateListener { anim ->
+                            armPopProgress = anim.animatedValue as Float
+                            postInvalidateOnAnimation()
+                        }
+                        addListener(
+                            object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    if (armPopAnimator === animation) armPopAnimator = null
+                                }
+                            },
+                        )
+                        start()
+                    }
+            }
+
+            private fun ensureDwellLoop() {
+                if (dwellLoopActive) return
+                dwellLoopActive = true
+                postOnAnimation(dwellLoopRunnable)
+            }
+
+            private fun stopDwellLoop() {
+                dwellLoopActive = false
+                removeCallbacks(dwellLoopRunnable)
+            }
+
+            private fun stopDwellVisualAnimations() {
+                stopDwellLoop()
+                armPopAnimator?.cancel()
+                armPopAnimator = null
             }
 
             override fun onDetachedFromWindow() {
@@ -1861,10 +2395,26 @@ object OneHandPointer {
                 this.trackerBallSize = trackerBallSize
                 this.touchArea = touchArea
                 this.style = style
+                val prevDwellState = this.dwellState
                 this.dwellState = dwellState
                 this.dwellProgress = newDwellProgress
                 this.dragStartX = dragStartX
                 this.dragStartY = dragStartY
+                if (dwellState is PointerDwellMachine.State.LongPressArmed &&
+                    prevDwellState !is PointerDwellMachine.State.LongPressArmed
+                ) {
+                    startArmPopAnimation()
+                    ensureDwellLoop()
+                } else if (dwellState is PointerDwellMachine.State.DragArmed) {
+                    ensureDwellLoop()
+                } else if (dwellState is PointerDwellMachine.State.Tap || dwellState is PointerDwellMachine.State.Charging) {
+                    stopDwellLoop()
+                    if (dwellState is PointerDwellMachine.State.Tap) {
+                        armPopAnimator?.cancel()
+                        armPopAnimator = null
+                        armPopProgress = 1f
+                    }
+                }
                 val previousTarget = this.notificationPreviewProgress
                 this.notificationPreviewProgress = newNotificationPreviewProgress
                 this.notificationPreviewReady = newNotificationPreviewProgress >= NOTIFICATION_READY_PROGRESS
@@ -1947,7 +2497,7 @@ object OneHandPointer {
                             val tipY = visualStartY + (pointerY - visualStartY) * p
                             drawArrowLine(canvas, visualStartX, visualStartY, tipX, tipY, wingScale = 0.65f + 0.35f * p)
                         }
-                        drawDwellOverlay(canvas, pointerX, pointerY, alphaFactor)
+                        drawDwellOverlay(canvas, pointerX, pointerY, alphaFactor, dismissT = 0f, isConfirmDismiss = false)
                     }
 
                     AnimMode.CONFIRM_DISMISS -> {
@@ -1964,9 +2514,11 @@ object OneHandPointer {
                             linePaint.strokeWidth = savedLineWidth * (1f - 0.45f * t)
                             drawArrowLine(canvas, visualStartX, visualStartY, pointerX, pointerY)
                         }
+                        drawDwellOverlay(canvas, pointerX, pointerY, alphaFactor, dismissT = t, isConfirmDismiss = true)
                     }
 
                     AnimMode.CANCEL_DISMISS -> {
+                        val t = 1f - p
                         if (style == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
                             val retractScale = 0.65f + 0.35f * p
                             drawTracker(canvas, radiusScale = retractScale)
@@ -1979,6 +2531,7 @@ object OneHandPointer {
                             val tipY = visualStartY + (pointerY - visualStartY) * p
                             drawArrowLine(canvas, visualStartX, visualStartY, tipX, tipY)
                         }
+                        drawDwellOverlay(canvas, pointerX, pointerY, alphaFactor, dismissT = t, isConfirmDismiss = false)
                     }
                 }
 
@@ -1994,48 +2547,98 @@ object OneHandPointer {
                 cx: Float,
                 cy: Float,
                 alphaFactor: Float,
+                dismissT: Float,
+                isConfirmDismiss: Boolean,
             ) {
                 val baseColor = linePaint.color
                 val r = Color.red(baseColor)
                 val g = Color.green(baseColor)
                 val b = Color.blue(baseColor)
-                val arcRadius = touchArea * 0.85f + dp(10f)
+                val baseArcRadius = touchArea * 0.85f + dp(10f)
                 val strokePx = dp(2.5f)
+                val nowMs = SystemClock.uptimeMillis()
 
-                when (dwellState) {
+                when (val state = dwellState) {
                     is PointerDwellMachine.State.Charging -> {
-                        val progress = dwellProgress.coerceIn(0f, 1f)
-                        if (progress <= PointerDwellMachine.MIN_VISIBLE_CHARGE_PROGRESS) return
-                        dwellArcRect.set(cx - arcRadius, cy - arcRadius, cx + arcRadius, cy + arcRadius)
+                        val drawCx = state.anchorX
+                        val drawCy = state.anchorY
+                        val raw = dwellProgress.coerceIn(0f, 1f)
+                        if (raw <= PointerDwellMachine.MIN_VISIBLE_CHARGE_PROGRESS) return
+                        val eased = raw * raw * (3f - 2f * raw)
+                        val anticipation = if (raw > 0.85f) 1f - 0.07f * ((raw - 0.85f) / 0.15f) else 1f
+                        val dismissScale = if (isConfirmDismiss) 1f + 0.12f * dismissT else 1f - 0.18f * dismissT
+                        val arcRadius = baseArcRadius * anticipation * dismissScale
+                        dwellArcRect.set(drawCx - arcRadius, drawCy - arcRadius, drawCx + arcRadius, drawCy + arcRadius)
                         dwellArcPaint.strokeWidth = strokePx
-                        dwellArcPaint.color = Color.argb((56 * alphaFactor).toInt().coerceIn(0, 56), r, g, b)
-                        canvas.drawCircle(cx, cy, arcRadius, dwellArcPaint)
+                        dwellArcPaint.color = Color.argb((60 * alphaFactor).toInt().coerceIn(0, 60), r, g, b)
+                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
                         dwellArcPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), r, g, b)
-                        canvas.drawArc(dwellArcRect, -90f, 360f * progress, false, dwellArcPaint)
+                        val sweep = 360f * eased
+                        canvas.drawArc(dwellArcRect, -90f, sweep, false, dwellArcPaint)
+
+                        val tipAngle = Math.toRadians((-90f + sweep).toDouble())
+                        val tipX = drawCx + (cos(tipAngle) * arcRadius).toFloat()
+                        val tipY = drawCy + (sin(tipAngle) * arcRadius).toFloat()
+                        val savedCursorColor = cursorPaint.color
+                        cursorPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
+                        canvas.drawCircle(tipX, tipY, dp(3.1f), cursorPaint)
+                        cursorPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
+                        canvas.drawCircle(tipX, tipY, dp(1.4f), cursorPaint)
+                        cursorPaint.color = savedCursorColor
                     }
 
                     is PointerDwellMachine.State.LongPressArmed -> {
-                        dwellArcPaint.strokeWidth = dp(6f)
-                        dwellArcPaint.color = Color.argb((85 * alphaFactor).toInt().coerceIn(0, 85), r, g, b)
-                        canvas.drawCircle(cx, cy, arcRadius, dwellArcPaint)
+                        val drawCx = state.anchorX
+                        val drawCy = state.anchorY
+                        val pop = armPopProgress.coerceIn(0f, 1f)
+                        val overshoot =
+                            if (pop < 0.6f) {
+                                0.88f + (1.12f - 0.88f) * (pop / 0.6f)
+                            } else {
+                                1.12f + (1f - 1.12f) * ((pop - 0.6f) / 0.4f)
+                            }
+                        val breathe = (sin(nowMs * 0.0085) * 0.5 + 0.5).toFloat()
+                        val dismissScale = if (isConfirmDismiss) 1f + 0.16f * dismissT else 1f - 0.22f * dismissT
+                        val arcRadius = baseArcRadius * overshoot * dismissScale
+
+                        // Expanding shockwave ring on arm
+                        if (pop < 1f) {
+                            val waveRadius = baseArcRadius * (1f + 0.75f * pop)
+                            dwellArcPaint.strokeWidth = dp(2.4f) * (1f - pop * 0.5f)
+                            dwellArcPaint.color = Color.argb(((1f - pop) * 195 * alphaFactor).toInt().coerceIn(0, 195), r, g, b)
+                            canvas.drawCircle(drawCx, drawCy, waveRadius, dwellArcPaint)
+                        }
+
+                        // Breathing outer halo
+                        dwellArcPaint.strokeWidth = dp(5.5f + 1.5f * breathe)
+                        val haloAlpha = ((72 + 24 * breathe) * alphaFactor).toInt().coerceIn(0, 110)
+                        dwellArcPaint.color = Color.argb(haloAlpha, r, g, b)
+                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
+
+                        // Crisp solid lock ring
                         dwellArcPaint.strokeWidth = strokePx
                         dwellArcPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                        canvas.drawCircle(cx, cy, arcRadius, dwellArcPaint)
+                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
+
                         val savedCursorColor = cursorPaint.color
                         val savedStrokeColor = cursorStrokePaint.color
                         val savedStrokeWidth = cursorStrokePaint.strokeWidth
                         cursorPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                        canvas.drawCircle(cx, cy, dp(3.5f), cursorPaint)
+                        canvas.drawCircle(drawCx, drawCy, dp(3.8f), cursorPaint)
                         cursorStrokePaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
-                        cursorStrokePaint.strokeWidth = dp(1.2f)
-                        canvas.drawCircle(cx, cy, dp(3.5f), cursorStrokePaint)
+                        cursorStrokePaint.strokeWidth = dp(1.3f)
+                        canvas.drawCircle(drawCx, drawCy, dp(3.8f), cursorStrokePaint)
                         cursorPaint.color = savedCursorColor
                         cursorStrokePaint.color = savedStrokeColor
                         cursorStrokePaint.strokeWidth = savedStrokeWidth
                     }
 
                     is PointerDwellMachine.State.DragArmed -> {
-                        val originRadius = max(touchArea * 0.45f, dp(9f))
+                        val pulse = (sin(nowMs * 0.007) * 0.5 + 0.5).toFloat()
+                        val originRadius = max(touchArea * 0.45f, dp(9f)) * (1f + 0.10f * pulse)
+                        val lineStartX = if (isConfirmDismiss) dragStartX + (cx - dragStartX) * dismissT else dragStartX
+                        val lineStartY = if (isConfirmDismiss) dragStartY + (cy - dragStartY) * dismissT else dragStartY
+
                         dwellArcPaint.strokeWidth = dp(2f)
                         dwellArcPaint.color = Color.argb((220 * alphaFactor).toInt().coerceIn(0, 220), r, g, b)
                         canvas.drawCircle(dragStartX, dragStartY, originRadius, dwellArcPaint)
@@ -2044,14 +2647,21 @@ object OneHandPointer {
                         canvas.drawCircle(dragStartX, dragStartY, dp(3.5f), cursorPaint)
                         cursorPaint.color = savedCursorColor
 
-                        dwellDragPaint.strokeWidth = dp(2.5f)
-                        dwellDragPaint.color = Color.argb((225 * alphaFactor).toInt().coerceIn(0, 225), r, g, b)
-                        dwellDragPaint.pathEffect = dwellDashEffect
-                        canvas.drawLine(dragStartX, dragStartY, cx, cy, dwellDragPaint)
+                        val dashPhase = -((nowMs % 1000L) / 1000f) * dp(42f)
+                        dwellDragPaint.strokeWidth = dp(2.6f)
+                        dwellDragPaint.color = Color.argb((230 * alphaFactor).toInt().coerceIn(0, 230), r, g, b)
+                        dwellDragPaint.pathEffect = DashPathEffect(floatArrayOf(dp(7f), dp(5f)), dashPhase)
+                        canvas.drawLine(lineStartX, lineStartY, cx, cy, dwellDragPaint)
                         dwellDragPaint.pathEffect = null
 
-                        val dx = cx - dragStartX
-                        val dy = cy - dragStartY
+                        // Target landing reticle around active tip
+                        dwellArcPaint.strokeWidth = dp(1.8f)
+                        dwellArcPaint.color = Color.argb((215 * alphaFactor).toInt().coerceIn(0, 215), r, g, b)
+                        val reticleR = max(touchArea * 0.58f, dp(12f)) * (if (isConfirmDismiss) 1f + 0.15f * dismissT else 1f)
+                        canvas.drawCircle(cx, cy, reticleR, dwellArcPaint)
+
+                        val dx = cx - lineStartX
+                        val dy = cy - lineStartY
                         val length = sqrt(dx * dx + dy * dy)
                         if (length >= dp(12f)) {
                             val ux = dx / length
@@ -2377,14 +2987,22 @@ object OneHandPointer {
                     bottom = maxOf(bottom, previewHeight + dp(8f))
                 }
 
-                if (dwellState !is PointerDwellMachine.State.Tap) {
-                    val arcPad = touchArea * 0.85f + dp(16f)
-                    left = minOf(left, pointerX - arcPad)
-                    top = minOf(top, pointerY - arcPad)
-                    right = maxOf(right, pointerX + arcPad)
-                    bottom = maxOf(bottom, pointerY + arcPad)
-                    if (dwellState is PointerDwellMachine.State.DragArmed) {
-                        val originPad = max(touchArea * 0.45f, dp(14f))
+                val currentDwell = dwellState
+                if (currentDwell !is PointerDwellMachine.State.Tap) {
+                    val baseArc = touchArea * 0.85f + dp(10f)
+                    val arcPad = baseArc * 1.9f + dp(18f)
+                    val (anchorDx, anchorDy) =
+                        when (currentDwell) {
+                            is PointerDwellMachine.State.Charging -> currentDwell.anchorX to currentDwell.anchorY
+                            is PointerDwellMachine.State.LongPressArmed -> currentDwell.anchorX to currentDwell.anchorY
+                            else -> pointerX to pointerY
+                        }
+                    left = minOf(left, pointerX - arcPad, anchorDx - arcPad)
+                    top = minOf(top, pointerY - arcPad, anchorDy - arcPad)
+                    right = maxOf(right, pointerX + arcPad, anchorDx + arcPad)
+                    bottom = maxOf(bottom, pointerY + arcPad, anchorDy + arcPad)
+                    if (currentDwell is PointerDwellMachine.State.DragArmed) {
+                        val originPad = max(touchArea * 0.45f, dp(9f)) * 1.8f + dp(14f)
                         left = minOf(left, dragStartX - originPad)
                         top = minOf(top, dragStartY - originPad)
                         right = maxOf(right, dragStartX + originPad)
@@ -2424,17 +3042,39 @@ object OneHandPointer {
         }
     }
 
+    private enum class FeedbackKind {
+        TAP,
+        LONG_PRESS,
+        DRAG,
+    }
+
     private class ClickFeedbackOverlay(
         private val context: Context,
         private val centerX: Float,
         private val centerY: Float,
         touchArea: Float,
         private val color: Int,
+        private val kind: FeedbackKind = FeedbackKind.TAP,
     ) {
         private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        private val sizePx = max(touchArea * 3.6f, dp(72f)).toInt()
+        private val sizePx =
+            max(
+                touchArea *
+                    when (kind) {
+                        FeedbackKind.LONG_PRESS -> 4.2f
+                        FeedbackKind.DRAG -> 3.4f
+                        FeedbackKind.TAP -> 3.6f
+                    },
+                dp(
+                    when (kind) {
+                        FeedbackKind.LONG_PRESS -> 88f
+                        FeedbackKind.DRAG -> 68f
+                        FeedbackKind.TAP -> 72f
+                    },
+                ),
+            ).toInt()
         private val view =
-            ClickFeedbackView(context, color).apply {
+            ClickFeedbackView(context, color, kind).apply {
                 onDetached = {
                     val prev = animator
                     animator = null
@@ -2473,7 +3113,12 @@ object OneHandPointer {
 
             animator =
                 ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = CLICK_FEEDBACK_DURATION_MS
+                    duration =
+                        when (kind) {
+                            FeedbackKind.LONG_PRESS -> 240L
+                            FeedbackKind.DRAG -> 180L
+                            FeedbackKind.TAP -> CLICK_FEEDBACK_DURATION_MS
+                        }
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { animation ->
                         view.progress = animation.animatedValue as Float
@@ -2510,7 +3155,11 @@ object OneHandPointer {
             return value * context.resources.displayMetrics.density
         }
 
-        private class ClickFeedbackView(context: Context, private val baseColor: Int) : View(context) {
+        private class ClickFeedbackView(
+            context: Context,
+            private val baseColor: Int,
+            private val kind: FeedbackKind,
+        ) : View(context) {
             var progress = 0f
             var onDetached: (() -> Unit)? = null
 
@@ -2535,16 +3184,55 @@ object OneHandPointer {
                 val cx = width / 2f
                 val cy = height / 2f
                 val eased = progress.coerceIn(0f, 1f)
-                val alpha = ((1f - eased) * 210).toInt().coerceIn(0, 210)
-                val ringRadius = dp(8f) + (minOf(width, height) / 2f - dp(8f)) * eased
-                val dotRadius = dp(4f) * (1f - eased * 0.45f)
+                val maxR = minOf(width, height) / 2f
+                val r = Color.red(baseColor)
+                val g = Color.green(baseColor)
+                val b = Color.blue(baseColor)
 
-                ringPaint.color = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-                ringPaint.strokeWidth = dp(2.2f)
-                dotPaint.color = Color.argb((alpha * 0.55f).toInt(), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                when (kind) {
+                    FeedbackKind.TAP -> {
+                        val alpha = ((1f - eased) * 210).toInt().coerceIn(0, 210)
+                        val ringRadius = dp(8f) + (maxR - dp(8f)) * eased
+                        val dotRadius = dp(4f) * (1f - eased * 0.45f)
+                        ringPaint.color = Color.argb(alpha, r, g, b)
+                        ringPaint.strokeWidth = dp(2.2f)
+                        dotPaint.color = Color.argb((alpha * 0.55f).toInt(), r, g, b)
+                        canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+                        canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+                    }
 
-                canvas.drawCircle(cx, cy, ringRadius, ringPaint)
-                canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+                    FeedbackKind.LONG_PRESS -> {
+                        val t1 = eased
+                        val r1 = dp(10f) + (maxR - dp(10f)) * t1
+                        ringPaint.strokeWidth = dp(2.6f) * (1f - t1 * 0.35f)
+                        ringPaint.color = Color.argb(((1f - t1) * 225).toInt().coerceIn(0, 225), r, g, b)
+                        canvas.drawCircle(cx, cy, r1, ringPaint)
+
+                        val t2 = ((eased - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                        if (t2 > 0.01f) {
+                            val r2 = dp(8f) + (maxR * 0.84f - dp(8f)) * t2
+                            ringPaint.strokeWidth = dp(2.0f) * (1f - t2 * 0.4f)
+                            ringPaint.color = Color.argb(((1f - t2) * 210).toInt().coerceIn(0, 210), r, g, b)
+                            canvas.drawCircle(cx, cy, r2, ringPaint)
+                        }
+                        val dotAlpha = ((1f - eased) * 140).toInt().coerceIn(0, 140)
+                        dotPaint.color = Color.argb(dotAlpha, r, g, b)
+                        canvas.drawCircle(cx, cy, dp(5f) * (1f - eased * 0.3f), dotPaint)
+                    }
+
+                    FeedbackKind.DRAG -> {
+                        val snapAlpha = ((1f - eased) * 230).toInt().coerceIn(0, 230)
+                        val snapRadius = dp(14f) + (maxR - dp(14f)) * (1f - (1f - eased) * (1f - eased)) * 0.75f
+                        ringPaint.strokeWidth = dp(3f) * (1f - eased * 0.55f)
+                        ringPaint.color = Color.argb(snapAlpha, r, g, b)
+                        canvas.drawCircle(cx, cy, snapRadius, ringPaint)
+                        val flashAlpha = ((1f - eased * 1.4f).coerceIn(0f, 1f) * 150).toInt()
+                        if (flashAlpha > 0) {
+                            dotPaint.color = Color.argb(flashAlpha, r, g, b)
+                            canvas.drawCircle(cx, cy, dp(8f) * (1f - eased * 0.5f), dotPaint)
+                        }
+                    }
+                }
             }
 
             private fun dp(value: Float): Float {
@@ -2593,4 +3281,5 @@ object OneHandPointer {
     private const val DEAD_ZONE_PX = 0.8f
     private const val NOTIFICATION_READY_PROGRESS = 0.88f
     private const val FRAME_FALLBACK_DELAY_MS = 8L
+    private const val MAX_ACTIVE_DWELL_SESSION_MS = 30_000L
 }

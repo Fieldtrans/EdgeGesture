@@ -12,6 +12,8 @@
 -keep class com.example.edgegesture.GestureActionDispatcher { *; }
 -keep class com.example.edgegesture.EdgeGestureDetector { *; }
 -keep class com.example.edgegesture.EdgeGestureDetector$* { *; }
+-keep class com.example.edgegesture.EdgeFeedbackOverlay { *; }
+-keep class com.example.edgegesture.EdgeFeedbackOverlay$* { *; }
 -keep class com.example.edgegesture.DeviceState { *; }
 -keep class com.example.edgegesture.HapticEngine { *; }
 -keep class com.example.edgegesture.HapticEngine$* { *; }
@@ -29,6 +31,9 @@
 -keep class com.example.edgegesture.PointerDwellMachine$* { *; }
 -keep class com.example.edgegesture.EdgeTileService { *; }
 -keep class com.example.edgegesture.compat.VersionCompat { *; }
+-keep class com.example.edgegesture.EdgeGestureApplication { *; }
+-keep class com.example.edgegesture.logging.** { *; }
+-keep class timber.log.** { *; }
 
 # Keep only hook/IPC-facing automation classes so AutomationActivity Compose UI can shrink
 -keep class com.example.edgegesture.automation.AutomationBridge { *; }

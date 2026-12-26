@@ -22,9 +22,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AppBlocking
 import androidx.compose.material.icons.rounded.ArrowOutward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.ScreenLockLandscape
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,14 +81,32 @@ fun HeroGestureCard(
     settings: SettingsState,
     hookStatus: HookStatus,
     onSettingsChange: (SettingsState) -> Unit,
+    onOpenActions: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalAppHaptics.current
     val isActiveAndEnabled = settings.enabled && hookStatus.active
     val isPausedReady = !settings.enabled && hookStatus.lsposedLoaded
+    val hasLongPressAction =
+        GestureConfig.edges.any { edge ->
+            val baseKey = GestureConfig.actionKey(edge, GestureConfig.GESTURE_LONG_PRESS)
+            if (!settings.zoneActionsEnabled) {
+                (settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE) != GestureConfig.ACTION_NONE
+            } else {
+                GestureConfig.zones.any { zone ->
+                    val zoneKey = GestureConfig.zoneActionKey(edge, zone, GestureConfig.GESTURE_LONG_PRESS)
+                    val fallback = settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE
+                    (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                }
+            }
+        }
+    val hasAnyGestureEnabled = settings.swipeGesturesEnabled || settings.doubleTapEnabled || hasLongPressAction
+    val needsGestureEnableCta =
+        isActiveAndEnabled && !settings.swipeGesturesEnabled && !settings.doubleTapEnabled
     val containerColor by animateColorAsState(
         targetValue =
             when {
+                isActiveAndEnabled && !hasAnyGestureEnabled -> MaterialTheme.colorScheme.secondaryContainer
                 isActiveAndEnabled -> MaterialTheme.colorScheme.primaryContainer
                 isPausedReady -> MaterialTheme.colorScheme.surfaceContainerHigh
                 !hookStatus.active -> MaterialTheme.colorScheme.errorContainer
@@ -94,6 +118,7 @@ fun HeroGestureCard(
     val contentColor by animateColorAsState(
         targetValue =
             when {
+                isActiveAndEnabled && !hasAnyGestureEnabled -> MaterialTheme.colorScheme.onSecondaryContainer
                 isActiveAndEnabled -> MaterialTheme.colorScheme.onPrimaryContainer
                 isPausedReady -> MaterialTheme.colorScheme.onSurface
                 !hookStatus.active -> MaterialTheme.colorScheme.onErrorContainer
@@ -104,6 +129,7 @@ fun HeroGestureCard(
     )
     val dotColor =
         when {
+            isActiveAndEnabled && !hasAnyGestureEnabled -> MaterialTheme.colorScheme.secondary
             isActiveAndEnabled -> MaterialTheme.colorScheme.primary
             isPausedReady -> MaterialTheme.colorScheme.outline
             !hookStatus.active -> MaterialTheme.colorScheme.error
@@ -126,6 +152,10 @@ fun HeroGestureCard(
     val stateSubtitle =
         when {
             !hookStatus.active -> hookStatus.text
+            settings.enabled && !hasAnyGestureEnabled ->
+                t("已开启 · 请到「手势动作」开启滑动或双击", "On · Enable Swipe or Double-Tap in Actions")
+            settings.enabled && !settings.swipeGesturesEnabled && !settings.doubleTapEnabled && hasLongPressAction ->
+                t("仅长按生效 · 滑动与双击未开启", "Hold only · Swipe & Double-Tap off")
             settings.enabled -> t("已开启 · $modeLabel", "On · $modeLabel")
             else -> t("已暂停 · 轻点开关恢复", "Paused · Tap switch to resume")
         }
@@ -218,15 +248,52 @@ fun HeroGestureCard(
                     )
                 }
 
-                SquishSwitch(
-                    checked = settings.enabled,
-                    onCheckedChange = null,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SquishSwitch(
+                        checked = settings.enabled,
+                        onCheckedChange = null,
+                    )
+                    if (needsGestureEnableCta) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier =
+                                Modifier.clickable(role = Role.Button) {
+                                    haptics?.click()
+                                    onOpenActions()
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = t("去开启滑动/双击", "Enable Swipe / 2×Tap"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowOutward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             MiniPhoneGesturePreview(
                 settings = settings,
                 active = isActiveAndEnabled,
+                swipeActive = isActiveAndEnabled && settings.swipeGesturesEnabled,
             )
         }
     }
@@ -236,12 +303,13 @@ fun HeroGestureCard(
 private fun MiniPhoneGesturePreview(
     settings: SettingsState,
     active: Boolean,
+    swipeActive: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val screenColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
     val frameColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active) 0.28f else 0.16f)
     val accentColor =
-        if (active) {
+        if (swipeActive) {
             settings.pointerColor
         } else {
             MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
@@ -338,45 +406,47 @@ private fun MiniPhoneGesturePreview(
             )
 
             // Live pointer arrow or tracker cursor
-            val anchor =
-                Offset(
-                    size.width - edgeStripW * 0.45f,
-                    (regionTop + regionH * 0.65f).coerceIn(size.height * 0.45f, size.height * 0.82f),
-                )
-            if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
-                val cursor = Offset(size.width * 0.34f, size.height * 0.34f)
-                drawLine(
-                    color = accentColor.copy(alpha = 0.55f),
-                    start = anchor,
-                    end = cursor,
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                drawCircle(
-                    color = accentColor,
-                    radius = 4.dp.toPx(),
-                    center = anchor,
-                )
-                drawCircle(
-                    color = accentColor.copy(alpha = 0.24f),
-                    radius = 7.dp.toPx(),
-                    center = cursor,
-                )
-                drawCircle(
-                    color = accentColor,
-                    radius = 7.dp.toPx(),
-                    center = cursor,
-                    style = Stroke(width = 1.8.dp.toPx()),
-                )
-            } else {
-                val tip = Offset(size.width * 0.30f, size.height * 0.30f)
-                drawArrow(
-                    start = anchor,
-                    end = tip,
-                    arrowSize = 7.dp.toPx(),
-                    color = accentColor,
-                    stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
-                )
+            if (swipeActive) {
+                val anchor =
+                    Offset(
+                        size.width - edgeStripW * 0.45f,
+                        (regionTop + regionH * 0.65f).coerceIn(size.height * 0.45f, size.height * 0.82f),
+                    )
+                if (settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR) {
+                    val cursor = Offset(size.width * 0.34f, size.height * 0.34f)
+                    drawLine(
+                        color = accentColor.copy(alpha = 0.55f),
+                        start = anchor,
+                        end = cursor,
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = accentColor,
+                        radius = 4.dp.toPx(),
+                        center = anchor,
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.24f),
+                        radius = 7.dp.toPx(),
+                        center = cursor,
+                    )
+                    drawCircle(
+                        color = accentColor,
+                        radius = 7.dp.toPx(),
+                        center = cursor,
+                        style = Stroke(width = 1.8.dp.toPx()),
+                    )
+                } else {
+                    val tip = Offset(size.width * 0.30f, size.height * 0.30f)
+                    drawArrow(
+                        start = anchor,
+                        end = tip,
+                        arrowSize = 7.dp.toPx(),
+                        color = accentColor,
+                        stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
             }
         }
 
@@ -661,6 +731,443 @@ fun BentoTile(
                     color = contentColor.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+internal fun countActiveSceneGuards(settings: SettingsState): Int {
+    var count = 0
+    if (settings.pauseInLandscape) count += 1
+    if (settings.pauseOnKeyboard) count += 1
+    if (settings.blockedPackages.isNotEmpty()) count += 1
+    return count
+}
+
+/**
+ * Expressive Bento Scene Guard section matching [HeroGestureCard], [EngineModeCard], and [BentoTile].
+ */
+@Composable
+fun SceneGuardSection(
+    settings: SettingsState,
+    onSettingsChange: (SettingsState) -> Unit,
+    onOpenAppBlacklist: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeGuardCount = countActiveSceneGuards(settings)
+    val badgeBg by animateColorAsState(
+        targetValue =
+            if (activeGuardCount > 0) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardBadgeBg",
+    )
+    val badgeFg by animateColorAsState(
+        targetValue =
+            if (activeGuardCount > 0) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardBadgeFg",
+    )
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics { heading() },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier
+                            .size(16.dp)
+                            .dampedIconCue(active = activeGuardCount > 0, style = IconCueStyle.BoltPop),
+                )
+                Text(
+                    text = t("场景防误触", "Scene Guard"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = badgeBg,
+                contentColor = badgeFg,
+            ) {
+                Text(
+                    text =
+                        if (activeGuardCount > 0) {
+                            t("已启 $activeGuardCount 项", "$activeGuardCount active")
+                        } else {
+                            t("未启用", "Off")
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SceneGuardToggleTile(
+                icon =
+                    if (settings.pauseInLandscape) {
+                        Icons.Rounded.ScreenLockLandscape
+                    } else {
+                        Icons.Rounded.ScreenRotation
+                    },
+                title = t("横屏暂停", "Landscape"),
+                subtitle =
+                    if (settings.pauseInLandscape) {
+                        t("横屏/游戏时已暂停", "Paused in landscape")
+                    } else {
+                        t("全屏游戏或视频防误触", "Avoid game & video mistouch")
+                    },
+                checked = settings.pauseInLandscape,
+                onCheckedChange = { onSettingsChange(settings.copy(pauseInLandscape = it)) },
+                modifier = Modifier.weight(1f),
+            )
+            SceneGuardToggleTile(
+                icon = Icons.Rounded.KeyboardHide,
+                title = t("键盘暂停", "Keyboard"),
+                subtitle =
+                    if (settings.pauseOnKeyboard) {
+                        t("打字时自动暂停中", "Paused while typing")
+                    } else {
+                        t("弹出输入法时防误触", "Avoid mistouch while typing")
+                    },
+                checked = settings.pauseOnKeyboard,
+                onCheckedChange = { onSettingsChange(settings.copy(pauseOnKeyboard = it)) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        AppBlacklistTile(
+            blockedCount = settings.blockedPackages.size,
+            onClick = onOpenAppBlacklist,
+        )
+    }
+}
+
+@Composable
+private fun SceneGuardToggleTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalAppHaptics.current
+    val tileShape = RoundedCornerShape(24.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressState = rememberPhysicalPressState()
+
+    val containerColor by animateColorAsState(
+        targetValue =
+            if (checked) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardTileBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue =
+            if (checked) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardTileFg",
+    )
+    val iconBg by animateColorAsState(
+        targetValue =
+            if (checked) {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardTileIconBg",
+    )
+    val iconFg by animateColorAsState(
+        targetValue =
+            if (checked) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        animationSpec = tween(200),
+        label = "sceneGuardTileIconFg",
+    )
+
+    Surface(
+        shape = tileShape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier =
+            modifier
+                .heightIn(min = 122.dp)
+                .physicalPressSurface(
+                    state = pressState,
+                    shape = tileShape,
+                    discColor = contentColor,
+                    maxTiltDegrees = 7.0f,
+                    pressedScale = 0.945f,
+                    onPressDown = { haptics?.press() },
+                )
+                .toggleable(
+                    value = checked,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Switch,
+                    onValueChange = { next ->
+                        haptics?.toggle(next)
+                        onCheckedChange(next)
+                    },
+                ),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = iconBg,
+                    contentColor = iconFg,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .size(20.dp)
+                                    .dampedIconCue(active = checked, style = IconCueStyle.BoltPop),
+                        )
+                    }
+                }
+                SquishSwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                )
+            }
+
+            Column(
+                modifier = Modifier.padding(top = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.76f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppBlacklistTile(
+    blockedCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalAppHaptics.current
+    val tileShape = RoundedCornerShape(24.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressState = rememberPhysicalPressState()
+    val hasBlocked = blockedCount > 0
+
+    val iconBg by animateColorAsState(
+        targetValue =
+            if (hasBlocked) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+        animationSpec = tween(200),
+        label = "blacklistIconBg",
+    )
+    val iconFg by animateColorAsState(
+        targetValue =
+            if (hasBlocked) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        animationSpec = tween(200),
+        label = "blacklistIconFg",
+    )
+    val pillBg by animateColorAsState(
+        targetValue =
+            if (hasBlocked) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+        animationSpec = tween(200),
+        label = "blacklistPillBg",
+    )
+    val pillFg by animateColorAsState(
+        targetValue =
+            if (hasBlocked) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        animationSpec = tween(200),
+        label = "blacklistPillFg",
+    )
+
+    Surface(
+        shape = tileShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .physicalPressSurface(
+                    state = pressState,
+                    shape = tileShape,
+                    discColor = MaterialTheme.colorScheme.onSurface,
+                    maxTiltDegrees = 4.5f,
+                    pressedScale = 0.965f,
+                    onPressDown = { haptics?.press() },
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                ) {
+                    haptics?.click()
+                    onClick()
+                },
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = iconBg,
+                contentColor = iconFg,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.AppBlocking,
+                        contentDescription = null,
+                        modifier =
+                            Modifier
+                                .size(20.dp)
+                                .dampedIconCue(active = hasBlocked, style = IconCueStyle.BoltPop),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = t("应用黑名单", "App Blacklist"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text =
+                        if (hasBlocked) {
+                            t("前台运行这些应用时自动暂停", "Gestures pause while these apps are open")
+                        } else {
+                            t("在指定应用中自动暂停手势", "Pause edge gestures in selected apps")
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = pillBg,
+                    contentColor = pillFg,
+                ) {
+                    Text(
+                        text =
+                            if (hasBlocked) {
+                                t("$blockedCount 个", "$blockedCount")
+                            } else {
+                                t("未设置", "None")
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ArrowOutward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.50f),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

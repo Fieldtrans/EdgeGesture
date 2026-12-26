@@ -5,42 +5,15 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.util.Log
-import java.lang.reflect.Method
+import com.example.edgegesture.logging.AppLogger
 
 object DebugLog {
-    private const val TAG = "EdgeGesture"
-
-    private val xposedLogMethod: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        runCatching {
-            Class.forName("de.robv.android.xposed.XposedBridge")
-                .getMethod("log", String::class.java)
-        }.getOrNull()
-    }
-
     fun info(message: String) {
-        write(message)
+        AppLogger.i("Runtime", message)
     }
 
     fun always(message: String) {
-        write(message)
-    }
-
-    private fun write(message: String) {
-        val line = "$TAG: $message"
-        if (!writeXposed(line)) {
-            Log.i(TAG, message)
-        }
-    }
-
-    private fun writeXposed(line: String): Boolean {
-        val method = xposedLogMethod ?: return false
-        return try {
-            method.invoke(null, line)
-            true
-        } catch (_: Throwable) {
-            false
-        }
+        AppLogger.w("Runtime", message)
     }
 
     fun markStatus(

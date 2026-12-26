@@ -27,6 +27,7 @@ fun gestureLabel(gesture: String): String {
         "long_press" -> t("长按", "Long Press")
         "swipe_up" -> t("上划", "Swipe Up")
         "swipe_down" -> t("下划", "Swipe Down")
+        "swipe_in" -> t("内划", "Swipe Inward")
         "swipe_left" -> t("左划", "Swipe Left")
         "swipe_right" -> t("右划", "Swipe Right")
         else -> gesture

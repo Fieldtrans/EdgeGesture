@@ -11,6 +11,7 @@ import android.os.Process
 import com.example.edgegesture.automation.AutomationBridge
 import com.example.edgegesture.automation.AutomationStore
 import com.example.edgegesture.automation.AutomationTask
+import com.example.edgegesture.logging.AppLogger
 import org.json.JSONObject
 
 /** Reads preferences as the app UID, including before the first unlock. */
@@ -63,10 +64,21 @@ class SavedConfigProvider : ContentProvider() {
             updateStatus(ctx, key, value, bootCount, message)
             return Bundle()
         }
+        if (method == METHOD_APPEND_LOGS) {
+            val uid = Binder.getCallingUid()
+            check(uid == Process.SYSTEM_UID || uid == Process.myUid()) { "Log caller denied" }
+            val ctx = requireNotNull(context)
+            val lines = extras?.getStringArrayList(EXTRA_LOG_LINES)
+            if (!lines.isNullOrEmpty()) {
+                AppLogger.recordRemoteHookLines(ctx, lines)
+            }
+            return Bundle()
+        }
         if (method != METHOD_READ) return null
         // ContentProvider.call does not enforce readPermission automatically.
-        requireNotNull(context).enforceCallingOrSelfPermission(android.Manifest.permission.DUMP, "System config reader only")
-        return SavedConfigBroadcaster.buildIntent(requireNotNull(context)).extras
+        val ctx = requireNotNull(context)
+        ctx.enforceCallingOrSelfPermission(android.Manifest.permission.DUMP, "System config reader only")
+        return SavedConfigBroadcaster.buildIntent(ctx).extras
     }
 
     override fun query(
@@ -109,10 +121,12 @@ class SavedConfigProvider : ContentProvider() {
         const val AUTHORITY = "com.example.edgegesture.savedconfig"
         const val METHOD_READ = "read"
         const val METHOD_REPORT_STATUS = "report_status"
+        const val METHOD_APPEND_LOGS = "append_logs"
         const val EXTRA_STATUS_KEY = "status_key"
         const val EXTRA_STATUS_VALUE = "status_value"
         const val EXTRA_STATUS_BOOT_COUNT = "status_boot_count"
         const val EXTRA_STATUS_MESSAGE = "status_message"
+        const val EXTRA_LOG_LINES = "log_lines"
 
         @Volatile private var statusSnapshot =
             StatusSnapshot(

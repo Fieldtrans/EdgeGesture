@@ -14,6 +14,10 @@ class SettingsStateTest {
         assertEquals(72, state.pointerRadiusDp)
         assertEquals(130, state.pointerCurve)
         assertEquals(true, state.hapticFeedbackEnabled)
+        assertEquals(false, state.pauseOnKeyboard)
+        assertEquals(false, state.swipeGesturesEnabled)
+        assertEquals(false, state.doubleTapEnabled)
+        assertEquals(false, state.verboseLogging)
     }
 
     @Test
@@ -194,6 +198,9 @@ class SettingsStateTest {
                 put("action_left_top_swipe_up", GestureConfig.ACTION_QUICK_SETTINGS)
                 put("action_right_bottom_double_click", "automation:task_02")
                 put("action_right_mid_double_click", GestureConfig.ACTION_LOCK_SCREEN)
+                put("action_left_swipe_down", GestureConfig.ACTION_NOTIFICATIONS)
+                put("action_left_swipe_in", GestureConfig.ACTION_BACK)
+                put("action_right_long_press", GestureConfig.ACTION_SCREENSHOT)
             }
         val original =
             base.copy(
@@ -201,6 +208,10 @@ class SettingsStateTest {
                 pointerDwellMode = GestureConfig.POINTER_DWELL_LONG_PRESS,
                 pointerDwellMs = 680,
                 pauseInLandscape = true,
+                pauseOnKeyboard = true,
+                swipeGesturesEnabled = true,
+                doubleTapEnabled = true,
+                verboseLogging = true,
                 blockedPackages = setOf("com.game.alpha", "com.video.beta"),
                 independentEdgeRegions = true,
                 leftTriggerStartPercent = 15,
@@ -208,6 +219,7 @@ class SettingsStateTest {
                 rightTriggerStartPercent = 30,
                 rightTriggerEndPercent = 90,
                 zoneActionsEnabled = true,
+                longPressTimeoutMs = 520,
             )
         val json = original.toJsonString()
         val restored = SettingsState.fromJsonString(json)
@@ -215,6 +227,10 @@ class SettingsStateTest {
         assertEquals(GestureConfig.POINTER_DWELL_LONG_PRESS, restored.pointerDwellMode)
         assertEquals(680, restored.pointerDwellMs)
         assertEquals(true, restored.pauseInLandscape)
+        assertEquals(true, restored.pauseOnKeyboard)
+        assertEquals(true, restored.swipeGesturesEnabled)
+        assertEquals(true, restored.doubleTapEnabled)
+        assertEquals(true, restored.verboseLogging)
         assertEquals(setOf("com.game.alpha", "com.video.beta"), restored.blockedPackages)
         assertEquals(true, restored.independentEdgeRegions)
         assertEquals(15, restored.leftTriggerStartPercent)
@@ -222,10 +238,14 @@ class SettingsStateTest {
         assertEquals(30, restored.rightTriggerStartPercent)
         assertEquals(90, restored.rightTriggerEndPercent)
         assertEquals(true, restored.zoneActionsEnabled)
+        assertEquals(520, restored.longPressTimeoutMs)
         assertEquals("automation:task_01", restored.actionByKey["action_left_swipe_up"])
         assertEquals(GestureConfig.ACTION_QUICK_SETTINGS, restored.actionByKey["action_left_top_swipe_up"])
         assertEquals("automation:task_02", restored.actionByKey["action_right_bottom_double_click"])
         assertEquals(GestureConfig.ACTION_LOCK_SCREEN, restored.actionByKey["action_right_mid_double_click"])
+        assertEquals(GestureConfig.ACTION_NOTIFICATIONS, restored.actionByKey["action_left_swipe_down"])
+        assertEquals(GestureConfig.ACTION_BACK, restored.actionByKey["action_left_swipe_in"])
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, restored.actionByKey["action_right_long_press"])
     }
 
     @Test
@@ -236,6 +256,7 @@ class SettingsStateTest {
               "schemaVersion": 1,
               "pointerDwellMode": "bad_mode",
               "pointerDwellMs": 9999,
+              "longPressTimeoutMs": 50,
               "blockedPackages": ["com.valid.app", "android", "com.example.edgegesture", "bad"],
               "leftTriggerStartPercent": 80,
               "leftTriggerEndPercent": 20,
@@ -252,6 +273,7 @@ class SettingsStateTest {
 
         assertEquals(GestureConfig.DEFAULT_POINTER_DWELL_MODE, restored.pointerDwellMode)
         assertEquals(GestureConfig.POINTER_DWELL_MAX_MS, restored.pointerDwellMs)
+        assertEquals(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, restored.longPressTimeoutMs)
         assertEquals(setOf("com.valid.app"), restored.blockedPackages)
         assertEquals(20, restored.leftTriggerStartPercent)
         assertEquals(80, restored.leftTriggerEndPercent)
@@ -293,5 +315,43 @@ class SettingsStateTest {
         assertEquals(false, GestureConfig.isAutomationTaskAction("automation:bad id"))
         assertEquals(false, GestureConfig.isAutomationTaskAction("automation:bad\nid"))
         assertEquals(false, GestureConfig.isAutomationTaskAction("other:abc"))
+    }
+
+    @Test
+    fun `legacy json infers feature toggles only from explicit non-none actions`() {
+        val minimal = SettingsState.fromJsonString("""{"schemaVersion": 1}""")
+        assertEquals(false, minimal.swipeGesturesEnabled)
+        assertEquals(false, minimal.doubleTapEnabled)
+        assertEquals(false, minimal.pauseOnKeyboard)
+
+        val allNone =
+            SettingsState.fromJsonString(
+                """
+                {
+                  "schemaVersion": 1,
+                  "actionByKey": {
+                    "action_left_swipe_up": "none",
+                    "action_right_double_click": "none"
+                  }
+                }
+                """.trimIndent(),
+            )
+        assertEquals(false, allNone.swipeGesturesEnabled)
+        assertEquals(false, allNone.doubleTapEnabled)
+
+        val legacyActive =
+            SettingsState.fromJsonString(
+                """
+                {
+                  "schemaVersion": 1,
+                  "actionByKey": {
+                    "action_left_swipe_up": "recents",
+                    "action_right_double_click": "back"
+                  }
+                }
+                """.trimIndent(),
+            )
+        assertEquals(true, legacyActive.swipeGesturesEnabled)
+        assertEquals(true, legacyActive.doubleTapEnabled)
     }
 }

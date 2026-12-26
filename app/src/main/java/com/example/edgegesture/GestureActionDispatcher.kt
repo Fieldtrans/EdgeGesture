@@ -10,14 +10,15 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import de.robv.android.xposed.XposedBridge
+import com.example.edgegesture.logging.AppLogger
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import java.util.function.Consumer
 
 object GestureActionDispatcher {
     private const val APP_PACKAGE = "com.example.edgegesture"
     private const val AUTOMATION_ACTIVITY = "com.example.edgegesture.automation.AutomationActivity"
-    private const val LAST_APP_SECOND_PULSE_DELAY_MS = 140L
+    private const val LAST_APP_SECOND_PULSE_DELAY_MS = 185L
     private const val RECENTS_COOLDOWN_MS = 350L
 
     private class CachedMethod(val method: Method?)
@@ -54,10 +55,10 @@ object GestureActionDispatcher {
         y: Float,
     ) {
         val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
-        DebugLog.info("dispatch edge=$edge zone=$zone gesture=$gesture action=$action")
+        AppLogger.i("Action", "dispatch edge=$edge zone=$zone gesture=$gesture action=$action")
 
         if (!DeviceState.canRunGestures(context)) {
-            DebugLog.info("gesture ignored because device is locked or screen is off")
+            AppLogger.d("Action", "gesture ignored because device is locked or screen is off")
             return
         }
 
@@ -76,7 +77,7 @@ object GestureActionDispatcher {
             }
             action == GestureConfig.ACTION_RECENTS -> {
                 if (!tryAcquireRecentsSlot()) {
-                    DebugLog.info("recents ignored due to cooldown")
+                    AppLogger.d("Action", "recents ignored due to cooldown")
                     return
                 }
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -84,7 +85,7 @@ object GestureActionDispatcher {
             }
             action == GestureConfig.ACTION_LAST_APP -> {
                 if (!tryAcquireRecentsSlot()) {
-                    DebugLog.info("last app ignored due to cooldown")
+                    AppLogger.d("Action", "last app ignored due to cooldown")
                     return
                 }
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -100,7 +101,7 @@ object GestureActionDispatcher {
             }
             action == GestureConfig.ACTION_SCREENSHOT -> {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
-                injectSystemKey(context, KeyEvent.KEYCODE_SYSRQ, "screenshot")
+                takeScreenshot(context)
             }
             action == GestureConfig.ACTION_LOCK_SCREEN -> {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -119,7 +120,22 @@ object GestureActionDispatcher {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 triggerAutomationTask(context, taskId)
             }
-            else -> DebugLog.info("no action mapped")
+            else -> {
+                AppLogger.d("Action", "no action mapped")
+                return
+            }
+        }
+        val showPulse =
+            action != GestureConfig.ACTION_NONE &&
+                action != GestureConfig.ACTION_ONE_HAND_TAP &&
+                action != GestureConfig.ACTION_SCREENSHOT &&
+                action != GestureConfig.ACTION_LOCK_SCREEN
+        if (showPulse) {
+            if (gesture == GestureConfig.GESTURE_DOUBLE_CLICK) {
+                EdgeFeedbackOverlay.showDoubleTapPulse(context, edge, x, y, useAccessibilityLayer = false)
+            } else if (gesture != GestureConfig.GESTURE_LONG_PRESS) {
+                EdgeFeedbackOverlay.showEdgeActionPulse(context, edge, x, y, useAccessibilityLayer = false)
+            }
         }
     }
 
@@ -149,8 +165,66 @@ object GestureActionDispatcher {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }.onFailure {
-            XposedBridge.log("EdgeGesture: openAutomation failed: ${it.message}")
+            AppLogger.w("Action", "openAutomation failed: ${it.message}", it)
         }
+    }
+
+    private fun takeScreenshot(context: Context) {
+        val triggeredByHelper =
+            runCatching {
+                val helperClass = Class.forName("com.android.internal.util.ScreenshotHelper")
+                val helper = helperClass.getConstructor(Context::class.java).newInstance(context)
+                val methods = helperClass.methods.filter { it.name == "takeScreenshot" }
+                val api34 =
+                    methods.firstOrNull {
+                        it.parameterCount == 3 &&
+                            it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                            Handler::class.java.isAssignableFrom(it.parameterTypes[1]) &&
+                            Consumer::class.java.isAssignableFrom(it.parameterTypes[2])
+                    }
+                if (api34 != null) {
+                    api34.invoke(helper, 1, mainHandler, null)
+                    true
+                } else {
+                    val sixArg =
+                        methods.firstOrNull {
+                            it.parameterCount == 6 &&
+                                it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                                it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                                it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
+                                it.parameterTypes[3] == Int::class.javaPrimitiveType &&
+                                Handler::class.java.isAssignableFrom(it.parameterTypes[4]) &&
+                                Consumer::class.java.isAssignableFrom(it.parameterTypes[5])
+                        }
+                    if (sixArg != null) {
+                        sixArg.invoke(helper, 1, true, true, 1, mainHandler, null)
+                        true
+                    } else {
+                        val fiveArg =
+                            methods.firstOrNull {
+                                it.parameterCount == 5 &&
+                                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType &&
+                                    Handler::class.java.isAssignableFrom(it.parameterTypes[3]) &&
+                                    Consumer::class.java.isAssignableFrom(it.parameterTypes[4])
+                            }
+                        if (fiveArg != null) {
+                            fiveArg.invoke(helper, 1, true, true, mainHandler, null)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+            }.onFailure {
+                AppLogger.w("Action", "ScreenshotHelper failed: ${it.message}")
+            }.getOrDefault(false)
+        if (triggeredByHelper) {
+            AppLogger.i("Action", "action -> screenshot (ScreenshotHelper)")
+            return
+        }
+        injectSystemKey(context, KeyEvent.KEYCODE_SYSRQ, "screenshot")
     }
 
     private fun triggerAutomationTask(
@@ -164,13 +238,13 @@ object GestureActionDispatcher {
                     .putExtra(GestureConfig.EXTRA_AUTOMATION_TASK_ID, taskId)
             context.sendBroadcast(intent)
         }.onFailure {
-            XposedBridge.log("EdgeGesture: triggerAutomationTask failed: ${it.message}")
+            AppLogger.w("Action", "triggerAutomationTask failed: ${it.message}", it)
         }
     }
 
     private fun toggleRecents(context: Context) {
         if (toggleRecentsByStatusBar()) {
-            XposedBridge.log("EdgeGesture: action -> recents")
+            AppLogger.i("Action", "action -> recents")
             return
         }
 
@@ -208,7 +282,7 @@ object GestureActionDispatcher {
             }
             true
         } catch (t: Throwable) {
-            XposedBridge.log("EdgeGesture: $logName failed: ${t.message}")
+            AppLogger.w("Action", "$logName failed: ${t.message}", t)
             false
         }
     }
@@ -263,9 +337,9 @@ object GestureActionDispatcher {
                     injectMethod.invoke(inputManager, event, 0)
                 }
             }
-            XposedBridge.log("EdgeGesture: action -> $actionName")
+            AppLogger.i("Action", "action -> $actionName")
         } catch (t: Throwable) {
-            XposedBridge.log("EdgeGesture: injectSystemKey failed: ${t.message}")
+            AppLogger.w("Action", "injectSystemKey failed: ${t.message}", t)
         }
     }
 }

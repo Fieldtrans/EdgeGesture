@@ -1,6 +1,9 @@
 package com.example.edgegesture
 
 import android.content.SharedPreferences
+import com.example.edgegesture.ui.screens.copyEdgeZones
+import com.example.edgegesture.ui.screens.copyZonePresets
+import com.example.edgegesture.ui.screens.findDifferentZones
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.After
@@ -19,6 +22,9 @@ class ActionsAndZonesTest {
     private var prevRightStart: Int = 0
     private var prevRightEnd: Int = 100
     private var prevZoneEnabled: Boolean = false
+    private var prevSwipeGesturesEnabled: Boolean = false
+    private var prevDoubleTapEnabled: Boolean = false
+    private var prevLongPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS
     private val prevActions = mutableMapOf<String, String>()
 
     @Before
@@ -31,15 +37,18 @@ class ActionsAndZonesTest {
         prevRightStart = RuntimeGestureConfig.rightTriggerStartPercent
         prevRightEnd = RuntimeGestureConfig.rightTriggerEndPercent
         prevZoneEnabled = RuntimeGestureConfig.zoneActionsEnabled
+        prevSwipeGesturesEnabled = RuntimeGestureConfig.swipeGesturesEnabled
+        prevDoubleTapEnabled = RuntimeGestureConfig.doubleTapEnabled
+        prevLongPressTimeoutMs = RuntimeGestureConfig.longPressTimeoutMs
         prevActions.clear()
         GestureConfig.edges.forEach { edgeName ->
             val edge = EdgeGestureDetector.Edge.valueOf(edgeName.uppercase())
             GestureConfig.gestures.forEach { gesture ->
                 prevActions[GestureConfig.actionKey(edgeName, gesture)] =
-                    RuntimeGestureConfig.actionFor(edge, gesture)
+                    RuntimeGestureConfig.rawActionFor(edge, gesture)
                 GestureConfig.zones.forEach { zone ->
                     prevActions[GestureConfig.zoneActionKey(edgeName, zone, gesture)] =
-                        withZoneEnabled { RuntimeGestureConfig.actionFor(edge, zone, gesture) }
+                        RuntimeGestureConfig.rawActionFor(edge, zone, gesture)
                 }
             }
         }
@@ -55,7 +64,10 @@ class ActionsAndZonesTest {
         every { prefs.getInt(GestureConfig.KEY_LEFT_TRIGGER_END_PERCENT, any()) } returns prevLeftEnd
         every { prefs.getInt(GestureConfig.KEY_RIGHT_TRIGGER_START_PERCENT, any()) } returns prevRightStart
         every { prefs.getInt(GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT, any()) } returns prevRightEnd
+        every { prefs.getInt(GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS, any()) } returns prevLongPressTimeoutMs
         every { prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, any()) } returns prevZoneEnabled
+        every { prefs.getBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, any()) } returns prevSwipeGesturesEnabled
+        every { prefs.getBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, any()) } returns prevDoubleTapEnabled
         RuntimeGestureConfig.updateFromPreferences(prefs)
     }
 
@@ -136,6 +148,8 @@ class ActionsAndZonesTest {
             )
         val prefs = mockPrefs(actions)
         every { prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, any()) } returns false
+        every { prefs.getBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, any()) } returns true
+        every { prefs.getBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, any()) } returns true
         RuntimeGestureConfig.updateFromPreferences(prefs)
 
         assertEquals(
@@ -214,5 +228,140 @@ class ActionsAndZonesTest {
         assertEquals(GestureConfig.ACTION_NONE, GestureConfig.sanitizeAction("swipe_up", "automation:"))
         assertEquals(GestureConfig.ACTION_NONE, GestureConfig.sanitizeAction("double_click", "automation:bad id"))
         assertEquals(GestureConfig.ACTION_NONE, GestureConfig.sanitizeAction("unknown_gesture", "automation:task-1"))
+        assertEquals("automation:task-2", GestureConfig.sanitizeAction(GestureConfig.GESTURE_SWIPE_DOWN, "automation:task-2"))
+        assertEquals("automation:task-3", GestureConfig.sanitizeAction(GestureConfig.GESTURE_SWIPE_IN, "automation:task-3"))
+        assertEquals("automation:task-4", GestureConfig.sanitizeAction(GestureConfig.GESTURE_LONG_PRESS, "automation:task-4"))
+    }
+
+    @Test
+    fun directionalSwipeMatchersHandleAllDirectionsWithoutDiagonalOverlap() {
+        val threshold = 100f
+        assertTrue(EdgeGestureDetector.isSwipeUpMatch(dx = 10f, dy = -120f, thresholdPx = threshold, swipeAngleDegrees = 30))
+        assertFalse(EdgeGestureDetector.isSwipeUpMatch(dx = 10f, dy = 120f, thresholdPx = threshold, swipeAngleDegrees = 30))
+        assertTrue(EdgeGestureDetector.isSwipeDownMatch(dx = 10f, dy = 120f, thresholdPx = threshold, swipeAngleDegrees = 30))
+        assertFalse(EdgeGestureDetector.isSwipeDownMatch(dx = 10f, dy = -120f, thresholdPx = threshold, swipeAngleDegrees = 30))
+
+        // Inward matches strictly opposite directions for left vs right edges.
+        assertTrue(
+            EdgeGestureDetector.isSwipeInMatch(
+                EdgeGestureDetector.Edge.LEFT,
+                dx = 130f,
+                dy = 20f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 30,
+            ),
+        )
+        assertFalse(
+            EdgeGestureDetector.isSwipeInMatch(
+                EdgeGestureDetector.Edge.LEFT,
+                dx = -130f,
+                dy = 20f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 30,
+            ),
+        )
+        assertTrue(
+            EdgeGestureDetector.isSwipeInMatch(
+                EdgeGestureDetector.Edge.RIGHT,
+                dx = -130f,
+                dy = 20f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 30,
+            ),
+        )
+
+        // Exact 45-degree diagonal at max angle (85) must not match both vertical and inward.
+        val swipeInUp =
+            EdgeGestureDetector.isSwipeUpMatch(
+                dx = 120f,
+                dy = -120f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 85,
+                requireVerticalDominance = true,
+            )
+        val swipeInDown =
+            EdgeGestureDetector.isSwipeDownMatch(
+                dx = 120f,
+                dy = 120f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 85,
+                requireVerticalDominance = true,
+            )
+        val swipeInLeft =
+            EdgeGestureDetector.isSwipeInMatch(
+                EdgeGestureDetector.Edge.LEFT,
+                dx = 120f,
+                dy = -120f,
+                thresholdPx = threshold,
+                swipeAngleDegrees = 85,
+            )
+        assertFalse(swipeInUp)
+        assertFalse(swipeInDown)
+        assertFalse(swipeInLeft)
+    }
+
+    @Test
+    fun hasAnyActionForEdgeDetectsNewGesturesWhenBaseGesturesAreNone() {
+        val actions =
+            GestureConfig.allActionKeys().associateWith { GestureConfig.ACTION_NONE }.toMutableMap().apply {
+                put(GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_DOWN), GestureConfig.ACTION_NOTIFICATIONS)
+                put(GestureConfig.actionKey("right", GestureConfig.GESTURE_LONG_PRESS), GestureConfig.ACTION_LOCK_SCREEN)
+            }
+        val prefs = mockPrefs(actions)
+        every { prefs.getBoolean(GestureConfig.KEY_ZONE_ACTIONS_ENABLED, any()) } returns false
+        every { prefs.getBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, any()) } returns true
+        every { prefs.getBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, any()) } returns true
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+
+        assertTrue(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
+        assertTrue(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
+
+        val emptyActions = GestureConfig.allActionKeys().associateWith { GestureConfig.ACTION_NONE }
+        RuntimeGestureConfig.updateFromPreferences(mockPrefs(emptyActions))
+        assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
+        assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
+    }
+
+    @Test
+    fun copyZonePresetsAndFindDifferentZonesWorkAcrossAllGestures() {
+        val base =
+            GestureConfig.allActionKeys().associateWith { GestureConfig.ACTION_NONE }.toMutableMap().apply {
+                put(GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_SWIPE_UP), GestureConfig.ACTION_RECENTS)
+                put(GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_SWIPE_DOWN), GestureConfig.ACTION_NOTIFICATIONS)
+                put(GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_SWIPE_IN), GestureConfig.ACTION_BACK)
+                put(GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_DOUBLE_CLICK), GestureConfig.ACTION_HOME)
+                put(GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_LONG_PRESS), GestureConfig.ACTION_SCREENSHOT)
+                put(GestureConfig.zoneActionKey("right", "mid", GestureConfig.GESTURE_SWIPE_UP), GestureConfig.ACTION_ONE_HAND_TAP)
+            }
+
+        assertEquals(setOf("mid", "bottom"), findDifferentZones(base, "right", "top"))
+
+        val synced = copyZonePresets(base, "right", "top", listOf("mid", "bottom"))
+        assertEquals(emptySet<String>(), findDifferentZones(synced, "right", "top"))
+        GestureConfig.zones.forEach { zone ->
+            assertEquals(
+                GestureConfig.ACTION_RECENTS,
+                synced[GestureConfig.zoneActionKey("right", zone, GestureConfig.GESTURE_SWIPE_UP)],
+            )
+            assertEquals(
+                GestureConfig.ACTION_NOTIFICATIONS,
+                synced[GestureConfig.zoneActionKey("right", zone, GestureConfig.GESTURE_SWIPE_DOWN)],
+            )
+            assertEquals(
+                GestureConfig.ACTION_SCREENSHOT,
+                synced[GestureConfig.zoneActionKey("right", zone, GestureConfig.GESTURE_LONG_PRESS)],
+            )
+        }
+
+        val mirrored = copyEdgeZones(synced, sourceEdge = "right", targetEdge = "left")
+        assertEquals(emptySet<String>(), findDifferentZones(mirrored, "left", "top"))
+        assertEquals(
+            GestureConfig.ACTION_RECENTS,
+            mirrored[GestureConfig.zoneActionKey("left", "bottom", GestureConfig.GESTURE_SWIPE_UP)],
+        )
+        assertEquals(
+            GestureConfig.ACTION_HOME,
+            mirrored[GestureConfig.zoneActionKey("left", "mid", GestureConfig.GESTURE_DOUBLE_CLICK)],
+        )
     }
 }

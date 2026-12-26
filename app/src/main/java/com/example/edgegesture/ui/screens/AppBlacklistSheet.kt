@@ -3,6 +3,8 @@ package com.example.edgegesture.ui.screens
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.AppBlocking
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,9 +33,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -51,18 +57,52 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingsDivider
+import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.components.SquishSwitch
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class LaunchableAppEntry(
+internal data class LaunchableAppEntry(
     val packageName: String,
     val label: String,
-    val icon: ImageBitmap?,
+    val icon: ImageBitmap? = null,
 )
+
+private enum class BlacklistFilter {
+    All,
+    Blocked,
+}
+
+internal fun filterAndSortBlacklistApps(
+    apps: List<LaunchableAppEntry>,
+    query: String,
+    selectedOnly: Boolean,
+    currentBlocked: Set<String>,
+    pinnedPackages: Set<String>,
+): List<LaunchableAppEntry> {
+    val trimmed = query.trim()
+    return apps
+        .asSequence()
+        .filter { entry -> if (selectedOnly) entry.packageName in currentBlocked else true }
+        .filter { entry ->
+            if (trimmed.isEmpty()) {
+                true
+            } else {
+                entry.label.contains(trimmed, ignoreCase = true) ||
+                    entry.packageName.contains(trimmed, ignoreCase = true)
+            }
+        }
+        .sortedWith(
+            compareByDescending<LaunchableAppEntry> { it.packageName in pinnedPackages }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+                .thenBy { it.packageName },
+        )
+        .toList()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +118,8 @@ fun AppBlacklistSheet(
     val iconSizePx = remember(density) { with(density) { 40.dp.roundToPx() }.coerceAtLeast(32) }
 
     var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(BlacklistFilter.All) }
+    var pinnedPackages by remember { mutableStateOf(blockedPackages) }
     var installedApps by remember { mutableStateOf<List<LaunchableAppEntry>?>(null) }
 
     LaunchedEffect(context, iconSizePx) {
@@ -93,22 +135,14 @@ fun AppBlacklistSheet(
     }
 
     val filteredApps =
-        remember(installedApps, searchQuery, blockedPackages) {
+        remember(installedApps, searchQuery, activeFilter, blockedPackages, pinnedPackages) {
             val all = installedApps ?: return@remember null
-            val q = searchQuery.trim()
-            val matched =
-                if (q.isEmpty()) {
-                    all
-                } else {
-                    all.filter { entry ->
-                        entry.label.contains(q, ignoreCase = true) ||
-                            entry.packageName.contains(q, ignoreCase = true)
-                    }
-                }
-            matched.sortedWith(
-                compareByDescending<LaunchableAppEntry> { it.packageName in blockedPackages }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
-                    .thenBy { it.packageName },
+            filterAndSortBlacklistApps(
+                apps = all,
+                query = searchQuery,
+                selectedOnly = activeFilter == BlacklistFilter.Blocked,
+                currentBlocked = blockedPackages,
+                pinnedPackages = pinnedPackages,
             )
         }
 
@@ -129,8 +163,22 @@ fun AppBlacklistSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.AppBlocking,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -153,8 +201,10 @@ fun AppBlacklistSheet(
                 }
                 TextButton(
                     enabled = blockedPackages.isNotEmpty(),
+                    shape = RoundedCornerShape(50),
                     onClick = {
                         haptics?.click()
+                        pinnedPackages = emptySet()
                         onBlockedPackagesChange(emptySet())
                     },
                 ) {
@@ -162,9 +212,9 @@ fun AppBlacklistSheet(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
-            OutlinedTextField(
+            TextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = {
@@ -195,11 +245,42 @@ fun AppBlacklistSheet(
                         null
                     },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors =
+                    TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                    ),
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp),
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            SlidingSegmentedControl(
+                options =
+                    listOf(
+                        SegmentedOption(BlacklistFilter.All, t("全部", "All")),
+                        SegmentedOption(
+                            BlacklistFilter.Blocked,
+                            if (blockedPackages.isEmpty()) {
+                                t("已屏蔽", "Blocked")
+                            } else {
+                                t("已屏蔽 (${blockedPackages.size})", "Blocked (${blockedPackages.size})")
+                            },
+                        ),
+                    ),
+                selectedValue = activeFilter,
+                onSelect = { nextFilter ->
+                    activeFilter = nextFilter
+                    pinnedPackages = blockedPackages
+                },
+                modifier = Modifier.padding(horizontal = 20.dp),
             )
 
             Spacer(Modifier.height(12.dp))
@@ -236,7 +317,12 @@ fun AppBlacklistSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = t("未找到匹配应用", "No matching apps"),
+                            text =
+                                if (activeFilter == BlacklistFilter.Blocked && searchQuery.isBlank()) {
+                                    t("还没有屏蔽任何应用", "No apps blocked yet")
+                                } else {
+                                    t("未找到匹配应用", "No matching apps")
+                                },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -285,69 +371,89 @@ private fun AppBlacklistRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
+    val rowBg by animateColorAsState(
+        targetValue =
+            if (checked) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+            } else {
+                Color.Transparent
+            },
+        animationSpec = tween(180),
+        label = "blacklistRowBg",
+    )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = rowBg,
         modifier =
             Modifier
                 .fillMaxWidth()
-                .toggleable(
-                    value = checked,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                )
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 12.dp, vertical = 2.dp),
     ) {
-        if (app.icon != null) {
-            Image(
-                bitmap = app.icon,
-                contentDescription = null,
-                modifier =
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp)),
-            )
-        } else {
-            Box(
-                modifier =
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Android,
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .toggleable(
+                        value = checked,
+                        role = Role.Switch,
+                        onValueChange = onCheckedChange,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (app.icon != null) {
+                Image(
+                    bitmap = app.icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
+                    modifier =
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                )
+            } else {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Android,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = app.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = app.packageName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = app.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = app.packageName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            SquishSwitch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = true,
             )
         }
-        SquishSwitch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = true,
-        )
     }
 }
 

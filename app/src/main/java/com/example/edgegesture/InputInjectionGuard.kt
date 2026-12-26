@@ -14,7 +14,7 @@ object InputInjectionGuard {
     }
 
     fun isInjected(event: MotionEvent): Boolean {
-        if (event.deviceId != INJECTED_DEVICE_ID) return false
+        if (event.deviceId > 0) return false
         synchronized(this) {
             return injectedStreams.contains(event.downTime)
         }

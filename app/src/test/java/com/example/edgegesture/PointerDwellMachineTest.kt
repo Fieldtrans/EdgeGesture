@@ -114,7 +114,7 @@ class PointerDwellMachineTest {
         assertTrue(movedDrag.state is PointerDwellMachine.State.DragArmed)
         assertFalse(movedDrag.justStartedDrag)
         assertEquals(
-            PointerDwellMachine.ReleaseAction.Drag(100f, 200f, 320f, 450f, 260L),
+            PointerDwellMachine.ReleaseAction.Drag(100f, 200f, 320f, 450f, 260L, holdBeforeDragMs = 60L),
             machine.resolveRelease(320f, 450f),
         )
     }
@@ -164,5 +164,81 @@ class PointerDwellMachineTest {
         assertEquals(0f, step2.chargeProgress, 0.001f)
         assertFalse(step2.needsTick)
         assertEquals(PointerDwellMachine.ReleaseAction.Tap(100f, 200f), machine.resolveRelease(100f, 200f))
+    }
+
+    @Test
+    fun holdBeforeDragMsTracksDurationSinceLongPressArmed() {
+        val machine = createMachine(mode = GestureConfig.POINTER_DWELL_LONG_PRESS_DRAG, dwellMs = 400L)
+        machine.update(100f, 200f, nowMs = 100L, cancelled = false, insideNotificationHotspot = false)
+        val armed = machine.update(100f, 200f, nowMs = 500L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(armed.state is PointerDwellMachine.State.LongPressArmed)
+        assertEquals(500L, (armed.state as PointerDwellMachine.State.LongPressArmed).armedAtMs)
+
+        val drag = machine.update(140f, 200f, nowMs = 820L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(drag.state is PointerDwellMachine.State.DragArmed)
+        assertEquals(320L, (drag.state as PointerDwellMachine.State.DragArmed).holdBeforeDragMs)
+
+        val release = machine.resolveRelease(200f, 250f) as PointerDwellMachine.ReleaseAction.Drag
+        assertEquals(320L, release.holdBeforeDragMs)
+    }
+
+    @Test
+    fun computeAdaptiveDragDurationScalesWithDistanceAndClamps() {
+        val shortMs = PointerDwellMachine.computeAdaptiveDragDurationMs(0f, 0f, 20f, 0f, density = 2f)
+        val midMs = PointerDwellMachine.computeAdaptiveDragDurationMs(0f, 0f, 400f, 0f, density = 2f)
+        val longMs = PointerDwellMachine.computeAdaptiveDragDurationMs(0f, 0f, 2400f, 0f, density = 2f)
+        assertEquals(200L, shortMs)
+        assertTrue(midMs in 201L..479L)
+        assertEquals(480L, longMs)
+    }
+
+    @Test
+    fun fromDensityUsesStabilizedDefaultThresholds() {
+        val machine = PointerDwellMachine.fromDensity(density = 2f, dwellDurationMs = 500L)
+        machine.update(100f, 100f, nowMs = 0L, cancelled = false, insideNotificationHotspot = false)
+
+        // 10dp movement (20px at 2x) stays within 11dp (22px) jitter slop without resetting timer.
+        val steady = machine.update(120f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
+        assertEquals(0.5f, steady.chargeProgress, 0.001f)
+
+        // Arm at 500ms (anchor remains at 100f), then confirm 15dp (30px -> 130f) does NOT yet trigger drag (threshold is 16dp / 32px).
+        machine.update(120f, 100f, nowMs = 500L, cancelled = false, insideNotificationHotspot = false)
+        val belowDrag = machine.update(130f, 100f, nowMs = 600L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(belowDrag.state is PointerDwellMachine.State.LongPressArmed)
+
+        val startedDrag = machine.update(132f, 100f, nowMs = 650L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(startedDrag.state is PointerDwellMachine.State.DragArmed)
+    }
+
+    @Test
+    fun gainScaledThresholdsStayBackwardCompatibleAtUnitGainAndScaleAtHighGain() {
+        val (unitJitter, unitCancel, unitDrag) = PointerDwellMachine.computeGainScaledThresholdsDp(1f)
+        assertEquals(PointerDwellMachine.DEFAULT_JITTER_SLOP_DP, unitJitter, 0.001f)
+        assertEquals(PointerDwellMachine.DEFAULT_CANCEL_ARMED_SLOP_DP, unitCancel, 0.001f)
+        assertEquals(PointerDwellMachine.DEFAULT_DRAG_THRESHOLD_DP, unitDrag, 0.001f)
+
+        val (highJitter, highCancel, highDrag) = PointerDwellMachine.computeGainScaledThresholdsDp(3f)
+        assertTrue(highJitter > unitJitter)
+        assertTrue(highCancel > highJitter)
+        assertTrue(highDrag >= highJitter + 5f)
+        assertTrue(highJitter <= PointerDwellMachine.MAX_GAIN_SCALED_JITTER_SLOP_DP)
+
+        val machine = PointerDwellMachine.fromDensity(density = 2f, dwellDurationMs = 500L, gainScale = 3f)
+        machine.update(100f, 100f, nowMs = 0L, cancelled = false, insideNotificationHotspot = false)
+        // 18dp movement (36px at 2x) exceeds 11dp base slop but stays inside scaled jitter slop (~23dp).
+        val steady = machine.update(136f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
+        assertEquals(0.5f, steady.chargeProgress, 0.001f)
+    }
+
+    @Test
+    fun computeSmoothingAlphaDampsMicroJitterAndPassesFastMoves() {
+        assertEquals(1f, PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 1f, smoothingPercent = 0), 0.001f)
+        assertEquals(1f, PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 14f, smoothingPercent = 60), 0.001f)
+        assertEquals(1f, PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 24f, smoothingPercent = 90), 0.001f)
+
+        val slowAlpha = PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 1f, smoothingPercent = 45)
+        val midAlpha = PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 7f, smoothingPercent = 45)
+        assertTrue(slowAlpha < 0.5f)
+        assertTrue(midAlpha > slowAlpha && midAlpha < 1f)
     }
 }

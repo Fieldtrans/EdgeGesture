@@ -97,13 +97,20 @@ object OverlayMotion {
             .start()
     }
 
+    enum class FeedbackKind {
+        TAP,
+        LONG_PRESS,
+        DRAG,
+    }
+
     fun showClickRipple(
         context: Context,
         centerX: Float,
         centerY: Float,
         baseColor: Int,
+        kind: FeedbackKind = FeedbackKind.TAP,
     ) {
-        ClickRippleOverlay(context, centerX, centerY, baseColor).show()
+        ClickRippleOverlay(context, centerX, centerY, baseColor, kind).show()
     }
 
     private class ClickRippleOverlay(
@@ -111,10 +118,18 @@ object OverlayMotion {
         centerX: Float,
         centerY: Float,
         private val baseColor: Int,
+        private val kind: FeedbackKind,
     ) {
         private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        private val sizePx = (72f * context.resources.displayMetrics.density).toInt()
-        private val view = RippleView(context, baseColor)
+        private val sizePx =
+            (
+                when (kind) {
+                    FeedbackKind.LONG_PRESS -> 88f
+                    FeedbackKind.DRAG -> 68f
+                    FeedbackKind.TAP -> 72f
+                } * context.resources.displayMetrics.density
+            ).toInt()
+        private val view = RippleView(context, baseColor, kind)
         private var shown = false
         private var animator: ValueAnimator? = null
 
@@ -146,7 +161,12 @@ object OverlayMotion {
 
             animator =
                 ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = CLICK_RIPPLE_DURATION_MS
+                    duration =
+                        when (kind) {
+                            FeedbackKind.LONG_PRESS -> 240L
+                            FeedbackKind.DRAG -> 180L
+                            FeedbackKind.TAP -> CLICK_RIPPLE_DURATION_MS
+                        }
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { animation ->
                         view.progress = animation.animatedValue as Float
@@ -174,7 +194,11 @@ object OverlayMotion {
             animator = null
         }
 
-        private class RippleView(context: Context, private val baseColor: Int) : View(context) {
+        private class RippleView(
+            context: Context,
+            private val baseColor: Int,
+            private val kind: FeedbackKind,
+        ) : View(context) {
             var progress = 0f
 
             private val ringPaint =
@@ -193,17 +217,56 @@ object OverlayMotion {
                 val cx = width / 2f
                 val cy = height / 2f
                 val eased = progress.coerceIn(0f, 1f)
-                val alpha = ((1f - eased) * 210).toInt().coerceIn(0, 210)
-                val minRadius = 8f * density
-                val ringRadius = minRadius + (minOf(width, height) / 2f - minRadius) * eased
-                val dotRadius = 4f * density * (1f - eased * 0.45f)
+                val maxR = minOf(width, height) / 2f
+                val r = Color.red(baseColor)
+                val g = Color.green(baseColor)
+                val b = Color.blue(baseColor)
 
-                ringPaint.color = Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
-                ringPaint.strokeWidth = 2.2f * density
-                dotPaint.color = Color.argb((alpha * 0.55f).toInt(), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+                when (kind) {
+                    FeedbackKind.TAP -> {
+                        val alpha = ((1f - eased) * 210).toInt().coerceIn(0, 210)
+                        val minRadius = 8f * density
+                        val ringRadius = minRadius + (maxR - minRadius) * eased
+                        val dotRadius = 4f * density * (1f - eased * 0.45f)
+                        ringPaint.color = Color.argb(alpha, r, g, b)
+                        ringPaint.strokeWidth = 2.2f * density
+                        dotPaint.color = Color.argb((alpha * 0.55f).toInt(), r, g, b)
+                        canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+                        canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+                    }
 
-                canvas.drawCircle(cx, cy, ringRadius, ringPaint)
-                canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+                    FeedbackKind.LONG_PRESS -> {
+                        val t1 = eased
+                        val r1 = 10f * density + (maxR - 10f * density) * t1
+                        ringPaint.strokeWidth = 2.6f * density * (1f - t1 * 0.35f)
+                        ringPaint.color = Color.argb(((1f - t1) * 225).toInt().coerceIn(0, 225), r, g, b)
+                        canvas.drawCircle(cx, cy, r1, ringPaint)
+
+                        val t2 = ((eased - 0.24f) / 0.76f).coerceIn(0f, 1f)
+                        if (t2 > 0.01f) {
+                            val r2 = 8f * density + (maxR * 0.84f - 8f * density) * t2
+                            ringPaint.strokeWidth = 2.0f * density * (1f - t2 * 0.4f)
+                            ringPaint.color = Color.argb(((1f - t2) * 210).toInt().coerceIn(0, 210), r, g, b)
+                            canvas.drawCircle(cx, cy, r2, ringPaint)
+                        }
+                        val dotAlpha = ((1f - eased) * 140).toInt().coerceIn(0, 140)
+                        dotPaint.color = Color.argb(dotAlpha, r, g, b)
+                        canvas.drawCircle(cx, cy, 5f * density * (1f - eased * 0.3f), dotPaint)
+                    }
+
+                    FeedbackKind.DRAG -> {
+                        val snapAlpha = ((1f - eased) * 230).toInt().coerceIn(0, 230)
+                        val snapRadius = 14f * density + (maxR - 14f * density) * (1f - (1f - eased) * (1f - eased)) * 0.75f
+                        ringPaint.strokeWidth = 3f * density * (1f - eased * 0.55f)
+                        ringPaint.color = Color.argb(snapAlpha, r, g, b)
+                        canvas.drawCircle(cx, cy, snapRadius, ringPaint)
+                        val flashAlpha = ((1f - eased * 1.4f).coerceIn(0f, 1f) * 150).toInt()
+                        if (flashAlpha > 0) {
+                            dotPaint.color = Color.argb(flashAlpha, r, g, b)
+                            canvas.drawCircle(cx, cy, 8f * density * (1f - eased * 0.5f), dotPaint)
+                        }
+                    }
+                }
             }
         }
     }

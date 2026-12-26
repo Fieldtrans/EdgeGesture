@@ -65,6 +65,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: LSPosed logs
-      description: Search for EdgeGesture in LSPosed logs and paste the relevant lines.
+      label: Diagnostic / LSPosed logs
+      description: Export logs from Diagnostics (诊断日志) at the bottom of the app home screen, and/or search for EdgeGesture in LSPosed logs and paste the relevant lines.
       render: text
