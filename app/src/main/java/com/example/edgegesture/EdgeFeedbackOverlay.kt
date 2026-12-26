@@ -35,9 +35,34 @@ object EdgeFeedbackOverlay {
     private const val LONG_PRESS_INSET_DP = 22f
     private const val DOUBLE_TAP_DURATION_MS = 240L
     private const val ACTION_PULSE_DURATION_MS = 200L
-    private const val LONG_PRESS_GRACE_DELAY_MS = 95L
+    private const val LONG_PRESS_MIN_GRACE_DELAY_MS = 160L
+    private const val LONG_PRESS_MAX_GRACE_DELAY_MS = 240L
+    private const val LONG_PRESS_MIN_CHARGE_MS = 110L
+    private const val LONG_PRESS_GRACE_RATIO = 0.52f
+    private const val LONG_PRESS_FADE_IN_FRACTION = 0.28f
+    private const val LONG_PRESS_CANCEL_MIN_ALPHA = 0.04f
     private const val LONG_PRESS_COMPLETE_DURATION_MS = 165L
     private const val LONG_PRESS_CANCEL_DURATION_MS = 105L
+
+    internal fun computeLongPressGraceDelayMs(delayMs: Long): Long {
+        val safeDelay = delayMs.coerceAtLeast(LONG_PRESS_MIN_CHARGE_MS * 2L)
+        val desired =
+            (safeDelay * LONG_PRESS_GRACE_RATIO)
+                .toLong()
+                .coerceIn(LONG_PRESS_MIN_GRACE_DELAY_MS, LONG_PRESS_MAX_GRACE_DELAY_MS)
+        val maxGrace = (safeDelay - LONG_PRESS_MIN_CHARGE_MS).coerceAtLeast(LONG_PRESS_MIN_CHARGE_MS)
+        return desired.coerceAtMost(maxGrace)
+    }
+
+    internal fun computeChargingAlpha(chargeProgress: Float): Float {
+        val p = chargeProgress.coerceIn(0f, 1f)
+        return (p / LONG_PRESS_FADE_IN_FRACTION).coerceIn(0f, 1f)
+    }
+
+    internal fun computeChargingScale(chargeProgress: Float): Float {
+        val p = chargeProgress.coerceIn(0f, 1f)
+        return 0.86f + 0.14f * p
+    }
 
     private fun isMainLooperAvailable(): Boolean {
         return runCatching { Looper.getMainLooper() != null }.getOrDefault(false)
@@ -185,7 +210,9 @@ object EdgeFeedbackOverlay {
             runOnMain {
                 dismissImmediateInternal()
                 val currentGen = ++generation
-                val totalDelay = delayMs.coerceAtLeast(LONG_PRESS_GRACE_DELAY_MS + 100L)
+                val totalDelay = delayMs.coerceAtLeast(LONG_PRESS_MIN_CHARGE_MS * 2L)
+                val graceDelayMs = computeLongPressGraceDelayMs(totalDelay)
+                val chargeDurationMs = (totalDelay - graceDelayMs).coerceAtLeast(LONG_PRESS_MIN_CHARGE_MS)
                 val runnable =
                     Runnable {
                         graceRunnable = null
@@ -195,11 +222,11 @@ object EdgeFeedbackOverlay {
                             edge = edge,
                             x = x,
                             y = y,
-                            chargeDurationMs = (totalDelay - LONG_PRESS_GRACE_DELAY_MS).coerceAtLeast(100L),
+                            chargeDurationMs = chargeDurationMs,
                         )
                     }
                 graceRunnable = runnable
-                ensureHandler()?.postDelayed(runnable, LONG_PRESS_GRACE_DELAY_MS)
+                ensureHandler()?.postDelayed(runnable, graceDelayMs)
             }
         }
 
@@ -255,9 +282,16 @@ object EdgeFeedbackOverlay {
                     dismissImmediateInternal()
                     return@runOnMain
                 }
-                if (activeView.mode == ChargingView.Mode.CANCEL) return@runOnMain
+                if (activeView.mode != ChargingView.Mode.CHARGING) return@runOnMain
+                val currentAlpha = computeChargingAlpha(activeView.chargeProgress)
+                if (currentAlpha <= LONG_PRESS_CANCEL_MIN_ALPHA) {
+                    dismissImmediateInternal()
+                    return@runOnMain
+                }
                 cancelChargeAnimator()
                 cancelExitAnimator()
+                activeView.cancelStartAlpha = currentAlpha
+                activeView.cancelStartScale = computeChargingScale(activeView.chargeProgress)
                 activeView.mode = ChargingView.Mode.CANCEL
                 activeView.exitProgress = 0f
                 exitAnimator =
@@ -313,7 +347,12 @@ object EdgeFeedbackOverlay {
                     EdgeGestureDetector.Edge.RIGHT -> (x - insetPx).coerceIn(insetPx, screenW - insetPx)
                     else -> x.coerceIn(insetPx, screenW - insetPx)
                 }
-            val centerY = y.coerceIn(sizePx * 0.2f, screenH - sizePx * 0.2f)
+            val centerY =
+                when (edge) {
+                    EdgeGestureDetector.Edge.BOTTOM -> (y - insetPx).coerceIn(insetPx, screenH - insetPx)
+                    EdgeGestureDetector.Edge.TOP -> (y + insetPx).coerceIn(insetPx, screenH - insetPx)
+                    else -> y.coerceIn(sizePx * 0.2f, screenH - sizePx * 0.2f)
+                }
             val color = configuredPointerColor()
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val overlayView =
@@ -403,6 +442,8 @@ object EdgeFeedbackOverlay {
             var mode: Mode = Mode.CHARGING
             var chargeProgress: Float = 0f
             var exitProgress: Float = 0f
+            var cancelStartAlpha: Float = 1f
+            var cancelStartScale: Float = 1f
             var onDetached: (() -> Unit)? = null
 
             private val arcPaint =
@@ -441,8 +482,8 @@ object EdgeFeedbackOverlay {
                 val alphaFactor: Float
                 when (mode) {
                     Mode.CHARGING -> {
-                        scale = 0.90f + 0.10f * chargeProgress.coerceIn(0f, 1f)
-                        alphaFactor = (chargeProgress / 0.25f).coerceIn(0.35f, 1f)
+                        scale = computeChargingScale(chargeProgress)
+                        alphaFactor = computeChargingAlpha(chargeProgress)
                     }
 
                     Mode.COMPLETE -> {
@@ -453,8 +494,8 @@ object EdgeFeedbackOverlay {
 
                     Mode.CANCEL -> {
                         val t = exitProgress.coerceIn(0f, 1f)
-                        scale = 1f - 0.28f * t
-                        alphaFactor = 1f - t
+                        scale = cancelStartScale * (1f - 0.24f * t)
+                        alphaFactor = cancelStartAlpha * (1f - t)
                     }
                 }
                 if (alphaFactor <= 0.004f) return
@@ -471,10 +512,16 @@ object EdgeFeedbackOverlay {
                             EdgeGestureDetector.Edge.RIGHT -> width * 0.72f
                             else -> cx
                         }
+                    val edgeGlowY =
+                        when (edge) {
+                            EdgeGestureDetector.Edge.TOP -> height * 0.28f
+                            EdgeGestureDetector.Edge.BOTTOM -> height * 0.72f
+                            else -> cy
+                        }
                     cachedGlowShader =
                         RadialGradient(
                             edgeGlowX,
-                            cy,
+                            edgeGlowY,
                             width * 0.45f,
                             Color.argb(92, r, g, b),
                             Color.argb(0, r, g, b),
@@ -549,7 +596,12 @@ object EdgeFeedbackOverlay {
                     EdgeGestureDetector.Edge.RIGHT -> screenW.toFloat()
                     else -> x.coerceIn(0f, screenW.toFloat())
                 }
-            val centerY = y.coerceIn(sizePx * 0.25f, screenH - sizePx * 0.25f)
+            val centerY =
+                when (edge) {
+                    EdgeGestureDetector.Edge.TOP -> 0f
+                    EdgeGestureDetector.Edge.BOTTOM -> screenH.toFloat()
+                    else -> y.coerceIn(sizePx * 0.25f, screenH - sizePx * 0.25f)
+                }
             val params =
                 buildLayoutParams(
                     sizePx = sizePx,

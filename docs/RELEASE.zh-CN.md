@@ -5,8 +5,8 @@
 在 `app/build.gradle.kts` 中更新：
 
 ```kotlin
-versionCode = 22
-versionName = "1.5.0"
+versionCode = 23
+versionName = "1.6.0"
 ```
 
 同时更新以下文件：
@@ -33,8 +33,8 @@ versionName = "1.5.0"
 
 ```bash
 git add .
-git commit -m "Release EdgeGesture 1.5.0"
-git tag -a v1.5.0 -m "EdgeGesture 1.5.0"
+git commit -m "Release EdgeGesture 1.6.0"
+git tag -a v1.6.0 -m "EdgeGesture 1.6.0"
 git push origin main --tags
 ```
 
@@ -73,13 +73,13 @@ EDGEGESTURE_KEY_PASSWORD=你的密码
 输出位置：
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.5.0.apk
+app/build/outputs/apk/release/EdgeGesture-v1.6.0.apk
 ```
 
 验证签名：
 
 ```bash
-apksigner verify --print-certs app/build/outputs/apk/release/EdgeGesture-v1.5.0.apk
+apksigner verify --print-certs app/build/outputs/apk/release/EdgeGesture-v1.6.0.apk
 ```
 
 确认输出证书主体为正式签名（`CN=EdgeGesture`），再手动上传 APK 至 GitHub Release。

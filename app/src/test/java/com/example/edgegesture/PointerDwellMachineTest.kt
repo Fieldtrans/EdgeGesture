@@ -197,9 +197,13 @@ class PointerDwellMachineTest {
         val machine = PointerDwellMachine.fromDensity(density = 2f, dwellDurationMs = 500L)
         machine.update(100f, 100f, nowMs = 0L, cancelled = false, insideNotificationHotspot = false)
 
-        // 10dp movement (20px at 2x) stays within 11dp (22px) jitter slop without resetting timer.
-        val steady = machine.update(120f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
-        assertEquals(0.5f, steady.chargeProgress, 0.001f)
+        // 7dp movement (14px at 2x) stays within pre-reveal settle slop (7.5dp / 15px) without resetting timer.
+        val preRevealSteady = machine.update(114f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
+        assertEquals(0.5f, preRevealSteady.chargeProgress, 0.001f)
+
+        // Past the visible reveal threshold (0.62 -> 310ms), 10dp movement (20px at 2x) stays inside jitter slop (11dp / 22px).
+        val postRevealSteady = machine.update(120f, 100f, nowMs = 350L, cancelled = false, insideNotificationHotspot = false)
+        assertEquals(0.7f, postRevealSteady.chargeProgress, 0.001f)
 
         // Arm at 500ms (anchor remains at 100f), then confirm 15dp (30px -> 130f) does NOT yet trigger drag (threshold is 16dp / 32px).
         machine.update(120f, 100f, nowMs = 500L, cancelled = false, insideNotificationHotspot = false)
@@ -216,18 +220,31 @@ class PointerDwellMachineTest {
         assertEquals(PointerDwellMachine.DEFAULT_JITTER_SLOP_DP, unitJitter, 0.001f)
         assertEquals(PointerDwellMachine.DEFAULT_CANCEL_ARMED_SLOP_DP, unitCancel, 0.001f)
         assertEquals(PointerDwellMachine.DEFAULT_DRAG_THRESHOLD_DP, unitDrag, 0.001f)
+        assertEquals(PointerDwellMachine.DEFAULT_SETTLE_SLOP_DP, PointerDwellMachine.computePreRevealSettleSlopDp(1f), 0.001f)
 
         val (highJitter, highCancel, highDrag) = PointerDwellMachine.computeGainScaledThresholdsDp(3f)
+        val highSettle = PointerDwellMachine.computePreRevealSettleSlopDp(3f)
         assertTrue(highJitter > unitJitter)
         assertTrue(highCancel > highJitter)
         assertTrue(highDrag >= highJitter + 5f)
         assertTrue(highJitter <= PointerDwellMachine.MAX_GAIN_SCALED_JITTER_SLOP_DP)
+        assertTrue(highSettle < highJitter)
 
         val machine = PointerDwellMachine.fromDensity(density = 2f, dwellDurationMs = 500L, gainScale = 3f)
         machine.update(100f, 100f, nowMs = 0L, cancelled = false, insideNotificationHotspot = false)
-        // 18dp movement (36px at 2x) exceeds 11dp base slop but stays inside scaled jitter slop (~23dp).
-        val steady = machine.update(136f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
-        assertEquals(0.5f, steady.chargeProgress, 0.001f)
+        // Before reveal, an 18dp (36px) slow-aim drift exceeds settle slop (~12.3dp) and resets timer to avoid premature charging.
+        val slowAimReset = machine.update(136f, 100f, nowMs = 250L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(slowAimReset.state is PointerDwellMachine.State.Charging)
+        assertEquals(0f, slowAimReset.chargeProgress, 0.001f)
+        assertEquals(136f, (slowAimReset.state as PointerDwellMachine.State.Charging).anchorX, 0.001f)
+
+        // Stay steady past reveal (elapsed = 350ms -> 0.70 > 0.62), then an 18dp tremor stays inside scaled jitter slop (~23dp).
+        machine.update(136f, 100f, nowMs = 600L, cancelled = false, insideNotificationHotspot = false)
+        val postRevealSteady = machine.update(172f, 100f, nowMs = 700L, cancelled = false, insideNotificationHotspot = false)
+        assertEquals(0.9f, postRevealSteady.chargeProgress, 0.001f)
+
+        val armed = machine.update(172f, 100f, nowMs = 750L, cancelled = false, insideNotificationHotspot = false)
+        assertTrue(armed.state is PointerDwellMachine.State.LongPressArmed)
     }
 
     @Test
@@ -240,5 +257,52 @@ class PointerDwellMachineTest {
         val midAlpha = PointerDwellMachine.computeSmoothingAlpha(stepDistanceDp = 7f, smoothingPercent = 45)
         assertTrue(slowAlpha < 0.5f)
         assertTrue(midAlpha > slowAlpha && midAlpha < 1f)
+    }
+
+    @Test
+    fun visibleChargeProgressDelaysRevealRemapsArcAndFadesInSmoothly() {
+        assertEquals(0f, PointerDwellMachine.computeVisibleChargeProgress(0.60f, 750L), 0.0001f)
+        val justVisible = PointerDwellMachine.computeVisibleChargeProgress(0.68f, 750L)
+        assertTrue(justVisible > 0f && justVisible < 0.25f)
+        assertEquals(1f, PointerDwellMachine.computeVisibleChargeProgress(1.0f, 750L), 0.0001f)
+
+        listOf(350L, 520L, 750L, 1000L, 1500L).forEach { dwellMs ->
+            val threshold = PointerDwellMachine.computeVisibleChargeThreshold(dwellMs)
+            val graceMs = dwellMs * threshold
+            val windowMs = dwellMs - graceMs
+            assertTrue("window out of bounds for $dwellMs: $windowMs", windowMs in 159.99f..380.01f)
+            if (dwellMs == 750L) assertTrue("grace too short for 750ms: $graceMs", graceMs >= 460f)
+            if (dwellMs == 520L) assertTrue("grace too short for 520ms: $graceMs", graceMs >= 320f)
+            if (dwellMs == 1500L) assertTrue("grace too short for 1500ms: $graceMs", graceMs >= 1100f)
+        }
+
+        assertEquals(0f, PointerDwellMachine.computeVisibleChargeAlpha(0f), 0.0001f)
+        val midAlpha = PointerDwellMachine.computeVisibleChargeAlpha(PointerDwellMachine.CHARGE_FADE_IN_FRACTION * 0.5f)
+        assertTrue(midAlpha > 0f && midAlpha < 1f)
+        assertEquals(1f, PointerDwellMachine.computeVisibleChargeAlpha(PointerDwellMachine.CHARGE_FADE_IN_FRACTION), 0.0001f)
+        assertEquals(1f, PointerDwellMachine.computeVisibleChargeAlpha(1f), 0.0001f)
+    }
+
+    @Test
+    fun shouldDeferPointerTimeoutOnlyDefersArmedOrDraggingWithinSafetyCap() {
+        assertFalse(PointerDwellMachine.shouldDeferPointerTimeout(PointerDwellMachine.State.Tap, elapsedMs = 2_000L))
+        assertFalse(
+            PointerDwellMachine.shouldDeferPointerTimeout(
+                PointerDwellMachine.State.Charging(10f, 20f, 0L),
+                elapsedMs = 2_000L,
+            ),
+        )
+
+        val armed = PointerDwellMachine.State.LongPressArmed(10f, 20f, 520L)
+        val dragging = PointerDwellMachine.State.DragArmed(10f, 20f, 50f, 60f)
+        assertTrue(PointerDwellMachine.shouldDeferPointerTimeout(armed, elapsedMs = 6_500L))
+        assertTrue(PointerDwellMachine.shouldDeferPointerTimeout(armed, elapsedMs = 29_999L))
+        assertFalse(PointerDwellMachine.shouldDeferPointerTimeout(armed, elapsedMs = 30_000L))
+        assertFalse(PointerDwellMachine.shouldDeferPointerTimeout(armed, elapsedMs = -1L))
+
+        assertTrue(PointerDwellMachine.shouldDeferPointerTimeout(dragging, elapsedMs = 6_500L))
+        assertTrue(PointerDwellMachine.shouldDeferPointerTimeout(dragging, elapsedMs = 29_999L))
+        assertFalse(PointerDwellMachine.shouldDeferPointerTimeout(dragging, elapsedMs = 30_000L))
+        assertFalse(PointerDwellMachine.shouldDeferPointerTimeout(dragging, elapsedMs = -1L))
     }
 }

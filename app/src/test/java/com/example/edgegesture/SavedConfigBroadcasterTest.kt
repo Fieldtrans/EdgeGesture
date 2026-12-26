@@ -46,11 +46,17 @@ class SavedConfigBroadcasterTest {
                 GestureConfig.KEY_SWIPE_GESTURES_ENABLED to true,
                 GestureConfig.KEY_DOUBLE_TAP_ENABLED to false,
                 GestureConfig.KEY_PAUSE_ON_KEYBOARD to true,
+                GestureConfig.KEY_BOTTOM_EDGE_ENABLED to true,
+                GestureConfig.KEY_EXCLUDE_FROM_RECENTS to true,
                 GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS to 450,
                 GestureConfig.KEY_ZONE_ACTIONS_ENABLED to true,
                 GestureConfig.actionKey("right", GestureConfig.GESTURE_SWIPE_UP) to GestureConfig.ACTION_ONE_HAND_TAP,
                 GestureConfig.zoneActionKey("right", "top", GestureConfig.GESTURE_SWIPE_UP) to GestureConfig.ACTION_RECENTS,
                 GestureConfig.actionKey("left", GestureConfig.GESTURE_LONG_PRESS) to GestureConfig.ACTION_SCREENSHOT,
+                GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP) to
+                    GestureConfig.ACTION_ONE_HAND_TAP,
+                GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS) to
+                    GestureConfig.ACTION_LOCK_SCREEN,
             )
         val written = mutableMapOf<String, Any?>()
 
@@ -94,7 +100,13 @@ class SavedConfigBroadcasterTest {
         assertEquals(true, written[GestureConfig.KEY_ENABLED])
         assertEquals(true, written[GestureConfig.KEY_SWIPE_GESTURES_ENABLED])
         assertEquals(false, written[GestureConfig.KEY_DOUBLE_TAP_ENABLED])
+        assertEquals(true, written[GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED])
+        assertEquals(true, written[GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED])
+        assertEquals(false, written[GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED])
+        assertEquals(false, written[GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED])
         assertEquals(true, written[GestureConfig.KEY_PAUSE_ON_KEYBOARD])
+        assertEquals(true, written[GestureConfig.KEY_BOTTOM_EDGE_ENABLED])
+        assertEquals(true, written[GestureConfig.KEY_EXCLUDE_FROM_RECENTS])
         assertEquals(450, written[GestureConfig.KEY_LONG_PRESS_TIMEOUT_MS])
         assertEquals(true, written[GestureConfig.KEY_ZONE_ACTIONS_ENABLED])
         assertEquals(
@@ -112,6 +124,14 @@ class SavedConfigBroadcasterTest {
         assertEquals(
             GestureConfig.ACTION_SCREENSHOT,
             written[GestureConfig.actionKey("left", GestureConfig.GESTURE_LONG_PRESS)],
+        )
+        assertEquals(
+            GestureConfig.ACTION_ONE_HAND_TAP,
+            written[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP)],
+        )
+        assertEquals(
+            GestureConfig.ACTION_LOCK_SCREEN,
+            written[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS)],
         )
     }
 
@@ -158,7 +178,7 @@ class SavedConfigBroadcasterTest {
         val prefs =
             mockPrefs(
                 mapOf(
-                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CURRENT_CONFIG_SCHEMA_VERSION,
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES,
                     GestureConfig.KEY_ENABLED to true,
                     GestureConfig.KEY_SWIPE_GESTURES_ENABLED to false,
                     GestureConfig.KEY_DOUBLE_TAP_ENABLED to false,
@@ -168,6 +188,74 @@ class SavedConfigBroadcasterTest {
             )
         assertEquals(false, GestureConfig.resolveSwipeGesturesEnabled(prefs))
         assertEquals(false, GestureConfig.resolveDoubleTapEnabled(prefs))
+    }
+
+    @Test
+    fun `resolvePointerDwellMs migrates legacy default 520 once and preserves custom or v4 choices`() {
+        val legacyDefaultPrefs =
+            mockPrefs(
+                mapOf(
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES,
+                    GestureConfig.KEY_POINTER_DWELL_MS to GestureConfig.LEGACY_DEFAULT_POINTER_DWELL_MS,
+                ),
+            )
+        assertEquals(GestureConfig.DEFAULT_POINTER_DWELL_MS, GestureConfig.resolvePointerDwellMs(legacyDefaultPrefs))
+
+        val legacyCustomPrefs =
+            mockPrefs(
+                mapOf(
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES,
+                    GestureConfig.KEY_POINTER_DWELL_MS to 620,
+                ),
+            )
+        assertEquals(620, GestureConfig.resolvePointerDwellMs(legacyCustomPrefs))
+
+        val v4ExplicitPrefs =
+            mockPrefs(
+                mapOf(
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CONFIG_SCHEMA_VERSION_POINTER_DWELL_TUNING,
+                    GestureConfig.KEY_POINTER_DWELL_MS to GestureConfig.LEGACY_DEFAULT_POINTER_DWELL_MS,
+                ),
+            )
+        assertEquals(GestureConfig.LEGACY_DEFAULT_POINTER_DWELL_MS, GestureConfig.resolvePointerDwellMs(v4ExplicitPrefs))
+
+        val absentPrefs = mockPrefs(emptyMap())
+        assertEquals(GestureConfig.DEFAULT_POINTER_DWELL_MS, GestureConfig.resolvePointerDwellMs(absentPrefs))
+    }
+
+    @Test
+    fun `per-edge toggles override legacy aggregate and fall back when absent`() {
+        val explicitPrefs =
+            mockPrefs(
+                mapOf(
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CURRENT_CONFIG_SCHEMA_VERSION,
+                    GestureConfig.KEY_ENABLED to true,
+                    GestureConfig.KEY_SWIPE_GESTURES_ENABLED to true,
+                    GestureConfig.KEY_DOUBLE_TAP_ENABLED to false,
+                    GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED to false,
+                    GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED to true,
+                    GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED to true,
+                    GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED to false,
+                ),
+            )
+        assertEquals(false, GestureConfig.resolveEdgeSwipeEnabled(explicitPrefs, "left"))
+        assertEquals(true, GestureConfig.resolveEdgeSwipeEnabled(explicitPrefs, "right"))
+        assertEquals(true, GestureConfig.resolveEdgeDoubleTapEnabled(explicitPrefs, "left"))
+        assertEquals(false, GestureConfig.resolveEdgeDoubleTapEnabled(explicitPrefs, "right"))
+
+        val legacyPrefs =
+            mockPrefs(
+                mapOf(
+                    GestureConfig.KEY_CONFIG_SCHEMA_VERSION to GestureConfig.CURRENT_CONFIG_SCHEMA_VERSION,
+                    GestureConfig.KEY_ENABLED to true,
+                    GestureConfig.KEY_SWIPE_GESTURES_ENABLED to true,
+                    GestureConfig.KEY_DOUBLE_TAP_ENABLED to false,
+                ),
+            )
+        assertEquals(true, GestureConfig.resolveEdgeSwipeEnabled(legacyPrefs, "left"))
+        assertEquals(true, GestureConfig.resolveEdgeSwipeEnabled(legacyPrefs, "right"))
+        assertEquals(false, GestureConfig.resolveEdgeDoubleTapEnabled(legacyPrefs, "left"))
+        assertEquals(false, GestureConfig.resolveEdgeDoubleTapEnabled(legacyPrefs, "right"))
     }
 
     private fun mockPrefs(values: Map<String, Any?>): SharedPreferences {

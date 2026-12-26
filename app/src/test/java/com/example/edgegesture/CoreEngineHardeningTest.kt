@@ -144,4 +144,83 @@ class CoreEngineHardeningTest {
         assertFalse(HapticEngine.isRateLimited(nowMs = 128L, lastTriggeredMs = 100L))
         assertFalse(HapticEngine.isRateLimited(nowMs = 90L, lastTriggeredMs = 100L))
     }
+
+    @Test
+    fun edgeLongPressOverlayGraceDelayAndFadeInPreventEarlyFlash() {
+        assertEquals(110L, EdgeFeedbackOverlay.computeLongPressGraceDelayMs(220L))
+        val defaultGrace = EdgeFeedbackOverlay.computeLongPressGraceDelayMs(380L)
+        assertTrue(defaultGrace in 180L..210L)
+        assertTrue(380L - defaultGrace >= 150L)
+        assertEquals(240L, EdgeFeedbackOverlay.computeLongPressGraceDelayMs(700L))
+
+        val a0 = EdgeFeedbackOverlay.computeChargingAlpha(0f)
+        val aMid = EdgeFeedbackOverlay.computeChargingAlpha(0.14f)
+        val aFull = EdgeFeedbackOverlay.computeChargingAlpha(0.35f)
+        assertEquals(0f, a0, 0.0001f)
+        assertTrue(aMid > a0 && aMid < 1f)
+        assertEquals(1f, aFull, 0.0001f)
+        assertTrue(EdgeFeedbackOverlay.computeChargingScale(0f) < EdgeFeedbackOverlay.computeChargingScale(1f))
+    }
+
+    @Test
+    fun accessibilityExclusionBoundsRespect200dpCapAndZoneMask() {
+        assertEquals(null, EdgeAccessibilityService.computeSystemGestureExclusionBounds(2400, 3f, 0))
+        assertEquals(null, EdgeAccessibilityService.computeSystemGestureExclusionBounds(0, 3f, EdgeAccessibilityService.ZONE_MASK_ALL))
+
+        val cappedFull =
+            EdgeAccessibilityService.computeSystemGestureExclusionBounds(
+                overlayHeightPx = 2400,
+                density = 3f,
+                swipeInMask = EdgeAccessibilityService.ZONE_MASK_ALL,
+            )
+        assertEquals(900..1500, cappedFull)
+
+        val midOnly =
+            EdgeAccessibilityService.computeSystemGestureExclusionBounds(
+                overlayHeightPx = 1200,
+                density = 3f,
+                swipeInMask = EdgeAccessibilityService.ZONE_MASK_MID,
+            )
+        assertEquals(400..800, midOnly)
+
+        val topAndBottomCapped =
+            EdgeAccessibilityService.computeSystemGestureExclusionBounds(
+                overlayHeightPx = 1800,
+                density = 2f,
+                swipeInMask = EdgeAccessibilityService.ZONE_MASK_TOP or EdgeAccessibilityService.ZONE_MASK_BOTTOM,
+            )
+        assertEquals(700..1100, topAndBottomCapped)
+    }
+
+    @Test
+    fun accessibilityNativeBackFallbackDetectsInwardHorizontalSwipesOnly() {
+        assertTrue(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, 40f, 10f, 2f))
+        assertFalse(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, -40f, 10f, 2f))
+        assertFalse(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, 40f, 45f, 2f))
+
+        assertTrue(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, -70f, 15f, 2f))
+        assertFalse(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, -40f, 10f, 2f))
+        assertFalse(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, 70f, 10f, 2f))
+    }
+
+    @Test
+    fun accessibilityBottomZoneMaskAndBoundsLeaveUnmappedCenterOpen() {
+        val prevEnabled = RuntimeGestureConfig.bottomEdgeEnabled
+        try {
+            RuntimeGestureConfig.bottomEdgeEnabled = false
+            assertEquals(0, EdgeAccessibilityService.bottomZoneMask())
+
+            RuntimeGestureConfig.bottomEdgeEnabled = true
+            val mask = EdgeAccessibilityService.bottomZoneMask()
+            assertTrue((mask and EdgeAccessibilityService.BOTTOM_MASK_LEFT) != 0)
+            assertEquals(0, mask and EdgeAccessibilityService.BOTTOM_MASK_MID)
+            assertEquals(0, mask and EdgeAccessibilityService.BOTTOM_MASK_RIGHT)
+
+            assertEquals(0..360, EdgeAccessibilityService.computeBottomZoneBounds(1080, "left"))
+            assertEquals(360..720, EdgeAccessibilityService.computeBottomZoneBounds(1080, "mid"))
+            assertEquals(720..1080, EdgeAccessibilityService.computeBottomZoneBounds(1080, "right"))
+        } finally {
+            RuntimeGestureConfig.bottomEdgeEnabled = prevEnabled
+        }
+    }
 }

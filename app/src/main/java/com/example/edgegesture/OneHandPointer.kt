@@ -1227,9 +1227,9 @@ object OneHandPointer {
             Runnable {
                 val timeoutMs = RuntimeGestureConfig.pointerTimeoutMs.coerceIn(2_000, 10_000).toLong()
                 val dwellState = synchronized(current.dwellLock) { current.dwellMachine.state }
+                val elapsedMs = SystemClock.uptimeMillis() - current.startedAtMs
                 if (session === current &&
-                    dwellState !is PointerDwellMachine.State.Tap &&
-                    SystemClock.uptimeMillis() - current.startedAtMs < MAX_ACTIVE_DWELL_SESSION_MS
+                    PointerDwellMachine.shouldDeferPointerTimeout(dwellState, elapsedMs)
                 ) {
                     postToMain {
                         if (session === current && current.timeoutRunnable === runnable) {
@@ -1248,6 +1248,7 @@ object OneHandPointer {
                         }
                     }
                 if (!active) return@Runnable
+                current.timeoutRunnable = null
                 stopDwellTicker(current)
                 abortLiveDwellStroke(current)
                 synchronized(current.dwellLock) {
@@ -2562,17 +2563,25 @@ object OneHandPointer {
                     is PointerDwellMachine.State.Charging -> {
                         val drawCx = state.anchorX
                         val drawCy = state.anchorY
-                        val raw = dwellProgress.coerceIn(0f, 1f)
-                        if (raw <= PointerDwellMachine.MIN_VISIBLE_CHARGE_PROGRESS) return
-                        val eased = raw * raw * (3f - 2f * raw)
-                        val anticipation = if (raw > 0.85f) 1f - 0.07f * ((raw - 0.85f) / 0.15f) else 1f
+                        val dwellMs =
+                            RuntimeGestureConfig.pointerDwellMs
+                                .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+                                .toLong()
+                        val visible = PointerDwellMachine.computeVisibleChargeProgress(dwellProgress, dwellMs)
+                        if (visible <= 0f) return
+                        val fadeIn = PointerDwellMachine.computeVisibleChargeAlpha(visible)
+                        val chargeAlpha = alphaFactor * fadeIn
+                        if (chargeAlpha <= 0.004f) return
+                        val eased = visible * visible * (3f - 2f * visible)
+                        val enterScale = 0.88f + 0.12f * fadeIn
+                        val anticipation = if (visible > 0.85f) 1f - 0.07f * ((visible - 0.85f) / 0.15f) else 1f
                         val dismissScale = if (isConfirmDismiss) 1f + 0.12f * dismissT else 1f - 0.18f * dismissT
-                        val arcRadius = baseArcRadius * anticipation * dismissScale
+                        val arcRadius = baseArcRadius * enterScale * anticipation * dismissScale
                         dwellArcRect.set(drawCx - arcRadius, drawCy - arcRadius, drawCx + arcRadius, drawCy + arcRadius)
                         dwellArcPaint.strokeWidth = strokePx
-                        dwellArcPaint.color = Color.argb((60 * alphaFactor).toInt().coerceIn(0, 60), r, g, b)
+                        dwellArcPaint.color = Color.argb((60 * chargeAlpha).toInt().coerceIn(0, 60), r, g, b)
                         canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
-                        dwellArcPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), r, g, b)
+                        dwellArcPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), r, g, b)
                         val sweep = 360f * eased
                         canvas.drawArc(dwellArcRect, -90f, sweep, false, dwellArcPaint)
 
@@ -2580,9 +2589,9 @@ object OneHandPointer {
                         val tipX = drawCx + (cos(tipAngle) * arcRadius).toFloat()
                         val tipY = drawCy + (sin(tipAngle) * arcRadius).toFloat()
                         val savedCursorColor = cursorPaint.color
-                        cursorPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
+                        cursorPaint.color = Color.argb((255 * chargeAlpha).toInt().coerceIn(0, 255), r, g, b)
                         canvas.drawCircle(tipX, tipY, dp(3.1f), cursorPaint)
-                        cursorPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
+                        cursorPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), 255, 255, 255)
                         canvas.drawCircle(tipX, tipY, dp(1.4f), cursorPaint)
                         cursorPaint.color = savedCursorColor
                     }
@@ -3281,5 +3290,4 @@ object OneHandPointer {
     private const val DEAD_ZONE_PX = 0.8f
     private const val NOTIFICATION_READY_PROGRESS = 0.88f
     private const val FRAME_FALLBACK_DELAY_MS = 8L
-    private const val MAX_ACTIVE_DWELL_SESSION_MS = 30_000L
 }

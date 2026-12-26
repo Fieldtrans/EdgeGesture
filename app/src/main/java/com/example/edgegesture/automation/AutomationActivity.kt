@@ -1,5 +1,6 @@
 package com.example.edgegesture.automation
 
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -93,6 +94,7 @@ class AutomationActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appLanguageState = AppLanguageManager.sync(this)
+        applyExcludeFromRecentsFromPrefs()
         enableEdgeToEdge()
         sendBroadcast(Intent(GestureConfig.ACTION_CONFIG_CHANGED).setPackage("android"))
         lifecycleScope.launch {
@@ -113,6 +115,22 @@ class AutomationActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         appLanguageState = AppLanguageManager.sync(this)
+        applyExcludeFromRecentsFromPrefs()
+    }
+
+    private fun applyExcludeFromRecentsFromPrefs() {
+        runCatching {
+            val exclude =
+                SavedConfigBroadcaster.chooseConfigPrefs(this)
+                    .getBoolean(
+                        GestureConfig.KEY_EXCLUDE_FROM_RECENTS,
+                        GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS,
+                    )
+            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            activityManager.appTasks.forEach { task ->
+                task.setExcludeFromRecents(exclude)
+            }
+        }
     }
 }
 

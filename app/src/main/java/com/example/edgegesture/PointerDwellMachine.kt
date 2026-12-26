@@ -12,6 +12,7 @@ class PointerDwellMachine(
     private val dragThresholdPx: Float,
     private val dwellDurationMs: Long = GestureConfig.DEFAULT_POINTER_DWELL_MS.toLong(),
     private val mode: String = GestureConfig.DEFAULT_POINTER_DWELL_MODE,
+    private val settleSlopPx: Float = jitterSlopPx,
 ) {
     sealed class State {
         data object Tap : State()
@@ -99,31 +100,31 @@ class PointerDwellMachine(
                 }
 
                 is State.Charging -> {
+                    val elapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L)
+                    val rawProgress = (elapsedMs.toFloat() / effectiveDwellMs.toFloat()).coerceIn(0f, 1f)
+                    val visibleThreshold = computeVisibleChargeThreshold(effectiveDwellMs)
+                    val activeSlopPx = if (rawProgress <= visibleThreshold) minOf(settleSlopPx, jitterSlopPx) else jitterSlopPx
                     val distance = hypot(x - current.anchorX, y - current.anchorY)
-                    if (distance > jitterSlopPx) {
+                    if (distance > activeSlopPx) {
                         val restarted = State.Charging(anchorX = x, anchorY = y, startedAtMs = nowMs)
                         state = restarted
                         StepResult(state = restarted, chargeProgress = 0f, needsTick = true)
-                    } else {
-                        val elapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L)
-                        if (elapsedMs >= effectiveDwellMs) {
-                            val armed =
-                                State.LongPressArmed(
-                                    anchorX = current.anchorX,
-                                    anchorY = current.anchorY,
-                                    armedAtMs = nowMs,
-                                )
-                            state = armed
-                            StepResult(
-                                state = armed,
-                                chargeProgress = 1f,
-                                justArmed = true,
-                                needsTick = false,
+                    } else if (elapsedMs >= effectiveDwellMs) {
+                        val armed =
+                            State.LongPressArmed(
+                                anchorX = current.anchorX,
+                                anchorY = current.anchorY,
+                                armedAtMs = nowMs,
                             )
-                        } else {
-                            val progress = (elapsedMs.toFloat() / effectiveDwellMs.toFloat()).coerceIn(0f, 1f)
-                            StepResult(state = current, chargeProgress = progress, needsTick = true)
-                        }
+                        state = armed
+                        StepResult(
+                            state = armed,
+                            chargeProgress = 1f,
+                            justArmed = true,
+                            needsTick = false,
+                        )
+                    } else {
+                        StepResult(state = current, chargeProgress = rawProgress, needsTick = true)
                     }
                 }
 
@@ -216,6 +217,8 @@ class PointerDwellMachine(
     }
 
     companion object {
+        const val DEFAULT_SETTLE_SLOP_DP = 7.5f
+        const val MAX_GAIN_SCALED_SETTLE_SLOP_DP = 13f
         const val DEFAULT_JITTER_SLOP_DP = 11f
         const val DEFAULT_CANCEL_ARMED_SLOP_DP = 15f
         const val DEFAULT_DRAG_THRESHOLD_DP = 16f
@@ -226,7 +229,53 @@ class PointerDwellMachine(
         const val LONG_PRESS_BEFORE_DRAG_THRESHOLD_MS = 260L
         const val DRAG_SETTLE_HOLD_MS = 45L
         const val TICK_INTERVAL_MS = 16L
-        const val MIN_VISIBLE_CHARGE_PROGRESS = 0.08f
+        const val MAX_ACTIVE_DWELL_SESSION_MS = 30_000L
+        const val MIN_VISIBLE_CHARGE_PROGRESS = 0.62f
+
+        fun shouldDeferPointerTimeout(
+            state: State,
+            elapsedMs: Long,
+            maxActiveDwellSessionMs: Long = MAX_ACTIVE_DWELL_SESSION_MS,
+        ): Boolean {
+            val isArmedOrDragging = state is State.LongPressArmed || state is State.DragArmed
+            return isArmedOrDragging && elapsedMs in 0L until maxActiveDwellSessionMs
+        }
+
+        const val MIN_VISIBLE_CHARGE_DELAY_MS = 220L
+        const val MIN_VISIBLE_CHARGE_WINDOW_MS = 160L
+        const val MAX_VISIBLE_CHARGE_WINDOW_MS = 380L
+        const val VISIBLE_CHARGE_GRACE_RATIO = 0.62f
+        const val CHARGE_FADE_IN_FRACTION = 0.30f
+
+        fun computeVisibleChargeThreshold(dwellDurationMs: Long): Float {
+            val safeDwell = dwellDurationMs.coerceAtLeast(1L).toFloat()
+            val proportionalGraceMs = safeDwell * VISIBLE_CHARGE_GRACE_RATIO
+            val minGraceForCapMs = (safeDwell - MAX_VISIBLE_CHARGE_WINDOW_MS).coerceAtLeast(0f)
+            val desiredGraceMs = maxOf(proportionalGraceMs, MIN_VISIBLE_CHARGE_DELAY_MS.toFloat(), minGraceForCapMs)
+            val maxGraceMs = (safeDwell - MIN_VISIBLE_CHARGE_WINDOW_MS).coerceAtLeast(safeDwell * 0.45f)
+            val effectiveGraceMs = desiredGraceMs.coerceAtMost(maxGraceMs)
+            return (effectiveGraceMs / safeDwell).coerceIn(0.45f, 0.80f)
+        }
+
+        fun computePreRevealSettleSlopDp(gainScale: Float): Float {
+            val effectiveGain = gainScale.coerceIn(1f, 3.5f)
+            return (DEFAULT_SETTLE_SLOP_DP * (1f + (effectiveGain - 1f) * 0.32f))
+                .coerceIn(DEFAULT_SETTLE_SLOP_DP, MAX_GAIN_SCALED_SETTLE_SLOP_DP)
+        }
+
+        fun computeVisibleChargeProgress(
+            rawProgress: Float,
+            dwellDurationMs: Long,
+        ): Float {
+            val threshold = computeVisibleChargeThreshold(dwellDurationMs)
+            if (rawProgress <= threshold) return 0f
+            return ((rawProgress - threshold) / (1f - threshold)).coerceIn(0f, 1f)
+        }
+
+        fun computeVisibleChargeAlpha(visibleProgress: Float): Float {
+            if (visibleProgress <= 0f) return 0f
+            return (visibleProgress / CHARGE_FADE_IN_FRACTION).coerceIn(0f, 1f)
+        }
 
         fun computeGainScaledThresholdsDp(gainScale: Float): Triple<Float, Float, Float> {
             val effectiveGain = gainScale.coerceIn(1f, 3.5f)
@@ -269,12 +318,14 @@ class PointerDwellMachine(
         ): PointerDwellMachine {
             val safeDensity = density.coerceAtLeast(1f)
             val (jitterDp, cancelArmedDp, dragDp) = computeGainScaledThresholdsDp(gainScale)
+            val settleDp = computePreRevealSettleSlopDp(gainScale)
             return PointerDwellMachine(
                 jitterSlopPx = jitterDp * safeDensity,
                 cancelArmedSlopPx = cancelArmedDp * safeDensity,
                 dragThresholdPx = dragDp * safeDensity,
                 dwellDurationMs = dwellDurationMs,
                 mode = mode,
+                settleSlopPx = settleDp * safeDensity,
             )
         }
     }

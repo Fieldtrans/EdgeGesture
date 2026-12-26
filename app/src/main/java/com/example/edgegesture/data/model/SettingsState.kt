@@ -62,10 +62,120 @@ data class SettingsState(
     val zoneActionsEnabled: Boolean = GestureConfig.DEFAULT_ZONE_ACTIONS_ENABLED,
     val longPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS,
     val pauseOnKeyboard: Boolean = GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD,
-    val swipeGesturesEnabled: Boolean = GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED,
-    val doubleTapEnabled: Boolean = GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED,
+    val leftSwipeGesturesEnabled: Boolean = GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED,
+    val rightSwipeGesturesEnabled: Boolean = GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED,
+    val leftDoubleTapEnabled: Boolean = GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED,
+    val rightDoubleTapEnabled: Boolean = GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED,
     val verboseLogging: Boolean = GestureConfig.DEFAULT_VERBOSE_LOGGING,
+    val liveRecentsSwipe: Boolean = GestureConfig.DEFAULT_LIVE_RECENTS_SWIPE,
+    val bottomEdgeEnabled: Boolean = GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED,
+    val excludeFromRecents: Boolean = GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS,
 ) {
+    val swipeGesturesEnabled: Boolean
+        get() = leftSwipeGesturesEnabled || rightSwipeGesturesEnabled
+
+    val doubleTapEnabled: Boolean
+        get() = leftDoubleTapEnabled || rightDoubleTapEnabled
+
+    fun isSwipeEnabledForEdge(edge: String): Boolean =
+        when (edge) {
+            "left" -> leftSwipeGesturesEnabled
+            "right" -> rightSwipeGesturesEnabled
+            else -> swipeGesturesEnabled
+        }
+
+    fun isDoubleTapEnabledForEdge(edge: String): Boolean =
+        when (edge) {
+            "left" -> leftDoubleTapEnabled
+            "right" -> rightDoubleTapEnabled
+            else -> doubleTapEnabled
+        }
+
+    fun withEdgeSwipeEnabled(
+        edge: String,
+        enabled: Boolean,
+    ): SettingsState =
+        if (edge == "left") {
+            copy(leftSwipeGesturesEnabled = enabled)
+        } else {
+            copy(rightSwipeGesturesEnabled = enabled)
+        }
+
+    fun withEdgeDoubleTapEnabled(
+        edge: String,
+        enabled: Boolean,
+    ): SettingsState =
+        if (edge == "left") {
+            copy(leftDoubleTapEnabled = enabled)
+        } else {
+            copy(rightDoubleTapEnabled = enabled)
+        }
+
+    fun withZoneActionsEnabled(enabled: Boolean): SettingsState {
+        if (!enabled) return copy(zoneActionsEnabled = false)
+        val nextActions = actionByKey.toMutableMap()
+        GestureConfig.edges.forEach { edge ->
+            GestureConfig.gestures.forEach { gesture ->
+                val baseKey = GestureConfig.actionKey(edge, gesture)
+                val baseAction = nextActions[baseKey] ?: GestureConfig.defaultAction(edge, gesture)
+                GestureConfig.zones.forEach { zone ->
+                    val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
+                    if (nextActions[zoneKey].isNullOrBlank()) {
+                        nextActions[zoneKey] = baseAction
+                    }
+                }
+            }
+        }
+        return copy(zoneActionsEnabled = true, actionByKey = nextActions)
+    }
+
+    fun withBottomEdgeEnabled(enabled: Boolean): SettingsState {
+        if (!enabled) return copy(bottomEdgeEnabled = false)
+        val nextActions = actionByKey.toMutableMap()
+        GestureConfig.bottomZones.forEach { zone ->
+            GestureConfig.bottomGestures.forEach { gesture ->
+                val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                if (nextActions[zoneKey].isNullOrBlank()) {
+                    nextActions[zoneKey] = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                }
+            }
+        }
+        return copy(bottomEdgeEnabled = true, actionByKey = nextActions)
+    }
+
+    fun hasActiveActionForZone(
+        edge: String,
+        zone: String,
+    ): Boolean {
+        if (edge == GestureConfig.EDGE_BOTTOM) {
+            if (!bottomEdgeEnabled) return false
+            return GestureConfig.bottomGestures.any { gesture ->
+                val key = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                val value = actionByKey[key] ?: GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                value != GestureConfig.ACTION_NONE
+            }
+        }
+        return GestureConfig.gestures.any { gesture ->
+            if (GestureConfig.isSwipeGesture(gesture) && !isSwipeEnabledForEdge(edge)) return@any false
+            if (gesture == GestureConfig.GESTURE_DOUBLE_CLICK && !isDoubleTapEnabledForEdge(edge)) return@any false
+            val baseFallback = actionByKey[GestureConfig.actionKey(edge, gesture)] ?: GestureConfig.defaultAction(edge, gesture)
+            val resolved =
+                if (zoneActionsEnabled) {
+                    actionByKey[GestureConfig.zoneActionKey(edge, zone, gesture)] ?: baseFallback
+                } else {
+                    baseFallback
+                }
+            resolved != GestureConfig.ACTION_NONE
+        }
+    }
+
+    fun activeBottomZoneCount(): Int =
+        if (!bottomEdgeEnabled) {
+            0
+        } else {
+            GestureConfig.bottomZones.count { hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, it) }
+        }
+
     /**
      * Get pointer color as Compose Color
      */
@@ -150,7 +260,14 @@ data class SettingsState(
             .put("zoneActionsEnabled", zoneActionsEnabled)
             .put("swipeGesturesEnabled", swipeGesturesEnabled)
             .put("doubleTapEnabled", doubleTapEnabled)
+            .put("leftSwipeGesturesEnabled", leftSwipeGesturesEnabled)
+            .put("rightSwipeGesturesEnabled", rightSwipeGesturesEnabled)
+            .put("leftDoubleTapEnabled", leftDoubleTapEnabled)
+            .put("rightDoubleTapEnabled", rightDoubleTapEnabled)
             .put("verboseLogging", verboseLogging)
+            .put("liveRecentsSwipe", liveRecentsSwipe)
+            .put("bottomEdgeEnabled", bottomEdgeEnabled)
+            .put("excludeFromRecents", excludeFromRecents)
             .put("actionByKey", actions)
             .toString(2)
     }
@@ -170,6 +287,12 @@ data class SettingsState(
                                 val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
                                 put(zoneKey, GestureConfig.defaultZoneAction(edge, zone, gesture))
                             }
+                        }
+                    }
+                    GestureConfig.bottomZones.forEach { zone ->
+                        GestureConfig.bottomGestures.forEach { gesture ->
+                            val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                            put(zoneKey, GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture))
                         }
                     }
                 }
@@ -300,22 +423,85 @@ data class SettingsState(
                             }
                         }
                     }
+                    GestureConfig.bottomZones.forEach { zone ->
+                        GestureConfig.bottomGestures.forEach { gesture ->
+                            val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                            val importedZone =
+                                if (actionsJson != null && !actionsJson.isNull(zoneKey)) {
+                                    actionsJson.optString(zoneKey, "")
+                                } else {
+                                    ""
+                                }
+                            val zoneAction =
+                                if (importedZone.isNotEmpty() &&
+                                    (
+                                        importedZone in GestureConfig.actionValues ||
+                                            GestureConfig.isAutomationTaskAction(importedZone)
+                                    )
+                                ) {
+                                    GestureConfig.sanitizeAction(gesture, importedZone)
+                                } else {
+                                    GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                                }
+                            put(zoneKey, zoneAction)
+                        }
+                    }
                 }
-            val inferredSwipeEnabled =
+            val legacySwipeEnabled =
                 if (json.has("swipeGesturesEnabled") && !json.isNull("swipeGesturesEnabled")) {
                     json.optBoolean("swipeGesturesEnabled", GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED)
-                } else if (actionsJson != null) {
-                    explicitSwipeKeys.any { key -> actionByKey[key] != GestureConfig.ACTION_NONE }
                 } else {
-                    GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED
+                    null
                 }
-            val inferredDoubleTapEnabled =
+            val legacyDoubleTapEnabled =
                 if (json.has("doubleTapEnabled") && !json.isNull("doubleTapEnabled")) {
                     json.optBoolean("doubleTapEnabled", GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED)
-                } else if (actionsJson != null) {
-                    explicitDoubleTapKeys.any { key -> actionByKey[key] != GestureConfig.ACTION_NONE }
                 } else {
-                    GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED
+                    null
+                }
+            val inferredLeftSwipe =
+                when {
+                    json.has("leftSwipeGesturesEnabled") && !json.isNull("leftSwipeGesturesEnabled") ->
+                        json.optBoolean("leftSwipeGesturesEnabled", GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED)
+                    legacySwipeEnabled != null -> legacySwipeEnabled
+                    actionsJson != null ->
+                        explicitSwipeKeys.any { key ->
+                            key.startsWith("action_left_") && actionByKey[key] != GestureConfig.ACTION_NONE
+                        }
+                    else -> GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED
+                }
+            val inferredRightSwipe =
+                when {
+                    json.has("rightSwipeGesturesEnabled") && !json.isNull("rightSwipeGesturesEnabled") ->
+                        json.optBoolean("rightSwipeGesturesEnabled", GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED)
+                    legacySwipeEnabled != null -> legacySwipeEnabled
+                    actionsJson != null ->
+                        explicitSwipeKeys.any { key ->
+                            key.startsWith("action_right_") && actionByKey[key] != GestureConfig.ACTION_NONE
+                        }
+                    else -> GestureConfig.DEFAULT_SWIPE_GESTURES_ENABLED
+                }
+            val inferredLeftDoubleTap =
+                when {
+                    json.has("leftDoubleTapEnabled") && !json.isNull("leftDoubleTapEnabled") ->
+                        json.optBoolean("leftDoubleTapEnabled", GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED)
+                    legacyDoubleTapEnabled != null -> legacyDoubleTapEnabled
+                    actionsJson != null ->
+                        explicitDoubleTapKeys.any { key ->
+                            key.startsWith("action_left_") && actionByKey[key] != GestureConfig.ACTION_NONE
+                        }
+                    else -> GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED
+                }
+            val inferredRightDoubleTap =
+                when {
+                    json.has("rightDoubleTapEnabled") && !json.isNull("rightDoubleTapEnabled") ->
+                        json.optBoolean("rightDoubleTapEnabled", GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED)
+                    legacyDoubleTapEnabled != null -> legacyDoubleTapEnabled
+                    actionsJson != null ->
+                        explicitDoubleTapKeys.any { key ->
+                            key.startsWith("action_right_") && actionByKey[key] != GestureConfig.ACTION_NONE
+                        }
+                    else -> GestureConfig.DEFAULT_DOUBLE_TAP_ENABLED
                 }
             val rawPointerDwellMode =
                 if (!json.isNull("pointerDwellMode")) {
@@ -536,9 +722,14 @@ data class SettingsState(
                         GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS,
                     ).coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS),
                 pauseOnKeyboard = json.optBoolean("pauseOnKeyboard", GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD),
-                swipeGesturesEnabled = inferredSwipeEnabled,
-                doubleTapEnabled = inferredDoubleTapEnabled,
+                leftSwipeGesturesEnabled = inferredLeftSwipe,
+                rightSwipeGesturesEnabled = inferredRightSwipe,
+                leftDoubleTapEnabled = inferredLeftDoubleTap,
+                rightDoubleTapEnabled = inferredRightDoubleTap,
                 verboseLogging = json.optBoolean("verboseLogging", GestureConfig.DEFAULT_VERBOSE_LOGGING),
+                liveRecentsSwipe = json.optBoolean("liveRecentsSwipe", GestureConfig.DEFAULT_LIVE_RECENTS_SWIPE),
+                bottomEdgeEnabled = json.optBoolean("bottomEdgeEnabled", GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED),
+                excludeFromRecents = json.optBoolean("excludeFromRecents", GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS),
             )
         }
     }

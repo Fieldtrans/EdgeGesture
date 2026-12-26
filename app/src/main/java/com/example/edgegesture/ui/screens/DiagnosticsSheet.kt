@@ -208,19 +208,23 @@ fun DiagnosticsSheet(
                         )
                         DiagStatusChip(
                             label =
-                                if (settings.swipeGesturesEnabled) {
-                                    t("滑动：开", "Swipe: On")
-                                } else {
-                                    t("滑动：关", "Swipe: Off")
+                                when {
+                                    settings.leftSwipeGesturesEnabled && settings.rightSwipeGesturesEnabled ->
+                                        t("滑动：左+右", "Swipe: L+R")
+                                    settings.leftSwipeGesturesEnabled -> t("滑动：仅左", "Swipe: L")
+                                    settings.rightSwipeGesturesEnabled -> t("滑动：仅右", "Swipe: R")
+                                    else -> t("滑动：关", "Swipe: Off")
                                 },
                             active = settings.swipeGesturesEnabled,
                         )
                         DiagStatusChip(
                             label =
-                                if (settings.doubleTapEnabled) {
-                                    t("双击：开", "2×Tap: On")
-                                } else {
-                                    t("双击：关", "2×Tap: Off")
+                                when {
+                                    settings.leftDoubleTapEnabled && settings.rightDoubleTapEnabled ->
+                                        t("双击：左+右", "2×Tap: L+R")
+                                    settings.leftDoubleTapEnabled -> t("双击：仅左", "2×Tap: L")
+                                    settings.rightDoubleTapEnabled -> t("双击：仅右", "2×Tap: R")
+                                    else -> t("双击：关", "2×Tap: Off")
                                 },
                             active = settings.doubleTapEnabled,
                         )
@@ -232,6 +236,12 @@ fun DiagnosticsSheet(
                                 ),
                             active = countActiveSceneGuards(settings) > 0,
                         )
+                        if (settings.bottomEdgeEnabled) {
+                            DiagStatusChip(
+                                label = t("底部：开", "Bottom: On"),
+                                active = true,
+                            )
+                        }
                     }
 
                     if (warnings.isNotEmpty()) {

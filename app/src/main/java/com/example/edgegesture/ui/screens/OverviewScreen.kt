@@ -219,11 +219,21 @@ fun OverviewPage(
                             }
                         }
                     }
+                val hasBottomAction =
+                    settings.bottomEdgeEnabled &&
+                        GestureConfig.bottomZones.any { zone ->
+                            GestureConfig.bottomGestures.any { gesture ->
+                                val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                                val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                                (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                            }
+                        }
                 val activeParts =
                     buildList {
                         if (settings.swipeGesturesEnabled) add(t("滑动", "Swipe"))
                         if (settings.doubleTapEnabled) add(t("双击", "2×Tap"))
                         if (hasLongPressAction) add(t("长按", "Hold"))
+                        if (hasBottomAction) add(t("底部", "Bottom"))
                     }
                 val actionsMetric =
                     if (activeParts.isEmpty()) {
@@ -279,6 +289,17 @@ fun OverviewPage(
                 checked = settings.hapticFeedbackEnabled,
                 onCheckedChange = { onSettingsChange(settings.copy(hapticFeedbackEnabled = it)) },
                 forceHaptic = true,
+            )
+            SettingsDivider()
+            SettingSwitch(
+                title = t("在最近任务中隐藏", "Hide from Recents"),
+                description =
+                    t(
+                        "开启后，EdgeGesture 卡片不会出现在系统最近任务列表中。",
+                        "Removes EdgeGesture cards from the system Recents switcher.",
+                    ),
+                checked = settings.excludeFromRecents,
+                onCheckedChange = { onSettingsChange(settings.copy(excludeFromRecents = it)) },
             )
             SettingsDivider()
             Row(

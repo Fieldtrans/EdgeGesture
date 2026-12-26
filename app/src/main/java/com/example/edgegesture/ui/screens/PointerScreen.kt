@@ -268,7 +268,7 @@ private fun TrackerPointerPage(
 
     ExpandableSettingsSection(
         title = t("高级微调", "Advanced Fine-Tuning"),
-        subtitle = t("光标尺寸、圆球大小与平滑度", "Cursor size, ball size & smoothing"),
+        subtitle = t("光标尺寸、圆球大小、自动取消与平滑度", "Cursor size, ball size, auto-cancel & smoothing"),
     ) {
         SettingSlider(
             title = t("光标圆大小", "Cursor Size"),
@@ -288,6 +288,16 @@ private fun TrackerPointerPage(
             defaultValue = GestureConfig.DEFAULT_TRACKER_BALL_DP,
             range = 4..32,
             onValueChange = { onSettingsChange(settings.copy(trackerBallDp = it)) },
+        )
+        SettingsDivider()
+        SettingSlider(
+            title = t("自动取消时间", "Auto Cancel Time"),
+            valueText = t("${settings.timeoutSeconds}秒", "${settings.timeoutSeconds}s"),
+            description = t("定位太久会自动取消，避免指针一直停留。", "Cancels after a long hold so the pointer does not stay on screen."),
+            value = settings.timeoutSeconds,
+            defaultValue = GestureConfig.DEFAULT_POINTER_TIMEOUT_MS / 1000,
+            range = 2..10,
+            onValueChange = { onSettingsChange(settings.copy(pointerTimeoutMs = it * 1000)) },
         )
         SettingsDivider()
         SettingSlider(

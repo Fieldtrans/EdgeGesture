@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.0 - 2026-12-26
+
+- Added opt-in **Bottom Edge 3-Zone Gestures** (`Bottom Left` / `Bottom Center` / `Bottom Right`, off by default, defaulting only `Bottom Left Swipe Up` to `One-hand Tap` and leaving `Bottom Center` unmapped to protect the system gesture bar) across LSPosed, Accessibility (per-mapped-zone overlays only), Pointer, Feedback Overlay, Diagnostics, and JSON export/import (#1).
+- Added opt-in **Hide from Recents** (`excludeFromRecents`) toggle under Overview → System & Controls (`MainActivity` and `AutomationActivity`) (#1).
+- Added independent **Left / Right Edge** switches for Swipe Gestures and Double-Tap across config, IPC, UI, diagnostics, and logs (#2).
+- Fixed Android 13 / MIUI 14 Accessibility native Back fallback (`GLOBAL_ACTION_BACK` on `ACTION_UP` when `swipe_in` is `none`) and applied Android 10–16 post-layout 200dp-capped `systemGestureExclusionRects` with clear UI guidance (#2).
+- Added live native bottom-swipe animation bridge (`BottomSwipeRecentsBridge`) for `Home` and `Recents` in LSPosed mode, with automatic fallback on 3-button nav, landscape, or Accessibility.
+- Tuned pointer dwell charging ring to prevent premature triggering (pre-reveal settle slop, proportional silent grace without 280ms cap, default dwell `520ms -> 750ms`, max `1500ms`, one-time v4 schema migration), polished edge long-press charging animation, and aligned pointer auto-cancel timeout with active dwell.
+- Upgraded trigger previews to a 3-phone `EdgeRangePreview` (`Side` | `Top` | `Bottom`) with pure borderless feathered-mist 3-lobe rendering (removed all divider lines), added direct zone and bottom-edge toggles on `TriggerPage`, and overlaid focus-highlighted live mist preview on `ActionPage`.
+
 ## 1.5.0 - 2026-12-26
 
 - Added 5 edge gestures (`Swipe Up`, `Swipe Down`, `Swipe In`, `Double-Tap`, `Long-Press`), 12 bindable actions (including Recents on swipe-up/down, Screenshot, Lock Screen, Split Screen, Last App, and Automation tasks), independent Left/Right vertical ranges, optional Top/Mid/Bottom 3-zone actions, and long-press zone preset sync with undo (#1).

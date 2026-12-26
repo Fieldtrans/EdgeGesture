@@ -26,8 +26,13 @@ import com.example.edgegesture.ui.utils.t
 import kotlin.math.abs
 
 class EdgeAccessibilityService : AccessibilityService() {
-    private val edgeViews = mutableMapOf<EdgeGestureDetector.Edge, View>()
-    private val touchControllers = mutableMapOf<EdgeGestureDetector.Edge, EdgeTouchController>()
+    private data class OverlaySlot(
+        val edge: EdgeGestureDetector.Edge,
+        val fixedZone: String? = null,
+    )
+
+    private val edgeViews = mutableMapOf<OverlaySlot, View>()
+    private val touchControllers = mutableMapOf<OverlaySlot, EdgeTouchController>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
     private var overlaySignature: OverlaySignature? = null
@@ -206,8 +211,10 @@ class EdgeAccessibilityService : AccessibilityService() {
         val rightHeight = (rightBottom - rightTop).coerceAtLeast(1)
         val leftSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.LEFT)
         val rightSupported = hasSupportedAccessibilityAction(EdgeGestureDetector.Edge.RIGHT)
-        val leftSwipeIn = RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_IN)
-        val rightSwipeIn = RuntimeGestureConfig.hasAnyActionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_SWIPE_IN)
+        val leftSwipeInMask = swipeInZoneMask(EdgeGestureDetector.Edge.LEFT)
+        val rightSwipeInMask = swipeInZoneMask(EdgeGestureDetector.Edge.RIGHT)
+        val bottomHeightPx = accessibilityBottomHeightPx(screenHeight)
+        val bottomMask = bottomZoneMask()
         val nextSignature =
             OverlaySignature(
                 enabled = true,
@@ -221,8 +228,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                 screenHeight = screenHeight,
                 leftSupported = leftSupported,
                 rightSupported = rightSupported,
-                leftSwipeIn = leftSwipeIn,
-                rightSwipeIn = rightSwipeIn,
+                leftSwipeInMask = leftSwipeInMask,
+                rightSwipeInMask = rightSwipeInMask,
+                bottomHeightPx = bottomHeightPx,
+                bottomZoneMask = bottomMask,
             )
         if (overlaySignature == nextSignature) {
             return
@@ -239,6 +248,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                 screenWidth,
                 screenHeight,
                 systemGestureGapPx,
+                leftSwipeInMask,
             )
         }
         if (rightSupported) {
@@ -250,7 +260,29 @@ class EdgeAccessibilityService : AccessibilityService() {
                 screenWidth,
                 screenHeight,
                 systemGestureGapPx,
+                rightSwipeInMask,
             )
+        }
+        if (bottomMask != 0) {
+            listOf(
+                BOTTOM_MASK_LEFT to "left",
+                BOTTOM_MASK_MID to "mid",
+                BOTTOM_MASK_RIGHT to "right",
+            ).forEach { (bit, zone) ->
+                if ((bottomMask and bit) != 0) {
+                    val zoneBounds = computeBottomZoneBounds(screenWidth, zone)
+                    val sliceWidth = (zoneBounds.last - zoneBounds.first).coerceAtLeast(1)
+                    addBottomEdgeOverlay(
+                        zone = zone,
+                        leftX = zoneBounds.first,
+                        topY = (screenHeight - bottomHeightPx).coerceAtLeast(0),
+                        width = sliceWidth,
+                        height = bottomHeightPx,
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                    )
+                }
+            }
         }
         overlaySignature = nextSignature
 
@@ -258,7 +290,8 @@ class EdgeAccessibilityService : AccessibilityService() {
             LogLevel.INFO,
             "Overlay",
             "accessibility overlays refreshed width=${edgeWidthPx}px " +
-                "left=$leftTop..${leftTop + leftHeight} right=$rightTop..${rightTop + rightHeight}",
+                "left=$leftTop..${leftTop + leftHeight} right=$rightTop..${rightTop + rightHeight} " +
+                "bottomMask=$bottomMask bottomH=${bottomHeightPx}px",
         )
     }
 
@@ -270,6 +303,7 @@ class EdgeAccessibilityService : AccessibilityService() {
         screenWidth: Int,
         screenHeight: Int,
         systemGestureGapPx: Int,
+        swipeInMask: Int,
     ) {
         val controller = EdgeTouchController(this, edge, screenWidth, screenHeight)
         val overlayWidth = width
@@ -279,12 +313,24 @@ class EdgeAccessibilityService : AccessibilityService() {
                 setBackgroundColor(0x00000000)
                 isHapticFeedbackEnabled = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    systemGestureExclusionRects =
-                        if (RuntimeGestureConfig.hasAnyActionFor(edge, GestureConfig.GESTURE_SWIPE_IN)) {
-                            listOf(Rect(0, 0, overlayWidth, overlayHeight))
-                        } else {
-                            emptyList()
-                        }
+                    val applyExclusion = {
+                        val effectiveW = if (this.width > 0) this.width else overlayWidth
+                        val effectiveH = if (this.height > 0) this.height else overlayHeight
+                        val bounds =
+                            computeSystemGestureExclusionBounds(
+                                overlayHeightPx = effectiveH,
+                                density = resources.displayMetrics.density,
+                                swipeInMask = swipeInMask,
+                            )
+                        systemGestureExclusionRects =
+                            if (bounds != null) {
+                                listOf(Rect(0, bounds.first, effectiveW, bounds.last))
+                            } else {
+                                emptyList()
+                            }
+                    }
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyExclusion() }
+                    post { applyExclusion() }
                 }
                 setOnTouchListener { _, event -> controller.onTouch(event) }
             }
@@ -311,12 +357,63 @@ class EdgeAccessibilityService : AccessibilityService() {
                 VersionCompat.applyCutoutModeAlways(this)
             }
 
+        val slot = OverlaySlot(edge)
         runCatching {
             windowManager.addView(view, params)
-            edgeViews[edge] = view
-            touchControllers[edge] = controller
+            edgeViews[slot] = view
+            touchControllers[slot] = controller
         }.onFailure {
             AppLogger.a11y(LogLevel.ERROR, "Overlay", "accessibility add overlay failed edge=$edge message=${it.message}", it)
+        }
+    }
+
+    private fun addBottomEdgeOverlay(
+        zone: String,
+        leftX: Int,
+        topY: Int,
+        width: Int,
+        height: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+    ) {
+        val edge = EdgeGestureDetector.Edge.BOTTOM
+        val controller = EdgeTouchController(this, edge, screenWidth, screenHeight, fixedZone = zone)
+        val view =
+            View(this).apply {
+                setBackgroundColor(0x00000000)
+                isHapticFeedbackEnabled = false
+                setOnTouchListener { _, event -> controller.onTouch(event) }
+            }
+
+        val params =
+            WindowManager.LayoutParams(
+                width,
+                height,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = leftX
+                y = topY
+                preferredRefreshRate = PREFERRED_REFRESH_RATE
+                VersionCompat.applyCutoutModeAlways(this)
+            }
+
+        val slot = OverlaySlot(edge, fixedZone = zone)
+        runCatching {
+            windowManager.addView(view, params)
+            edgeViews[slot] = view
+            touchControllers[slot] = controller
+        }.onFailure {
+            AppLogger.a11y(
+                LogLevel.ERROR,
+                "Overlay",
+                "accessibility add bottom overlay failed zone=$zone message=${it.message}",
+                it,
+            )
         }
     }
 
@@ -380,8 +477,10 @@ class EdgeAccessibilityService : AccessibilityService() {
         val screenHeight: Int,
         val leftSupported: Boolean,
         val rightSupported: Boolean,
-        val leftSwipeIn: Boolean,
-        val rightSwipeIn: Boolean,
+        val leftSwipeInMask: Int,
+        val rightSwipeInMask: Int,
+        val bottomHeightPx: Int,
+        val bottomZoneMask: Int,
     ) {
         companion object {
             fun disabled() =
@@ -397,8 +496,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                     screenHeight = 0,
                     leftSupported = false,
                     rightSupported = false,
-                    leftSwipeIn = false,
-                    rightSwipeIn = false,
+                    leftSwipeInMask = 0,
+                    rightSwipeInMask = 0,
+                    bottomHeightPx = 0,
+                    bottomZoneMask = 0,
                 )
         }
     }
@@ -450,6 +551,20 @@ class EdgeAccessibilityService : AccessibilityService() {
             .coerceAtLeast((GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP * density).toInt())
     }
 
+    private fun accessibilityBottomHeightPx(screenHeight: Int): Int {
+        val density = resources.displayMetrics.density
+        val requestedPx =
+            RuntimeGestureConfig.edgeWidthDp
+                .coerceAtLeast(GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP) * density
+        val hardLimitPx = GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_DP * density
+        val percentLimitPx = screenHeight * ACCESSIBILITY_MAX_BOTTOM_HEIGHT_SCREEN_PERCENT
+        return requestedPx
+            .coerceAtMost(hardLimitPx)
+            .coerceAtMost(percentLimitPx)
+            .toInt()
+            .coerceAtLeast((GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP * density).toInt())
+    }
+
     private fun systemGestureGapPx(screenWidth: Int): Int {
         val density = resources.displayMetrics.density
         return (GestureConfig.ACCESSIBILITY_SYSTEM_GESTURE_GAP_DP * density)
@@ -466,6 +581,7 @@ class EdgeAccessibilityService : AccessibilityService() {
         private val edge: EdgeGestureDetector.Edge,
         private val screenWidth: Int,
         private val screenHeight: Int,
+        private val fixedZone: String? = null,
     ) {
         private var session: TouchSession? = null
         private var pendingTap: PendingTap? = null
@@ -501,7 +617,13 @@ class EdgeAccessibilityService : AccessibilityService() {
                     }
                     cancelLongPress(session)
                     session?.pointerController?.cancel(immediate = true)
-                    val zone = verticalZone(event.rawY)
+                    val zone =
+                        fixedZone
+                            ?: if (edge == EdgeGestureDetector.Edge.BOTTOM) {
+                                EdgeGestureDetector.horizontalZone(event.rawX, screenWidth.toFloat())
+                            } else {
+                                verticalZone(event.rawY)
+                            }
                     val pending = pendingTap
                     val doubleAction = RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_DOUBLE_CLICK)
                     val isPotentialSecondTap =
@@ -621,7 +743,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                 it.moveTo(event.rawX, event.rawY)
                 return
             }
-            if (current.claimedGesture != null) return
+            if (current.claimedGesture != null || current.nativeBackFallbackArmed) return
 
             val density = service.resources.displayMetrics.density
             val dx = event.rawX - current.downX
@@ -666,7 +788,16 @@ class EdgeAccessibilityService : AccessibilityService() {
                         ) ->
                         GestureConfig.GESTURE_SWIPE_DOWN
                     else -> null
-                } ?: return
+                }
+            if (matchedGesture == null) {
+                if (!swipeInEnabled && isNativeBackFallbackMove(edge, dx, dy, density)) {
+                    cancelLongPress(current)
+                    current.nativeBackFallbackArmed = true
+                    pendingTap?.let { service.cancelPassThroughTap(it.passThroughTap) }
+                    pendingTap = null
+                }
+                return
+            }
 
             cancelLongPress(current)
             current.claimedGesture = matchedGesture
@@ -716,6 +847,27 @@ class EdgeAccessibilityService : AccessibilityService() {
                         startY = current.downY,
                         x = event.rawX,
                         y = event.rawY,
+                    )
+                }
+                return
+            }
+
+            val dx = event.rawX - current.downX
+            val dy = event.rawY - current.downY
+            val density = service.resources.displayMetrics.density
+            val swipeInEnabled =
+                RuntimeGestureConfig.actionFor(edge, current.zone, GestureConfig.GESTURE_SWIPE_IN) !=
+                    GestureConfig.ACTION_NONE
+            if (!swipeInEnabled &&
+                (current.nativeBackFallbackArmed || isNativeBackFallbackMove(edge, dx, dy, density))
+            ) {
+                pendingTap = null
+                if (isNativeBackFallbackCommit(edge, dx, dy, density)) {
+                    AccessibilityActionDispatcher.performNativeBackFallback(service)
+                    AppLogger.a11y(
+                        LogLevel.INFO,
+                        "Action",
+                        "accessibility native back fallback edge=$edge zone=${current.zone}",
                     )
                 }
                 return
@@ -829,6 +981,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             var lastY: Float = downY,
             var claimedGesture: String? = null,
             var actionDispatched: Boolean = false,
+            var nativeBackFallbackArmed: Boolean = false,
             var longPressRunnable: Runnable? = null,
             var pointerController: AccessibilityPointerController? = null,
         )
@@ -855,6 +1008,134 @@ class EdgeAccessibilityService : AccessibilityService() {
         const val DOUBLE_TAP_SLOP_DP = 64f
         const val PASS_THROUGH_TAP_DELAY_MS = 8L
         const val PASS_THROUGH_RESTORE_DELAY_MS = 12L
+        const val MAX_SYSTEM_GESTURE_EXCLUSION_DP = 200f
+        const val ACCESSIBILITY_MAX_BOTTOM_HEIGHT_SCREEN_PERCENT = 0.06f
+        const val NATIVE_BACK_FALLBACK_SLOP_DP = 14f
+        const val NATIVE_BACK_FALLBACK_COMMIT_DP = 28f
+        const val NATIVE_BACK_FALLBACK_RATIO = 1.2f
+        const val ZONE_MASK_TOP = 1
+        const val ZONE_MASK_MID = 2
+        const val ZONE_MASK_BOTTOM = 4
+        const val ZONE_MASK_ALL = ZONE_MASK_TOP or ZONE_MASK_MID or ZONE_MASK_BOTTOM
+        const val BOTTOM_MASK_LEFT = 1
+        const val BOTTOM_MASK_MID = 2
+        const val BOTTOM_MASK_RIGHT = 4
+
+        internal fun bottomZoneMask(): Int {
+            if (!RuntimeGestureConfig.bottomEdgeEnabled) return 0
+            var mask = 0
+            if (RuntimeGestureConfig.hasAnyActionForZone(EdgeGestureDetector.Edge.BOTTOM, "left")) {
+                mask = mask or BOTTOM_MASK_LEFT
+            }
+            if (RuntimeGestureConfig.hasAnyActionForZone(EdgeGestureDetector.Edge.BOTTOM, "mid")) {
+                mask = mask or BOTTOM_MASK_MID
+            }
+            if (RuntimeGestureConfig.hasAnyActionForZone(EdgeGestureDetector.Edge.BOTTOM, "right")) {
+                mask = mask or BOTTOM_MASK_RIGHT
+            }
+            return mask
+        }
+
+        internal fun computeBottomZoneBounds(
+            screenWidth: Int,
+            zone: String,
+        ): IntRange {
+            val safeWidth = screenWidth.coerceAtLeast(3)
+            val first = safeWidth / 3
+            val second = (safeWidth * 2) / 3
+            return when (zone) {
+                "left" -> 0..first
+                "mid" -> first..second
+                else -> second..safeWidth
+            }
+        }
+
+        internal fun swipeInZoneMask(edge: EdgeGestureDetector.Edge): Int {
+            if (!RuntimeGestureConfig.zoneActionsEnabled) {
+                return if (RuntimeGestureConfig.actionFor(edge, GestureConfig.GESTURE_SWIPE_IN) != GestureConfig.ACTION_NONE) {
+                    ZONE_MASK_ALL
+                } else {
+                    0
+                }
+            }
+            var mask = 0
+            if (RuntimeGestureConfig.actionFor(edge, "top", GestureConfig.GESTURE_SWIPE_IN) != GestureConfig.ACTION_NONE) {
+                mask = mask or ZONE_MASK_TOP
+            }
+            if (RuntimeGestureConfig.actionFor(edge, "mid", GestureConfig.GESTURE_SWIPE_IN) != GestureConfig.ACTION_NONE) {
+                mask = mask or ZONE_MASK_MID
+            }
+            if (RuntimeGestureConfig.actionFor(edge, "bottom", GestureConfig.GESTURE_SWIPE_IN) != GestureConfig.ACTION_NONE) {
+                mask = mask or ZONE_MASK_BOTTOM
+            }
+            return mask
+        }
+
+        internal fun computeSystemGestureExclusionBounds(
+            overlayHeightPx: Int,
+            density: Float,
+            swipeInMask: Int,
+        ): IntRange? {
+            if (overlayHeightPx <= 0 || swipeInMask == 0) return null
+            val maxPx = (MAX_SYSTEM_GESTURE_EXCLUSION_DP * density.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
+            val third = overlayHeightPx / 3
+            val rawStart =
+                when {
+                    (swipeInMask and ZONE_MASK_TOP) != 0 -> 0
+                    (swipeInMask and ZONE_MASK_MID) != 0 -> third
+                    else -> third * 2
+                }
+            val rawEnd =
+                when {
+                    (swipeInMask and ZONE_MASK_BOTTOM) != 0 -> overlayHeightPx
+                    (swipeInMask and ZONE_MASK_MID) != 0 -> third * 2
+                    else -> third
+                }
+            val height = (rawEnd - rawStart).coerceAtLeast(1)
+            return if (height <= maxPx) {
+                rawStart..rawEnd
+            } else {
+                val center = (rawStart + rawEnd) / 2
+                val half = maxPx / 2
+                val start = (center - half).coerceIn(0, (overlayHeightPx - maxPx).coerceAtLeast(0))
+                start..(start + maxPx).coerceAtMost(overlayHeightPx)
+            }
+        }
+
+        internal fun isNativeBackFallbackMove(
+            edge: EdgeGestureDetector.Edge,
+            dx: Float,
+            dy: Float,
+            density: Float,
+        ): Boolean {
+            val inward =
+                when (edge) {
+                    EdgeGestureDetector.Edge.LEFT -> dx > 0f
+                    EdgeGestureDetector.Edge.RIGHT -> dx < 0f
+                    else -> false
+                }
+            if (!inward) return false
+            val slopPx = NATIVE_BACK_FALLBACK_SLOP_DP * density.coerceAtLeast(1f)
+            return abs(dx) >= slopPx && abs(dx) > abs(dy) * NATIVE_BACK_FALLBACK_RATIO
+        }
+
+        internal fun isNativeBackFallbackCommit(
+            edge: EdgeGestureDetector.Edge,
+            dx: Float,
+            dy: Float,
+            density: Float,
+        ): Boolean {
+            val inward =
+                when (edge) {
+                    EdgeGestureDetector.Edge.LEFT -> dx > 0f
+                    EdgeGestureDetector.Edge.RIGHT -> dx < 0f
+                    else -> false
+                }
+            if (!inward) return false
+            val commitPx = NATIVE_BACK_FALLBACK_COMMIT_DP * density.coerceAtLeast(1f)
+            return abs(dx) >= commitPx && abs(dx) > abs(dy) * NATIVE_BACK_FALLBACK_RATIO
+        }
+
         val ACCESSIBILITY_SUPPORTED_SWIPE_ACTIONS =
             setOf(
                 GestureConfig.ACTION_BACK,

@@ -28,8 +28,11 @@ class RuntimeGestureConfigTest {
     private var prevRightTriggerStartPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_START_PERCENT
     private var prevRightTriggerEndPercent: Int = GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT
     private var prevZoneActionsEnabled: Boolean = false
-    private var prevSwipeGesturesEnabled: Boolean = false
-    private var prevDoubleTapEnabled: Boolean = false
+    private var prevLeftSwipeGesturesEnabled: Boolean = false
+    private var prevRightSwipeGesturesEnabled: Boolean = false
+    private var prevLeftDoubleTapEnabled: Boolean = false
+    private var prevRightDoubleTapEnabled: Boolean = false
+    private var prevBottomEdgeEnabled: Boolean = false
     private var prevLongPressTimeoutMs: Int = GestureConfig.DEFAULT_LONG_PRESS_TIMEOUT_MS
     private val prevActions = mutableMapOf<String, String>()
 
@@ -52,8 +55,11 @@ class RuntimeGestureConfigTest {
         prevRightTriggerStartPercent = RuntimeGestureConfig.rightTriggerStartPercent
         prevRightTriggerEndPercent = RuntimeGestureConfig.rightTriggerEndPercent
         prevZoneActionsEnabled = RuntimeGestureConfig.zoneActionsEnabled
-        prevSwipeGesturesEnabled = RuntimeGestureConfig.swipeGesturesEnabled
-        prevDoubleTapEnabled = RuntimeGestureConfig.doubleTapEnabled
+        prevLeftSwipeGesturesEnabled = RuntimeGestureConfig.leftSwipeGesturesEnabled
+        prevRightSwipeGesturesEnabled = RuntimeGestureConfig.rightSwipeGesturesEnabled
+        prevLeftDoubleTapEnabled = RuntimeGestureConfig.leftDoubleTapEnabled
+        prevRightDoubleTapEnabled = RuntimeGestureConfig.rightDoubleTapEnabled
+        prevBottomEdgeEnabled = RuntimeGestureConfig.bottomEdgeEnabled
         prevLongPressTimeoutMs = RuntimeGestureConfig.longPressTimeoutMs
         prevActions.clear()
         GestureConfig.edges.forEach { edgeName ->
@@ -65,6 +71,12 @@ class RuntimeGestureConfigTest {
                     prevActions[GestureConfig.zoneActionKey(edgeName, zone, gesture)] =
                         RuntimeGestureConfig.rawActionFor(edge, zone, gesture)
                 }
+            }
+        }
+        GestureConfig.bottomZones.forEach { zone ->
+            GestureConfig.bottomGestures.forEach { gesture ->
+                prevActions[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)] =
+                    RuntimeGestureConfig.rawActionFor(EdgeGestureDetector.Edge.BOTTOM, zone, gesture)
             }
         }
     }
@@ -83,8 +95,13 @@ class RuntimeGestureConfigTest {
                 GestureConfig.KEY_PAUSE_ON_KEYBOARD -> prevPauseOnKeyboard
                 GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS -> prevIndependentEdgeRegions
                 GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> prevZoneActionsEnabled
-                GestureConfig.KEY_SWIPE_GESTURES_ENABLED -> prevSwipeGesturesEnabled
-                GestureConfig.KEY_DOUBLE_TAP_ENABLED -> prevDoubleTapEnabled
+                GestureConfig.KEY_SWIPE_GESTURES_ENABLED -> prevLeftSwipeGesturesEnabled || prevRightSwipeGesturesEnabled
+                GestureConfig.KEY_DOUBLE_TAP_ENABLED -> prevLeftDoubleTapEnabled || prevRightDoubleTapEnabled
+                GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED -> prevLeftSwipeGesturesEnabled
+                GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED -> prevRightSwipeGesturesEnabled
+                GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED -> prevLeftDoubleTapEnabled
+                GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED -> prevRightDoubleTapEnabled
+                GestureConfig.KEY_BOTTOM_EDGE_ENABLED -> prevBottomEdgeEnabled
                 else -> secondArg()
             }
         }
@@ -325,5 +342,101 @@ class RuntimeGestureConfigTest {
 
         assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
         assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
+    }
+
+    @Test
+    fun perEdgeFeatureSwitchesGateLeftAndRightIndependently() {
+        val actions =
+            mapOf(
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_SWIPE_UP) to GestureConfig.ACTION_BACK,
+                GestureConfig.actionKey("right", GestureConfig.GESTURE_SWIPE_UP) to GestureConfig.ACTION_HOME,
+                GestureConfig.actionKey("left", GestureConfig.GESTURE_DOUBLE_CLICK) to GestureConfig.ACTION_RECENTS,
+                GestureConfig.actionKey("right", GestureConfig.GESTURE_DOUBLE_CLICK) to GestureConfig.ACTION_LAST_APP,
+            )
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.contains(any()) } answers {
+            val key = firstArg<String>()
+            key in actions ||
+                key == GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED ||
+                key == GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED ||
+                key == GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED ||
+                key == GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED
+        }
+        every { prefs.getBoolean(any(), any()) } answers {
+            when (firstArg<String>()) {
+                GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED -> false
+                GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED -> true
+                GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED -> true
+                GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED -> false
+                GestureConfig.KEY_ZONE_ACTIONS_ENABLED -> false
+                else -> secondArg()
+            }
+        }
+        every { prefs.getInt(any(), any()) } answers { secondArg() }
+        every { prefs.getString(any(), any()) } answers { actions[firstArg<String>()] ?: secondArg() }
+
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_HOME,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_RECENTS,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_DOUBLE_CLICK),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_DOUBLE_CLICK),
+        )
+        assertTrue(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
+        assertTrue(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
+
+        RuntimeGestureConfig.leftDoubleTapEnabled = false
+        assertFalse(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.LEFT))
+        assertTrue(RuntimeGestureConfig.hasAnyActionForEdge(EdgeGestureDetector.Edge.RIGHT))
+    }
+
+    @Test
+    fun bottomEdgeDefaultsAndSwitchGateLeftMidRightZones() {
+        val prefs = mockk<SharedPreferences>(relaxed = true)
+        every { prefs.contains(any()) } returns false
+        every { prefs.getBoolean(any(), any()) } answers { secondArg() }
+        every { prefs.getInt(any(), any()) } answers { secondArg() }
+        every { prefs.getString(any(), any()) } answers { secondArg() }
+
+        RuntimeGestureConfig.bottomEdgeEnabled = false
+        RuntimeGestureConfig.updateFromPreferences(prefs)
+        assertFalse(RuntimeGestureConfig.bottomEdgeEnabled)
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_ONE_HAND_TAP,
+            RuntimeGestureConfig.rawActionFor(EdgeGestureDetector.Edge.BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.rawActionFor(EdgeGestureDetector.Edge.BOTTOM, "mid", GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.rawActionFor(EdgeGestureDetector.Edge.BOTTOM, "right", GestureConfig.GESTURE_SWIPE_UP),
+        )
+
+        RuntimeGestureConfig.bottomEdgeEnabled = true
+        assertEquals(
+            GestureConfig.ACTION_ONE_HAND_TAP,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP),
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.BOTTOM, "mid", GestureConfig.GESTURE_SWIPE_UP),
+        )
     }
 }

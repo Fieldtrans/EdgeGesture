@@ -100,9 +100,22 @@ fun HeroGestureCard(
                 }
             }
         }
-    val hasAnyGestureEnabled = settings.swipeGesturesEnabled || settings.doubleTapEnabled || hasLongPressAction
+    val hasBottomAction =
+        settings.bottomEdgeEnabled &&
+            GestureConfig.bottomZones.any { zone ->
+                GestureConfig.bottomGestures.any { gesture ->
+                    val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                    val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                    (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                }
+            }
+    val hasAnyGestureEnabled =
+        settings.swipeGesturesEnabled || settings.doubleTapEnabled || hasLongPressAction || hasBottomAction
     val needsGestureEnableCta =
-        isActiveAndEnabled && !settings.swipeGesturesEnabled && !settings.doubleTapEnabled
+        isActiveAndEnabled &&
+            !settings.swipeGesturesEnabled &&
+            !settings.doubleTapEnabled &&
+            !hasBottomAction
     val containerColor by animateColorAsState(
         targetValue =
             when {

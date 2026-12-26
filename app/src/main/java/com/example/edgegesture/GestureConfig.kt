@@ -55,9 +55,18 @@ object GestureConfig {
     const val KEY_ZONE_ACTIONS_ENABLED = "zone_actions_enabled"
     const val KEY_SWIPE_GESTURES_ENABLED = "swipe_gestures_enabled"
     const val KEY_DOUBLE_TAP_ENABLED = "double_tap_enabled"
+    const val KEY_LEFT_SWIPE_GESTURES_ENABLED = "left_swipe_gestures_enabled"
+    const val KEY_RIGHT_SWIPE_GESTURES_ENABLED = "right_swipe_gestures_enabled"
+    const val KEY_LEFT_DOUBLE_TAP_ENABLED = "left_double_tap_enabled"
+    const val KEY_RIGHT_DOUBLE_TAP_ENABLED = "right_double_tap_enabled"
     const val KEY_CONFIG_SCHEMA_VERSION = "config_schema_version"
-    const val CURRENT_CONFIG_SCHEMA_VERSION = 3
+    const val CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES = 3
+    const val CONFIG_SCHEMA_VERSION_POINTER_DWELL_TUNING = 4
+    const val CURRENT_CONFIG_SCHEMA_VERSION = CONFIG_SCHEMA_VERSION_POINTER_DWELL_TUNING
     const val KEY_VERBOSE_LOGGING = "verbose_logging"
+    const val KEY_LIVE_RECENTS_SWIPE = "live_recents_swipe"
+    const val KEY_BOTTOM_EDGE_ENABLED = "bottom_edge_enabled"
+    const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
     const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val STATUS_PREFS_NAME = "hook_status"
@@ -132,9 +141,10 @@ object GestureConfig {
     const val DEFAULT_POINTER_COLOR_GREEN = 220
     const val DEFAULT_POINTER_COLOR_BLUE = 80
     const val DEFAULT_POINTER_DWELL_MODE = POINTER_DWELL_LONG_PRESS_DRAG
-    const val DEFAULT_POINTER_DWELL_MS = 520
+    const val LEGACY_DEFAULT_POINTER_DWELL_MS = 520
+    const val DEFAULT_POINTER_DWELL_MS = 750
     const val POINTER_DWELL_MIN_MS = 350
-    const val POINTER_DWELL_MAX_MS = 900
+    const val POINTER_DWELL_MAX_MS = 1500
     const val DEFAULT_PAUSE_IN_LANDSCAPE = false
     const val DEFAULT_PAUSE_ON_KEYBOARD = false
     const val DEFAULT_INDEPENDENT_EDGE_REGIONS = false
@@ -142,6 +152,9 @@ object GestureConfig {
     const val DEFAULT_SWIPE_GESTURES_ENABLED = false
     const val DEFAULT_DOUBLE_TAP_ENABLED = false
     const val DEFAULT_VERBOSE_LOGGING = false
+    const val DEFAULT_LIVE_RECENTS_SWIPE = true
+    const val DEFAULT_BOTTOM_EDGE_ENABLED = false
+    const val DEFAULT_EXCLUDE_FROM_RECENTS = false
     const val DEFAULT_HAPTIC_FEEDBACK_ENABLED = true
 
     const val ACCESSIBILITY_MIN_EDGE_WIDTH_DP = 8
@@ -195,8 +208,14 @@ object GestureConfig {
     const val GESTURE_SWIPE_DOWN = "swipe_down"
     const val GESTURE_SWIPE_IN = "swipe_in"
 
+    const val EDGE_LEFT = "left"
+    const val EDGE_RIGHT = "right"
+    const val EDGE_BOTTOM = "bottom"
+
     val edges = listOf("left", "right")
+    val allEdges = listOf(EDGE_LEFT, EDGE_RIGHT, EDGE_BOTTOM)
     val zones = listOf("top", "mid", "bottom")
+    val bottomZones = listOf("left", "mid", "right")
     val gestures =
         listOf(
             GESTURE_SWIPE_UP,
@@ -205,6 +224,17 @@ object GestureConfig {
             GESTURE_DOUBLE_CLICK,
             GESTURE_LONG_PRESS,
         )
+    val bottomGestures =
+        listOf(
+            GESTURE_SWIPE_UP,
+            GESTURE_DOUBLE_CLICK,
+            GESTURE_LONG_PRESS,
+        )
+
+    fun zonesForEdge(edge: String): List<String> = if (edge == EDGE_BOTTOM) bottomZones else zones
+
+    fun gesturesForEdge(edge: String): List<String> = if (edge == EDGE_BOTTOM) bottomGestures else gestures
+
     val actionValues =
         listOf(
             ACTION_NONE,
@@ -281,6 +311,11 @@ object GestureConfig {
                     }
                 }
             }
+            bottomZones.forEach { zone ->
+                bottomGestures.forEach { gesture ->
+                    add(zoneActionKey(EDGE_BOTTOM, zone, gesture))
+                }
+            }
         }
     }
 
@@ -288,6 +323,7 @@ object GestureConfig {
         edge: String,
         gesture: String,
     ): String {
+        if (edge == EDGE_BOTTOM) return ACTION_NONE
         return when (gesture) {
             GESTURE_SWIPE_UP -> ACTION_ONE_HAND_TAP
             GESTURE_DOUBLE_CLICK -> ACTION_RECENTS
@@ -300,6 +336,13 @@ object GestureConfig {
         zone: String,
         gesture: String,
     ): String {
+        if (edge == EDGE_BOTTOM) {
+            return if (zone == "left" && gesture == GESTURE_SWIPE_UP) {
+                ACTION_ONE_HAND_TAP
+            } else {
+                ACTION_NONE
+            }
+        }
         return defaultAction(edge, gesture)
     }
 
@@ -475,7 +518,7 @@ object GestureConfig {
         }
         val explicit = prefs.getBoolean(KEY_SWIPE_GESTURES_ENABLED, DEFAULT_SWIPE_GESTURES_ENABLED)
         val schemaVersion = prefs.getInt(KEY_CONFIG_SCHEMA_VERSION, 0)
-        if (explicit || schemaVersion >= CURRENT_CONFIG_SCHEMA_VERSION) {
+        if (explicit || schemaVersion >= CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES) {
             return explicit
         }
         return if (!prefs.getBoolean(KEY_DOUBLE_TAP_ENABLED, DEFAULT_DOUBLE_TAP_ENABLED)) {
@@ -498,7 +541,7 @@ object GestureConfig {
         }
         val explicit = prefs.getBoolean(KEY_DOUBLE_TAP_ENABLED, DEFAULT_DOUBLE_TAP_ENABLED)
         val schemaVersion = prefs.getInt(KEY_CONFIG_SCHEMA_VERSION, 0)
-        if (explicit || schemaVersion >= CURRENT_CONFIG_SCHEMA_VERSION) {
+        if (explicit || schemaVersion >= CONFIG_SCHEMA_VERSION_FEATURE_SWITCHES) {
             return explicit
         }
         return if (!prefs.getBoolean(KEY_SWIPE_GESTURES_ENABLED, DEFAULT_SWIPE_GESTURES_ENABLED)) {
@@ -506,6 +549,54 @@ object GestureConfig {
         } else {
             explicit
         }
+    }
+
+    fun edgeSwipeEnabledKey(edge: String): String {
+        return if (edge == "left") KEY_LEFT_SWIPE_GESTURES_ENABLED else KEY_RIGHT_SWIPE_GESTURES_ENABLED
+    }
+
+    fun edgeDoubleTapEnabledKey(edge: String): String {
+        return if (edge == "left") KEY_LEFT_DOUBLE_TAP_ENABLED else KEY_RIGHT_DOUBLE_TAP_ENABLED
+    }
+
+    fun resolveEdgeSwipeEnabled(
+        prefs: SharedPreferences,
+        edge: String,
+    ): Boolean {
+        val key = edgeSwipeEnabledKey(edge)
+        if (prefs.contains(key)) {
+            return prefs.getBoolean(key, DEFAULT_SWIPE_GESTURES_ENABLED)
+        }
+        return resolveSwipeGesturesEnabled(prefs)
+    }
+
+    fun resolveEdgeDoubleTapEnabled(
+        prefs: SharedPreferences,
+        edge: String,
+    ): Boolean {
+        val key = edgeDoubleTapEnabledKey(edge)
+        if (prefs.contains(key)) {
+            return prefs.getBoolean(key, DEFAULT_DOUBLE_TAP_ENABLED)
+        }
+        return resolveDoubleTapEnabled(prefs)
+    }
+
+    fun resolvePointerDwellMs(
+        prefs: SharedPreferences,
+        fallbackMs: Int = DEFAULT_POINTER_DWELL_MS,
+    ): Int {
+        val raw = prefs.getInt(KEY_POINTER_DWELL_MS, fallbackMs)
+        val schemaVersion = prefs.getInt(KEY_CONFIG_SCHEMA_VERSION, 0)
+        val migrated =
+            if (prefs.contains(KEY_POINTER_DWELL_MS) &&
+                schemaVersion < CONFIG_SCHEMA_VERSION_POINTER_DWELL_TUNING &&
+                raw == LEGACY_DEFAULT_POINTER_DWELL_MS
+            ) {
+                DEFAULT_POINTER_DWELL_MS
+            } else {
+                raw
+            }
+        return migrated.coerceIn(POINTER_DWELL_MIN_MS, POINTER_DWELL_MAX_MS)
     }
 
     fun putExtendedConfigExtras(
@@ -527,6 +618,12 @@ object GestureConfig {
         doubleTapEnabled: Boolean = DEFAULT_DOUBLE_TAP_ENABLED,
         configUpdatedAt: Long = 0L,
         verboseLogging: Boolean = DEFAULT_VERBOSE_LOGGING,
+        liveRecentsSwipe: Boolean = DEFAULT_LIVE_RECENTS_SWIPE,
+        leftSwipeGesturesEnabled: Boolean = swipeGesturesEnabled,
+        rightSwipeGesturesEnabled: Boolean = swipeGesturesEnabled,
+        leftDoubleTapEnabled: Boolean = doubleTapEnabled,
+        rightDoubleTapEnabled: Boolean = doubleTapEnabled,
+        bottomEdgeEnabled: Boolean = DEFAULT_BOTTOM_EDGE_ENABLED,
     ): Intent {
         val leftStart = leftTriggerStartPercent.coerceIn(0, 100)
         val leftEnd = leftTriggerEndPercent.coerceIn(0, 100)
@@ -543,9 +640,15 @@ object GestureConfig {
         intent.putExtra(KEY_POINTER_DWELL_MS, pointerDwellMs.coerceIn(POINTER_DWELL_MIN_MS, POINTER_DWELL_MAX_MS))
         intent.putExtra(KEY_PAUSE_IN_LANDSCAPE, pauseInLandscape)
         intent.putExtra(KEY_PAUSE_ON_KEYBOARD, pauseOnKeyboard)
-        intent.putExtra(KEY_SWIPE_GESTURES_ENABLED, swipeGesturesEnabled)
-        intent.putExtra(KEY_DOUBLE_TAP_ENABLED, doubleTapEnabled)
+        intent.putExtra(KEY_SWIPE_GESTURES_ENABLED, leftSwipeGesturesEnabled || rightSwipeGesturesEnabled)
+        intent.putExtra(KEY_DOUBLE_TAP_ENABLED, leftDoubleTapEnabled || rightDoubleTapEnabled)
+        intent.putExtra(KEY_LEFT_SWIPE_GESTURES_ENABLED, leftSwipeGesturesEnabled)
+        intent.putExtra(KEY_RIGHT_SWIPE_GESTURES_ENABLED, rightSwipeGesturesEnabled)
+        intent.putExtra(KEY_LEFT_DOUBLE_TAP_ENABLED, leftDoubleTapEnabled)
+        intent.putExtra(KEY_RIGHT_DOUBLE_TAP_ENABLED, rightDoubleTapEnabled)
         intent.putExtra(KEY_VERBOSE_LOGGING, verboseLogging)
+        intent.putExtra(KEY_LIVE_RECENTS_SWIPE, liveRecentsSwipe)
+        intent.putExtra(KEY_BOTTOM_EDGE_ENABLED, bottomEdgeEnabled)
         intent.putExtra(KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(blockedPackages))
         intent.putExtra(KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
         intent.putExtra(KEY_LEFT_TRIGGER_START_PERCENT, minOf(leftStart, leftEnd))
@@ -561,6 +664,15 @@ object GestureConfig {
                     if (value != null) {
                         intent.putExtra(key, sanitizeAction(gesture, value))
                     }
+                }
+            }
+        }
+        bottomZones.forEach { zone ->
+            bottomGestures.forEach { gesture ->
+                val key = zoneActionKey(EDGE_BOTTOM, zone, gesture)
+                val value = actionByKey[key]
+                if (value != null) {
+                    intent.putExtra(key, sanitizeAction(gesture, value))
                 }
             }
         }

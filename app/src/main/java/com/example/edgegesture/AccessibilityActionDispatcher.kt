@@ -254,6 +254,19 @@ object AccessibilityActionDispatcher {
         }
     }
 
+    fun performNativeBackFallback(service: AccessibilityService) {
+        if (!DeviceState.canRunGestures(service)) {
+            DebugLog.info("accessibility native back fallback ignored because device is locked or screen is off")
+            return
+        }
+        HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+        runGlobalAction(
+            service,
+            AccessibilityService.GLOBAL_ACTION_BACK,
+            "nativeBackFallback",
+        )
+    }
+
     fun expandNotifications(service: AccessibilityService) {
         if (!DeviceState.canRunGestures(service)) {
             DebugLog.info("accessibility notifications ignored because device is locked or screen is off")

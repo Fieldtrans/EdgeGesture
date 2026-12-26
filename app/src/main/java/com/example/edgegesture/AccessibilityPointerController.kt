@@ -85,19 +85,36 @@ class AccessibilityPointerController(
     private val view =
         PointerOverlayView(service).apply {
             onDetached = {
+                cancelTimeout()
                 cancelDwellTick()
                 cancelAnimators()
                 shown = false
             }
         }
     private var shown = false
+    private var startedAtMs = 0L
+    private var timeoutRunnable: Runnable? = null
     private var appearAnimator: ValueAnimator? = null
     private var dismissAnimator: ValueAnimator? = null
     private var dismissAnimating = false
     private var lastFingerX = downX
     private var lastFingerY = downY
-    private var baseX = if (edge == EdgeGestureDetector.Edge.LEFT) 0f else screenWidth.toFloat()
-    private var baseY = downY
+    private var baseX =
+        when (edge) {
+            EdgeGestureDetector.Edge.LEFT -> 0f
+            EdgeGestureDetector.Edge.RIGHT -> screenWidth.toFloat()
+            EdgeGestureDetector.Edge.TOP,
+            EdgeGestureDetector.Edge.BOTTOM,
+            -> downX.coerceIn(0f, screenWidth.toFloat())
+        }
+    private var baseY =
+        when (edge) {
+            EdgeGestureDetector.Edge.TOP -> 0f
+            EdgeGestureDetector.Edge.BOTTOM -> screenHeight.toFloat()
+            EdgeGestureDetector.Edge.LEFT,
+            EdgeGestureDetector.Edge.RIGHT,
+            -> downY.coerceIn(0f, screenHeight.toFloat())
+        }
     private var tipX = baseX
     private var tipY = baseY
     private var cursorX = screenWidth * 0.5f
@@ -154,6 +171,8 @@ class AccessibilityPointerController(
         runCatching {
             windowManager.addView(view, params)
             shown = true
+            startedAtMs = SystemClock.uptimeMillis()
+            scheduleTimeout()
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             startAppearAnimation()
             AppLogger.a11y(
@@ -215,7 +234,8 @@ class AccessibilityPointerController(
     }
 
     fun finish() {
-        if (!shown) return
+        if (!shown || dismissAnimating) return
+        cancelTimeout()
         val tapX: Float
         val tapY: Float
         when (RuntimeGestureConfig.pointerControlStyle) {
@@ -324,11 +344,47 @@ class AccessibilityPointerController(
     }
 
     fun cancel(immediate: Boolean = false) {
+        cancelTimeout()
+        cancelDwellTick()
         if (immediate) {
             dismissImmediate()
         } else if (!dismissAnimating) {
+            cancelled = true
+            dwellResult = dwellMachine.reset()
             dismissWithAnimation(confirmed = false)
         }
+    }
+
+    private fun scheduleTimeout() {
+        cancelTimeout()
+        lateinit var runnable: Runnable
+        runnable =
+            Runnable {
+                if (!shown || dismissAnimating || timeoutRunnable !== runnable) return@Runnable
+                val timeoutMs = RuntimeGestureConfig.pointerTimeoutMs.coerceIn(2_000, 10_000).toLong()
+                val elapsedMs = SystemClock.uptimeMillis() - startedAtMs
+                if (PointerDwellMachine.shouldDeferPointerTimeout(dwellMachine.state, elapsedMs)) {
+                    mainHandler.postDelayed(runnable, timeoutMs)
+                    return@Runnable
+                }
+                timeoutRunnable = null
+                cancelled = true
+                cancelDwellTick()
+                dwellResult = dwellMachine.reset()
+                dismissWithAnimation(confirmed = false)
+                AppLogger.a11y(LogLevel.INFO, "Pointer", "pointer auto canceled by timeout")
+            }
+        timeoutRunnable = runnable
+        mainHandler.postDelayed(
+            runnable,
+            RuntimeGestureConfig.pointerTimeoutMs.coerceIn(2_000, 10_000).toLong(),
+        )
+    }
+
+    private fun cancelTimeout() {
+        val runnable = timeoutRunnable ?: return
+        timeoutRunnable = null
+        mainHandler.removeCallbacks(runnable)
     }
 
     private fun startAppearAnimation() {
@@ -577,6 +633,7 @@ class AccessibilityPointerController(
     }
 
     private fun dismissImmediate() {
+        cancelTimeout()
         cancelDwellTick()
         cancelAnimators()
         view.cancelNotificationAnimator()
@@ -1094,12 +1151,20 @@ class AccessibilityPointerController(
                 is PointerDwellMachine.State.Charging -> {
                     val drawX = state.anchorX
                     val drawY = state.anchorY
-                    val raw = data.dwellProgress.coerceIn(0f, 1f)
-                    if (raw <= PointerDwellMachine.MIN_VISIBLE_CHARGE_PROGRESS) return
-                    val eased = raw * raw * (3f - 2f * raw)
-                    val anticipation = if (raw > 0.85f) 1f - 0.07f * ((raw - 0.85f) / 0.15f) else 1f
+                    val dwellMs =
+                        RuntimeGestureConfig.pointerDwellMs
+                            .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS)
+                            .toLong()
+                    val visible = PointerDwellMachine.computeVisibleChargeProgress(data.dwellProgress, dwellMs)
+                    if (visible <= 0f) return
+                    val fadeIn = PointerDwellMachine.computeVisibleChargeAlpha(visible)
+                    val chargeAlpha = alphaFactor * fadeIn
+                    if (chargeAlpha <= 0.004f) return
+                    val eased = visible * visible * (3f - 2f * visible)
+                    val enterScale = 0.88f + 0.12f * fadeIn
+                    val anticipation = if (visible > 0.85f) 1f - 0.07f * ((visible - 0.85f) / 0.15f) else 1f
                     val dismissScale = if (isConfirmDismiss) 1f + 0.12f * dismissT else 1f - 0.18f * dismissT
-                    val arcRadius = baseArcRadius * anticipation * dismissScale
+                    val arcRadius = baseArcRadius * enterScale * anticipation * dismissScale
                     dwellArcRect.set(
                         drawX - arcRadius,
                         drawY - arcRadius,
@@ -1107,18 +1172,18 @@ class AccessibilityPointerController(
                         drawY + arcRadius,
                     )
                     dwellArcPaint.strokeWidth = strokePx
-                    dwellArcPaint.color = Color.argb((60 * alphaFactor).toInt().coerceIn(0, 60), r, g, b)
+                    dwellArcPaint.color = Color.argb((60 * chargeAlpha).toInt().coerceIn(0, 60), r, g, b)
                     canvas.drawCircle(drawX, drawY, arcRadius, dwellArcPaint)
-                    dwellArcPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), r, g, b)
+                    dwellArcPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), r, g, b)
                     val sweep = 360f * eased
                     canvas.drawArc(dwellArcRect, -90f, sweep, false, dwellArcPaint)
 
                     val tipAngle = Math.toRadians((-90f + sweep).toDouble())
                     val tipX = drawX + (cos(tipAngle) * arcRadius).toFloat()
                     val tipY = drawY + (sin(tipAngle) * arcRadius).toFloat()
-                    fillPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
+                    fillPaint.color = Color.argb((255 * chargeAlpha).toInt().coerceIn(0, 255), r, g, b)
                     canvas.drawCircle(tipX, tipY, 3.1f * density, fillPaint)
-                    fillPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
+                    fillPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), 255, 255, 255)
                     canvas.drawCircle(tipX, tipY, 1.4f * density, fillPaint)
                 }
 

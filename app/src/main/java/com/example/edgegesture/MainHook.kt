@@ -64,6 +64,21 @@ class MainHook : IXposedHookLoadPackage {
 
     @Volatile private var pendingLongPressRunnable: Runnable? = null
 
+    private data class PendingBridgeStart(
+        val context: Context,
+        val action: String,
+        val edge: EdgeGestureDetector.Edge,
+        val zone: String,
+        val gesture: String,
+        val startX: Float,
+        val startY: Float,
+        val x: Float,
+        val y: Float,
+    )
+
+    private val pendingBridgeStart = AtomicReference<PendingBridgeStart?>(null)
+    private val activeForwarderRef = AtomicReference<BottomSwipeRecentsBridge.EventForwarder?>(null)
+
     private fun cancelScheduledLongPress() {
         longPressIndicator.cancel()
         val pending = pendingLongPressRunnable ?: return
@@ -85,6 +100,22 @@ class MainHook : IXposedHookLoadPackage {
                     y: Float,
                 ) {
                     val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
+                    if (BottomSwipeRecentsBridge.canStart(context, action, gesture)) {
+                        pendingBridgeStart.set(
+                            PendingBridgeStart(
+                                context = context,
+                                action = action,
+                                edge = edge,
+                                zone = zone,
+                                gesture = gesture,
+                                startX = startX,
+                                startY = startY,
+                                x = x,
+                                y = y,
+                            ),
+                        )
+                        return
+                    }
                     if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
                         GestureActionDispatcher.perform(
                             context = context,
@@ -164,6 +195,10 @@ class MainHook : IXposedHookLoadPackage {
                 override fun onCancelLongPress() {
                     cancelScheduledLongPress()
                 }
+            },
+            isLiveSwipeAction = { ctx, edge, zone, gesture ->
+                val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
+                BottomSwipeRecentsBridge.canStart(ctx, action, gesture)
             },
         )
 
@@ -385,6 +420,7 @@ class MainHook : IXposedHookLoadPackage {
                             .onFailure { XposedBridge.log("$TAG: delegate uninstall failed: ${it.message}") }
                     }
                     if (installedFilter === proxy) {
+                        BottomSwipeRecentsBridge.abort(activeForwarderRef.getAndSet(null))
                         installedFilter = null
                         inputFilterRegistered = false
                         automation?.onInputUnavailable()
@@ -464,6 +500,43 @@ class MainHook : IXposedHookLoadPackage {
         event: InputEvent,
         policyFlags: Int,
     ) {
+        val forwarder =
+            BottomSwipeRecentsBridge.EventForwarder { ev, flags ->
+                forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, ev, flags)
+            }
+        activeForwarderRef.set(forwarder)
+
+        if (event is MotionEvent &&
+            !InputInjectionGuard.isInjected(event) &&
+            (event.source and InputDevice.SOURCE_TOUCHSCREEN == InputDevice.SOURCE_TOUCHSCREEN)
+        ) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                BottomSwipeRecentsBridge.onPhysicalDownInterrupt(forwarder)
+            } else if (BottomSwipeRecentsBridge.isDragging()) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> {
+                        BottomSwipeRecentsBridge.onPhysicalMove(event, forwarder)
+                        return
+                    }
+                    MotionEvent.ACTION_UP,
+                    MotionEvent.ACTION_CANCEL,
+                    MotionEvent.ACTION_POINTER_DOWN,
+                    -> {
+                        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                            physicalTouchActive.set(false)
+                        }
+                        synchronized(inputLock) { detector.reset() }
+                        BottomSwipeRecentsBridge.onPhysicalEnd(
+                            event = event,
+                            cancelled = event.actionMasked != MotionEvent.ACTION_UP,
+                            forwarder = forwarder,
+                        )
+                        return
+                    }
+                }
+            }
+        }
+
         val decision = handleInputEvent(event)
         when (decision) {
             EdgeGestureDetector.Decision.FORWARD -> {
@@ -483,6 +556,37 @@ class MainHook : IXposedHookLoadPackage {
 
             EdgeGestureDetector.Decision.DROP_HELD_AND_CONSUME -> {
                 recycleHeldTouchEvents()
+                pendingBridgeStart.getAndSet(null)?.let { req ->
+                    val started =
+                        event is MotionEvent &&
+                            BottomSwipeRecentsBridge.start(
+                                context = req.context,
+                                action = req.action,
+                                edge = req.edge,
+                                gesture = req.gesture,
+                                triggerEvent = event,
+                                policyFlags = policyFlags,
+                                forwarder = forwarder,
+                            )
+                    if (started) {
+                        mainHandler.post {
+                            HapticEngine.perform(req.context, HapticEngine.HapticCue.GESTURE_START)
+                        }
+                    } else {
+                        mainHandler.post {
+                            GestureActionDispatcher.perform(
+                                context = req.context,
+                                edge = req.edge,
+                                zone = req.zone,
+                                gesture = req.gesture,
+                                startX = req.startX,
+                                startY = req.startY,
+                                x = req.x,
+                                y = req.y,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -738,6 +842,8 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun resetInputState() {
         physicalTouchActive.set(false)
+        pendingBridgeStart.set(null)
+        BottomSwipeRecentsBridge.abort(activeForwarderRef.get())
         cancelScheduledLongPress()
         OneHandPointer.cancel()
         synchronized(inputLock) { detector.reset() }
@@ -780,9 +886,10 @@ class MainHook : IXposedHookLoadPackage {
                     "Config",
                     "runtime refreshed by $reason " +
                         "enabled=${RuntimeGestureConfig.enabled} " +
-                        "swipe=${RuntimeGestureConfig.swipeGesturesEnabled} " +
-                        "doubleTap=${RuntimeGestureConfig.doubleTapEnabled} " +
-                        "verbose=${RuntimeGestureConfig.verboseLogging}",
+                        "swipe=L:${RuntimeGestureConfig.leftSwipeGesturesEnabled}/R:${RuntimeGestureConfig.rightSwipeGesturesEnabled} " +
+                        "doubleTap=L:${RuntimeGestureConfig.leftDoubleTapEnabled}/R:${RuntimeGestureConfig.rightDoubleTapEnabled} " +
+                        "verbose=${RuntimeGestureConfig.verboseLogging} " +
+                        "liveRecents=${RuntimeGestureConfig.liveRecentsSwipe}",
                 )
             }
         } catch (t: Throwable) {
@@ -821,8 +928,8 @@ class MainHook : IXposedHookLoadPackage {
         return "input filter enabled; " +
             "leftUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.LEFT, GestureConfig.GESTURE_SWIPE_UP)} " +
             "rightUp=${RuntimeGestureConfig.actionFor(EdgeGestureDetector.Edge.RIGHT, GestureConfig.GESTURE_SWIPE_UP)} " +
-            "swipe=${RuntimeGestureConfig.swipeGesturesEnabled} " +
-            "doubleTap=${RuntimeGestureConfig.doubleTapEnabled} " +
+            "swipe=L:${RuntimeGestureConfig.leftSwipeGesturesEnabled}/R:${RuntimeGestureConfig.rightSwipeGesturesEnabled} " +
+            "doubleTap=L:${RuntimeGestureConfig.leftDoubleTapEnabled}/R:${RuntimeGestureConfig.rightDoubleTapEnabled} " +
             "edge=${RuntimeGestureConfig.edgeWidthDp} distance=${RuntimeGestureConfig.swipeDistanceDp} " +
             "angle=${RuntimeGestureConfig.swipeAngleDegrees} style=${RuntimeGestureConfig.pointerControlStyle}"
     }

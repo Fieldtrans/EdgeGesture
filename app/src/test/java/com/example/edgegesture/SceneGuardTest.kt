@@ -70,8 +70,8 @@ class SceneGuardTest {
     @Test
     fun gestureConfig_allActionKeysIncludesBaseAndZoneKeys() {
         val keys = GestureConfig.allActionKeys()
-        // 2 edges * 5 gestures = 10 base keys; 2 edges * 3 zones * 5 gestures = 30 zone keys
-        assertEquals(40, keys.size)
+        // 2 side edges * 5 gestures = 10 base; 2 * 3 * 5 = 30 side zone; 3 bottom zones * 3 bottom gestures = 9
+        assertEquals(49, keys.size)
         assertTrue("action_left_swipe_up" in keys)
         assertTrue("action_left_swipe_down" in keys)
         assertTrue("action_left_swipe_in" in keys)
@@ -81,6 +81,9 @@ class SceneGuardTest {
         assertTrue("action_right_bottom_double_click" in keys)
         assertTrue("action_left_mid_swipe_in" in keys)
         assertTrue("action_right_top_long_press" in keys)
+        assertTrue("action_bottom_left_swipe_up" in keys)
+        assertTrue("action_bottom_mid_double_click" in keys)
+        assertTrue("action_bottom_right_long_press" in keys)
     }
 
     @Test

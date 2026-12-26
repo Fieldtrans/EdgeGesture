@@ -62,6 +62,21 @@ fun zoneLabel(zone: String): String {
     }
 }
 
+fun zoneLabel(
+    edge: String,
+    zone: String,
+): String {
+    if (edge == GestureConfig.EDGE_BOTTOM) {
+        return when (zone) {
+            "left" -> t("下左", "Bottom Left")
+            "mid" -> t("下中", "Bottom Center")
+            "right" -> t("下右", "Bottom Right")
+            else -> zone
+        }
+    }
+    return zoneLabel(zone)
+}
+
 fun pointerDwellModeLabel(mode: String): String {
     return when (mode) {
         GestureConfig.POINTER_DWELL_OFF -> t("关闭", "Off")

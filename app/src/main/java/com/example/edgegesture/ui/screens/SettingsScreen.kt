@@ -91,6 +91,7 @@ fun SettingsScreen(
     var currentDestination by remember(initialDestination) { mutableStateOf(initialDestination) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+    var actionPreviewFocus by remember { mutableStateOf(TriggerPreviewFocus(edge = GestureConfig.EDGE_RIGHT)) }
 
     LaunchedEffect(currentDestination) {
         scrollBehavior.state.contentOffset = 0f
@@ -375,7 +376,11 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 item {
-                                    ActionPage(settings, onSettingsChange)
+                                    ActionPage(
+                                        settings = settings,
+                                        onSettingsChange = onSettingsChange,
+                                        onPreviewFocusChange = { actionPreviewFocus = it },
+                                    )
                                 }
                             }
                         }
@@ -383,8 +388,18 @@ fun SettingsScreen(
                 }
             }
 
-            if (currentDestination == SettingsDestination.Trigger) {
-                LiveTriggerPreview(settings, hookStatus.enhancedActive)
+            when (currentDestination) {
+                SettingsDestination.Trigger -> {
+                    LiveTriggerPreview(settings, hookStatus.enhancedActive)
+                }
+                SettingsDestination.Actions -> {
+                    LiveTriggerPreview(
+                        settings = settings,
+                        enhancedPreview = hookStatus.enhancedActive,
+                        focus = actionPreviewFocus,
+                    )
+                }
+                else -> Unit
             }
         }
     }

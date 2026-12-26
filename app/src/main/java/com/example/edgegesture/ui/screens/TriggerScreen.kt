@@ -3,6 +3,7 @@
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -47,8 +48,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -262,6 +265,17 @@ fun TriggerPage(
                             },
                         )
                     }
+                    SettingsDivider()
+                    SettingSwitch(
+                        title = t("按上/中/下三段分区", "Split into Top / Mid / Bottom"),
+                        description =
+                            t(
+                                "开启后，侧边有效触发区间会等分为上、中、下三段雾气区域，可在手势动作中分别设置。",
+                                "Splits active side ranges into three feathered mist zones with independent actions.",
+                            ),
+                        checked = settings.zoneActionsEnabled,
+                        onCheckedChange = { onSettingsChange(settings.withZoneActionsEnabled(it)) },
+                    )
                 }
             }
 
@@ -378,6 +392,111 @@ fun TriggerPage(
                     )
                 }
             }
+
+            item(key = "bottom_trigger") {
+                SettingsSection(t("底部触发", "Bottom Trigger"), Icons.Rounded.TouchApp) {
+                    SettingSwitch(
+                        title = t("启用底部边缘三段", "Enable Bottom Edge (3 Zones)"),
+                        description =
+                            t(
+                                "底部高度跟随触发边缘宽度（${settings.edgeWidthDp}dp），分为下左 / 下中 / 下右三段；" +
+                                    "可在「手势动作 → 下边缘」中设置具体动作。",
+                                "Bottom depth follows Trigger Edge Width (${settings.edgeWidthDp}dp) and splits into " +
+                                    "Bottom Left / Center / Right; edit actions in Actions → Bottom.",
+                            ),
+                        checked = settings.bottomEdgeEnabled,
+                        onCheckedChange = { onSettingsChange(settings.withBottomEdgeEnabled(it)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+data class TriggerPreviewFocus(
+    val edge: String? = null,
+    val zone: String? = null,
+)
+
+private enum class MistEdge {
+    LEFT,
+    RIGHT,
+    TOP,
+    BOTTOM,
+}
+
+private fun DrawScope.drawEdgeMistLobe(
+    edge: MistEdge,
+    anchor: Float,
+    segStart: Float,
+    segEnd: Float,
+    depth: Float,
+    color: Color,
+    peakAlpha: Float,
+    spanFactor: Float = 0.94f,
+    alphaMultiplier: Float = 1f,
+) {
+    val segLen = segEnd - segStart
+    val effectivePeak = (peakAlpha * alphaMultiplier).coerceIn(0f, 1f)
+    if (segLen < 2f || depth < 1f || effectivePeak <= 0.001f) return
+
+    val halfSpan = (segLen * 0.5f * spanFactor).coerceAtLeast(1f)
+    val center = (segStart + segEnd) * 0.5f
+    val colorStops =
+        arrayOf(
+            0f to color.copy(alpha = effectivePeak),
+            0.42f to color.copy(alpha = effectivePeak * 0.62f),
+            0.74f to color.copy(alpha = effectivePeak * 0.22f),
+            1f to Color.Transparent,
+        )
+    val brush =
+        Brush.radialGradient(
+            colorStops = colorStops,
+            center = Offset.Zero,
+            radius = halfSpan,
+        )
+    val depthScale = (depth / halfSpan).coerceAtLeast(0.01f)
+
+    when (edge) {
+        MistEdge.LEFT -> {
+            clipRect(left = anchor, top = segStart, right = anchor + depth, bottom = segEnd) {
+                withTransform({
+                    translate(left = anchor, top = center)
+                    scale(scaleX = depthScale, scaleY = 1f, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = brush, radius = halfSpan, center = Offset.Zero)
+                }
+            }
+        }
+        MistEdge.RIGHT -> {
+            clipRect(left = anchor - depth, top = segStart, right = anchor, bottom = segEnd) {
+                withTransform({
+                    translate(left = anchor, top = center)
+                    scale(scaleX = depthScale, scaleY = 1f, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = brush, radius = halfSpan, center = Offset.Zero)
+                }
+            }
+        }
+        MistEdge.TOP -> {
+            clipRect(left = segStart, top = anchor, right = segEnd, bottom = anchor + depth) {
+                withTransform({
+                    translate(left = center, top = anchor)
+                    scale(scaleX = 1f, scaleY = depthScale, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = brush, radius = halfSpan, center = Offset.Zero)
+                }
+            }
+        }
+        MistEdge.BOTTOM -> {
+            clipRect(left = segStart, top = anchor - depth, right = segEnd, bottom = anchor) {
+                withTransform({
+                    translate(left = center, top = anchor)
+                    scale(scaleX = 1f, scaleY = depthScale, pivot = Offset.Zero)
+                }) {
+                    drawCircle(brush = brush, radius = halfSpan, center = Offset.Zero)
+                }
+            }
         }
     }
 }
@@ -386,8 +505,16 @@ fun TriggerPage(
 fun LiveTriggerPreview(
     settings: SettingsState,
     enhancedPreview: Boolean,
+    focus: TriggerPreviewFocus = TriggerPreviewFocus(),
 ) {
     val color = settings.pointerColor
+    val showBottomMist = settings.bottomEdgeEnabled || focus.edge == GestureConfig.EDGE_BOTTOM
+    val bottomVisibility by animateFloatAsState(
+        targetValue = if (showBottomMist) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "bottomMistVisibility",
+    )
+
     Canvas(
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -421,65 +548,123 @@ fun LiveTriggerPreview(
         val hotspotEndPercent =
             maxOf(settings.notificationHotspotStartPercent, settings.notificationHotspotEndPercent)
                 .coerceIn(GestureConfig.NOTIFICATION_HOTSPOT_MIN_PERCENT, GestureConfig.NOTIFICATION_HOTSPOT_MAX_PERCENT) / 100f
-        val topHotspotTop = 0f
         val topHotspotLeft = size.width * hotspotStartPercent
         val topHotspotWidth = (size.width * (hotspotEndPercent - hotspotStartPercent)).coerceAtLeast(1f)
-        val mistEdgeWidth = (edgeWidth * 1.25f).coerceAtMost(size.width * 0.25f)
+        val mistEdgeWidth = (edgeWidth * 1.45f).coerceIn(22.dp.toPx(), size.width * 0.22f)
 
-        // Left feathered mist trigger zone
-        drawRect(
-            brush =
-                Brush.horizontalGradient(
-                    colors =
-                        listOf(
-                            color.copy(alpha = 0.34f),
-                            color.copy(alpha = 0.12f),
-                            Color.Transparent,
+        // Left & Right feathered mist trigger zones
+        listOf(
+            Triple(GestureConfig.EDGE_LEFT, MistEdge.LEFT, Triple(systemGap, leftTop, leftHeight)),
+            Triple(
+                GestureConfig.EDGE_RIGHT,
+                MistEdge.RIGHT,
+                Triple(size.width - systemGap, rightTop, rightHeight),
+            ),
+        ).forEach { (edgeName, mistEdge, geom) ->
+            val (anchor, edgeTop, edgeHeight) = geom
+            if (settings.zoneActionsEnabled) {
+                val zoneHeight = edgeHeight / 3f
+                GestureConfig.zones.forEachIndexed { idx, zone ->
+                    val isActive = settings.hasActiveActionForZone(edgeName, zone)
+                    val isFocusedZone = focus.edge == edgeName && focus.zone == zone
+                    val isFocusedEdge = focus.edge == null || focus.edge == edgeName
+                    val peakAlpha =
+                        when {
+                            isFocusedZone -> if (isActive) 0.54f else 0.34f
+                            !isFocusedEdge -> if (isActive) 0.18f else 0.09f
+                            else -> if (isActive) 0.42f else 0.20f
+                        }
+                    drawEdgeMistLobe(
+                        edge = mistEdge,
+                        anchor = anchor,
+                        segStart = edgeTop + idx * zoneHeight,
+                        segEnd = edgeTop + (idx + 1) * zoneHeight,
+                        depth = mistEdgeWidth,
+                        color = color,
+                        peakAlpha = peakAlpha,
+                        spanFactor = 0.94f,
+                    )
+                }
+            } else {
+                val peakAlpha =
+                    when {
+                        focus.edge == null -> 0.36f
+                        focus.edge == edgeName -> 0.44f
+                        else -> 0.18f
+                    }
+                val colorStops =
+                    if (mistEdge == MistEdge.LEFT) {
+                        arrayOf(
+                            0f to color.copy(alpha = peakAlpha),
+                            0.42f to color.copy(alpha = peakAlpha * 0.62f),
+                            0.74f to color.copy(alpha = peakAlpha * 0.22f),
+                            1f to Color.Transparent,
+                        )
+                    } else {
+                        arrayOf(
+                            0f to Color.Transparent,
+                            0.26f to color.copy(alpha = peakAlpha * 0.22f),
+                            0.58f to color.copy(alpha = peakAlpha * 0.62f),
+                            1f to color.copy(alpha = peakAlpha),
+                        )
+                    }
+                val rectLeft = if (mistEdge == MistEdge.LEFT) anchor else anchor - mistEdgeWidth
+                drawRect(
+                    brush =
+                        Brush.horizontalGradient(
+                            colorStops = colorStops,
+                            startX = rectLeft,
+                            endX = rectLeft + mistEdgeWidth,
                         ),
-                    startX = systemGap,
-                    endX = systemGap + mistEdgeWidth,
-                ),
-            topLeft = Offset(systemGap, leftTop),
-            size = Size(mistEdgeWidth, leftHeight),
-        )
-        // Right feathered mist trigger zone
-        drawRect(
-            brush =
-                Brush.horizontalGradient(
-                    colors =
-                        listOf(
-                            Color.Transparent,
-                            color.copy(alpha = 0.12f),
-                            color.copy(alpha = 0.34f),
-                        ),
-                    startX = size.width - systemGap - mistEdgeWidth,
-                    endX = size.width - systemGap,
-                ),
-            topLeft = Offset(size.width - systemGap - mistEdgeWidth, rightTop),
-            size = Size(mistEdgeWidth, rightHeight),
-        )
+                    topLeft = Offset(rectLeft, edgeTop),
+                    size = Size(mistEdgeWidth, edgeHeight),
+                )
+            }
+        }
+
         // Top borderless feathered mist hotspot
-        val rx = (topHotspotWidth * 0.5f).coerceAtLeast(1f)
-        val ry = topEdgeHeight.coerceAtLeast(1f)
-        withTransform({
-            translate(left = topHotspotLeft + rx, top = topHotspotTop)
-            scale(scaleX = 1f, scaleY = (ry / rx).coerceAtLeast(0.01f), pivot = Offset.Zero)
-        }) {
-            drawCircle(
-                brush =
-                    Brush.radialGradient(
-                        colorStops =
-                            arrayOf(
-                                0f to color.copy(alpha = 0.34f),
-                                0.58f to color.copy(alpha = 0.14f),
-                                1f to Color.Transparent,
-                            ),
-                        center = Offset.Zero,
-                        radius = rx,
-                    ),
-                radius = rx,
-                center = Offset.Zero,
-            )
+        val topPeakAlpha = if (focus.edge == null) 0.36f else 0.12f
+        drawEdgeMistLobe(
+            edge = MistEdge.TOP,
+            anchor = 0f,
+            segStart = topHotspotLeft,
+            segEnd = topHotspotLeft + topHotspotWidth,
+            depth = topEdgeHeight,
+            color = color,
+            peakAlpha = topPeakAlpha,
+            spanFactor = 1.0f,
+        )
+
+        // Bottom 3-zone borderless feathered mist (no hard dividers)
+        if (bottomVisibility > 0.01f) {
+            val bottomMistDepth = (20.dp.toPx() + edgeWidth * 1.15f).coerceAtMost(size.height * 0.095f)
+            val zoneWidth = size.width / 3f
+            GestureConfig.bottomZones.forEachIndexed { idx, zone ->
+                val isActive = settings.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, zone)
+                val isFocusedZone = focus.edge == GestureConfig.EDGE_BOTTOM && focus.zone == zone
+                val isFocusedEdge = focus.edge == null || focus.edge == GestureConfig.EDGE_BOTTOM
+                val peakAlpha =
+                    if (!settings.bottomEdgeEnabled) {
+                        if (isFocusedZone) 0.28f else 0.14f
+                    } else {
+                        when {
+                            isFocusedZone -> if (isActive) 0.56f else 0.34f
+                            !isFocusedEdge -> if (isActive) 0.18f else 0.09f
+                            else -> if (isActive) 0.44f else 0.20f
+                        }
+                    }
+                drawEdgeMistLobe(
+                    edge = MistEdge.BOTTOM,
+                    anchor = size.height,
+                    segStart = idx * zoneWidth,
+                    segEnd = (idx + 1) * zoneWidth,
+                    depth = bottomMistDepth,
+                    color = color,
+                    peakAlpha = peakAlpha,
+                    spanFactor = 0.92f,
+                    alphaMultiplier = bottomVisibility,
+                )
+            }
         }
     }
 }
@@ -524,25 +709,26 @@ fun EdgeRangePreview(
                             .height(150.dp)
                             .padding(8.dp)
                             .drawWithCache {
-                                val panelGap = size.width * 0.08f
-                                val phoneH = size.height * 0.80f
-                                val phoneW = (phoneH * 0.50f).coerceAtMost((size.width - panelGap) / 2f * 0.62f)
-                                val firstCenterX = size.width * 0.27f
-                                val secondCenterX = size.width * 0.73f
+                                val phoneH = size.height * 0.82f
+                                val phoneW = (phoneH * 0.50f).coerceAtMost(size.width / 3f * 0.68f)
+                                val firstCenterX = size.width * (1f / 6f)
+                                val secondCenterX = size.width * (3f / 6f)
+                                val thirdCenterX = size.width * (5f / 6f)
                                 val top = (size.height - phoneH) * 0.5f
-                                val phoneCorner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                                val phoneCorner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
                                 val sideLeft = firstCenterX - phoneW / 2f
                                 val sideRight = sideLeft + phoneW
                                 val topLeft = secondCenterX - phoneW / 2f
+                                val bottomLeft = thirdCenterX - phoneW / 2f
                                 val borderStroke = Stroke(width = 1.4.dp.toPx())
                                 val arrowStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                                val arrowSizePx = 7.dp.toPx()
+                                val arrowSizePx = 6.5.dp.toPx()
 
-                                val edgePx =
-                                    settings.edgeWidthDp.dp.toPx()
-                                        .coerceAtLeast(GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP.dp.toPx())
-                                        .coerceAtMost(GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_DP.dp.toPx())
-                                        .coerceAtMost(phoneW * GestureConfig.ACCESSIBILITY_MAX_EDGE_WIDTH_SCREEN_PERCENT)
+                                val widthRatio =
+                                    (settings.edgeWidthDp - GestureConfig.ACCESSIBILITY_MIN_EDGE_WIDTH_DP)
+                                        .coerceIn(0, 24) / 24f
+                                val sideMistDepth = phoneW * (0.14f + widthRatio * 0.10f)
+                                val bottomMistDepth = phoneH * (0.16f + widthRatio * 0.08f)
                                 val systemGapPx =
                                     if (enhancedMode) {
                                         0f
@@ -558,55 +744,57 @@ fun EdgeRangePreview(
                                 val rightActiveBottom = top + phoneH * rightEnd
                                 val triggerY =
                                     rightActiveTop + (rightActiveBottom - rightActiveTop).coerceAtLeast(1f) * 0.72f
-                                val triggerX = sideRight - systemGapPx - edgePx / 2f
-                                val distancePx = settings.swipeDistanceDp.dp.toPx().coerceAtMost(phoneW * 0.6f)
+                                val triggerX = sideRight - systemGapPx - sideMistDepth * 0.45f
+                                val distancePx = settings.swipeDistanceDp.dp.toPx().coerceAtMost(phoneW * 0.56f)
                                 val endPoint =
                                     Offset(
-                                        (triggerX - distancePx * 0.36f).coerceAtLeast(sideLeft + systemGapPx + edgePx),
+                                        (triggerX - distancePx * 0.36f).coerceAtLeast(sideLeft + systemGapPx + sideMistDepth),
                                         (triggerY - distancePx).coerceAtLeast(top + 10.dp.toPx()),
                                     )
                                 val leftMistBrush =
                                     Brush.horizontalGradient(
-                                        colors =
-                                            listOf(
-                                                edgeColor.copy(alpha = 0.20f),
-                                                edgeColor.copy(alpha = 0.06f),
-                                                Color.Transparent,
+                                        colorStops =
+                                            arrayOf(
+                                                0f to edgeColor.copy(alpha = 0.10f),
+                                                0.55f to edgeColor.copy(alpha = 0.04f),
+                                                1f to Color.Transparent,
                                             ),
                                         startX = sideLeft + systemGapPx,
-                                        endX = sideLeft + systemGapPx + edgePx,
+                                        endX = sideLeft + systemGapPx + sideMistDepth,
                                     )
                                 val rightMistBrush =
                                     Brush.horizontalGradient(
-                                        colors =
-                                            listOf(
-                                                Color.Transparent,
-                                                edgeColor.copy(alpha = 0.06f),
-                                                edgeColor.copy(alpha = 0.20f),
+                                        colorStops =
+                                            arrayOf(
+                                                0f to Color.Transparent,
+                                                0.45f to edgeColor.copy(alpha = 0.04f),
+                                                1f to edgeColor.copy(alpha = 0.10f),
                                             ),
-                                        startX = sideRight - systemGapPx - edgePx,
+                                        startX = sideRight - systemGapPx - sideMistDepth,
                                         endX = sideRight - systemGapPx,
                                     )
                                 val leftActiveBrush =
                                     Brush.horizontalGradient(
-                                        colors =
-                                            listOf(
-                                                edgeColor.copy(alpha = 0.58f),
-                                                edgeColor.copy(alpha = 0.22f),
-                                                Color.Transparent,
+                                        colorStops =
+                                            arrayOf(
+                                                0f to edgeColor.copy(alpha = 0.58f),
+                                                0.42f to edgeColor.copy(alpha = 0.36f),
+                                                0.74f to edgeColor.copy(alpha = 0.13f),
+                                                1f to Color.Transparent,
                                             ),
                                         startX = sideLeft + systemGapPx,
-                                        endX = sideLeft + systemGapPx + edgePx,
+                                        endX = sideLeft + systemGapPx + sideMistDepth,
                                     )
                                 val rightActiveBrush =
                                     Brush.horizontalGradient(
-                                        colors =
-                                            listOf(
-                                                Color.Transparent,
-                                                edgeColor.copy(alpha = 0.22f),
-                                                edgeColor.copy(alpha = 0.58f),
+                                        colorStops =
+                                            arrayOf(
+                                                0f to Color.Transparent,
+                                                0.26f to edgeColor.copy(alpha = 0.13f),
+                                                0.58f to edgeColor.copy(alpha = 0.36f),
+                                                1f to edgeColor.copy(alpha = 0.58f),
                                             ),
-                                        startX = sideRight - systemGapPx - edgePx,
+                                        startX = sideRight - systemGapPx - sideMistDepth,
                                         endX = sideRight - systemGapPx,
                                     )
 
@@ -631,9 +819,15 @@ fun EdgeRangePreview(
                                         ) / 100f
                                 val hotspotLeft = topLeft + phoneW * hotspotStartPercent
                                 val hotspotWidth = (phoneW * (hotspotEndPercent - hotspotStartPercent)).coerceAtLeast(1f)
-                                val rx = (hotspotWidth * 0.5f).coerceAtLeast(1f)
-                                val ry = hotspotHeight.coerceAtLeast(1f)
-                                val scaleY = (ry / rx).coerceAtLeast(0.01f)
+                                val thirdW = phoneW / 3f
+                                val activeBottomZoneIdx =
+                                    GestureConfig.bottomZones.indexOfFirst { zone ->
+                                        settings.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, zone)
+                                    }.takeIf { it >= 0 } ?: 0
+                                val bottomArrowStartX = bottomLeft + (activeBottomZoneIdx + 0.5f) * thirdW
+                                val bottomArrowStartY = top + phoneH - bottomMistDepth * 0.25f
+                                val bottomArrowDistance = phoneH * 0.24f
+
                                 val sidePath =
                                     Path().apply {
                                         addRoundRect(RoundRect(Rect(Offset(sideLeft, top), Size(phoneW, phoneH)), phoneCorner))
@@ -642,30 +836,23 @@ fun EdgeRangePreview(
                                     Path().apply {
                                         addRoundRect(RoundRect(Rect(Offset(topLeft, top), Size(phoneW, phoneH)), phoneCorner))
                                     }
-
-                                val pulseBrush =
-                                    Brush.radialGradient(
-                                        colorStops =
-                                            arrayOf(
-                                                0f to edgeColor.copy(alpha = 1f),
-                                                0.58f to edgeColor.copy(alpha = 0.38f),
-                                                1f to Color.Transparent,
-                                            ),
-                                        center = Offset.Zero,
-                                        radius = rx,
-                                    )
+                                val bottomPath =
+                                    Path().apply {
+                                        addRoundRect(RoundRect(Rect(Offset(bottomLeft, top), Size(phoneW, phoneH)), phoneCorner))
+                                    }
 
                                 onDrawBehind {
                                     val previewProgress = previewProgressState.value
-                                    val sideProgress = ((previewProgress * 1.35f).coerceIn(0f, 1f))
-                                    val topProgress = (((previewProgress - 0.18f) * 1.35f).coerceIn(0f, 1f))
+                                    val sideProgress = (previewProgress * 1.35f).coerceIn(0f, 1f)
+                                    val topProgress = ((previewProgress - 0.18f) * 1.35f).coerceIn(0f, 1f)
+                                    val bottomProgress = ((previewProgress - 0.30f) * 1.35f).coerceIn(0f, 1f)
                                     val animatedEnd =
                                         Offset(
                                             triggerX + (endPoint.x - triggerX) * sideProgress,
                                             triggerY + (endPoint.y - triggerY) * sideProgress,
                                         )
-                                    val pulseAlpha = 0.24f + 0.30f * topProgress
 
+                                    // Phone 1: Side (or Side 3-Zone)
                                     drawRoundRect(
                                         color = phoneColor,
                                         topLeft = Offset(sideLeft, top),
@@ -673,30 +860,59 @@ fun EdgeRangePreview(
                                         cornerRadius = phoneCorner,
                                     )
                                     clipPath(sidePath) {
-                                        if (!enhancedMode) {
+                                        if (!enhancedMode && systemGapPx > 0f) {
                                             drawRect(systemColor, Offset(sideLeft, top), Size(systemGapPx, phoneH))
                                             drawRect(systemColor, Offset(sideRight - systemGapPx, top), Size(systemGapPx, phoneH))
                                         }
                                         drawRect(
                                             brush = leftMistBrush,
                                             topLeft = Offset(sideLeft + systemGapPx, top),
-                                            size = Size(edgePx, phoneH),
-                                        )
-                                        drawRect(
-                                            brush = leftActiveBrush,
-                                            topLeft = Offset(sideLeft + systemGapPx, leftActiveTop),
-                                            size = Size(edgePx, (leftActiveBottom - leftActiveTop).coerceAtLeast(1f)),
+                                            size = Size(sideMistDepth, phoneH),
                                         )
                                         drawRect(
                                             brush = rightMistBrush,
-                                            topLeft = Offset(sideRight - systemGapPx - edgePx, top),
-                                            size = Size(edgePx, phoneH),
+                                            topLeft = Offset(sideRight - systemGapPx - sideMistDepth, top),
+                                            size = Size(sideMistDepth, phoneH),
                                         )
-                                        drawRect(
-                                            brush = rightActiveBrush,
-                                            topLeft = Offset(sideRight - systemGapPx - edgePx, rightActiveTop),
-                                            size = Size(edgePx, (rightActiveBottom - rightActiveTop).coerceAtLeast(1f)),
-                                        )
+                                        if (settings.zoneActionsEnabled) {
+                                            val leftZoneH = (leftActiveBottom - leftActiveTop) / 3f
+                                            val rightZoneH = (rightActiveBottom - rightActiveTop) / 3f
+                                            GestureConfig.zones.forEachIndexed { idx, zone ->
+                                                val leftActive = settings.hasActiveActionForZone(GestureConfig.EDGE_LEFT, zone)
+                                                drawEdgeMistLobe(
+                                                    edge = MistEdge.LEFT,
+                                                    anchor = sideLeft + systemGapPx,
+                                                    segStart = leftActiveTop + idx * leftZoneH,
+                                                    segEnd = leftActiveTop + (idx + 1) * leftZoneH,
+                                                    depth = sideMistDepth * 1.15f,
+                                                    color = edgeColor,
+                                                    peakAlpha = if (leftActive) 0.68f else 0.30f,
+                                                    spanFactor = 0.88f,
+                                                )
+                                                val rightActive = settings.hasActiveActionForZone(GestureConfig.EDGE_RIGHT, zone)
+                                                drawEdgeMistLobe(
+                                                    edge = MistEdge.RIGHT,
+                                                    anchor = sideRight - systemGapPx,
+                                                    segStart = rightActiveTop + idx * rightZoneH,
+                                                    segEnd = rightActiveTop + (idx + 1) * rightZoneH,
+                                                    depth = sideMistDepth * 1.15f,
+                                                    color = edgeColor,
+                                                    peakAlpha = if (rightActive) 0.68f else 0.30f,
+                                                    spanFactor = 0.88f,
+                                                )
+                                            }
+                                        } else {
+                                            drawRect(
+                                                brush = leftActiveBrush,
+                                                topLeft = Offset(sideLeft + systemGapPx, leftActiveTop),
+                                                size = Size(sideMistDepth, (leftActiveBottom - leftActiveTop).coerceAtLeast(1f)),
+                                            )
+                                            drawRect(
+                                                brush = rightActiveBrush,
+                                                topLeft = Offset(sideRight - systemGapPx - sideMistDepth, rightActiveTop),
+                                                size = Size(sideMistDepth, (rightActiveBottom - rightActiveTop).coerceAtLeast(1f)),
+                                            )
+                                        }
                                         drawArrow(
                                             start = Offset(triggerX, triggerY),
                                             end = animatedEnd,
@@ -713,6 +929,7 @@ fun EdgeRangePreview(
                                         style = borderStroke,
                                     )
 
+                                    // Phone 2: Top Hotspot
                                     drawRoundRect(
                                         color = phoneColor,
                                         topLeft = Offset(topLeft, top),
@@ -720,21 +937,70 @@ fun EdgeRangePreview(
                                         cornerRadius = phoneCorner,
                                     )
                                     clipPath(topPath) {
-                                        withTransform({
-                                            translate(left = hotspotLeft + rx, top = top)
-                                            scale(scaleX = 1f, scaleY = scaleY, pivot = Offset.Zero)
-                                        }) {
-                                            drawCircle(
-                                                brush = pulseBrush,
-                                                radius = rx,
-                                                center = Offset.Zero,
-                                                alpha = pulseAlpha,
+                                        drawEdgeMistLobe(
+                                            edge = MistEdge.TOP,
+                                            anchor = top,
+                                            segStart = hotspotLeft,
+                                            segEnd = hotspotLeft + hotspotWidth,
+                                            depth = hotspotHeight,
+                                            color = edgeColor,
+                                            peakAlpha = 0.34f + 0.32f * topProgress,
+                                            spanFactor = 1.0f,
+                                        )
+                                    }
+                                    drawRoundRect(
+                                        color = borderColor,
+                                        topLeft = Offset(topLeft, top),
+                                        size = Size(phoneW, phoneH),
+                                        cornerRadius = phoneCorner,
+                                        style = borderStroke,
+                                    )
+
+                                    // Phone 3: Bottom 3-Zone (always shown with soft ghost mist when off)
+                                    drawRoundRect(
+                                        color = phoneColor,
+                                        topLeft = Offset(bottomLeft, top),
+                                        size = Size(phoneW, phoneH),
+                                        cornerRadius = phoneCorner,
+                                    )
+                                    clipPath(bottomPath) {
+                                        GestureConfig.bottomZones.forEachIndexed { idx, zone ->
+                                            val peakAlpha =
+                                                if (!settings.bottomEdgeEnabled) {
+                                                    0.22f
+                                                } else if (settings.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, zone)) {
+                                                    0.68f
+                                                } else {
+                                                    0.28f
+                                                }
+                                            drawEdgeMistLobe(
+                                                edge = MistEdge.BOTTOM,
+                                                anchor = top + phoneH,
+                                                segStart = bottomLeft + idx * thirdW,
+                                                segEnd = bottomLeft + (idx + 1) * thirdW,
+                                                depth = bottomMistDepth,
+                                                color = edgeColor,
+                                                peakAlpha = peakAlpha,
+                                                spanFactor = 0.88f,
+                                            )
+                                        }
+                                        if (settings.bottomEdgeEnabled) {
+                                            drawArrow(
+                                                start = Offset(bottomArrowStartX, bottomArrowStartY),
+                                                end =
+                                                    Offset(
+                                                        bottomArrowStartX,
+                                                        bottomArrowStartY - bottomArrowDistance * bottomProgress,
+                                                    ),
+                                                arrowSize = arrowSizePx,
+                                                color = edgeColor,
+                                                stroke = arrowStroke,
                                             )
                                         }
                                     }
                                     drawRoundRect(
                                         color = borderColor,
-                                        topLeft = Offset(topLeft, top),
+                                        topLeft = Offset(bottomLeft, top),
                                         size = Size(phoneW, phoneH),
                                         cornerRadius = phoneCorner,
                                         style = borderStroke,
@@ -744,30 +1010,39 @@ fun EdgeRangePreview(
                 )
 
                 Column(
-                    modifier = Modifier.padding(start = 14.dp, top = 0.dp, end = 14.dp, bottom = 10.dp),
+                    modifier = Modifier.padding(start = 12.dp, top = 0.dp, end = 12.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    val activeBottomZones = settings.activeBottomZoneCount()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        Spacer(Modifier.weight(1f))
                         PreviewModeLabel(
                             color = edgeColor.copy(alpha = 0.44f),
-                            title = t("侧边", "Side"),
+                            title = if (settings.zoneActionsEnabled) t("侧边三段", "Side 3-Zone") else t("侧边", "Side"),
                             subtitle = "±${settings.swipeAngleDegrees}° / ${settings.swipeDistanceDp}dp",
-                            modifier = Modifier.weight(5f),
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.weight(1f))
                         PreviewModeLabel(
                             color = edgeColor.copy(alpha = 0.52f),
                             title = t("顶部", "Top"),
                             subtitle =
                                 "${settings.notificationHotspotStartPercent}-${settings.notificationHotspotEndPercent}% / " +
                                     "${settings.notificationTopEdgeDp}dp",
-                            modifier = Modifier.weight(5f),
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.weight(1f))
+                        PreviewModeLabel(
+                            color = edgeColor.copy(alpha = if (settings.bottomEdgeEnabled) 0.52f else 0.22f),
+                            title = if (settings.bottomEdgeEnabled) t("底部三段", "Bottom 3-Zone") else t("底部", "Bottom"),
+                            subtitle =
+                                if (settings.bottomEdgeEnabled) {
+                                    t("已启 $activeBottomZones/3 段", "$activeBottomZones/3 active")
+                                } else {
+                                    t("未启用", "Off")
+                                },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }

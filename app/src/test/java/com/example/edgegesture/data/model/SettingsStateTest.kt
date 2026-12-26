@@ -18,6 +18,16 @@ class SettingsStateTest {
         assertEquals(false, state.swipeGesturesEnabled)
         assertEquals(false, state.doubleTapEnabled)
         assertEquals(false, state.verboseLogging)
+        assertEquals(false, state.bottomEdgeEnabled)
+        assertEquals(false, state.excludeFromRecents)
+        assertEquals(
+            GestureConfig.ACTION_ONE_HAND_TAP,
+            state.actionByKey[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP)],
+        )
+        assertEquals(
+            GestureConfig.ACTION_NONE,
+            state.actionByKey[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "mid", GestureConfig.GESTURE_SWIPE_UP)],
+        )
     }
 
     @Test
@@ -201,6 +211,14 @@ class SettingsStateTest {
                 put("action_left_swipe_down", GestureConfig.ACTION_NOTIFICATIONS)
                 put("action_left_swipe_in", GestureConfig.ACTION_BACK)
                 put("action_right_long_press", GestureConfig.ACTION_SCREENSHOT)
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_ONE_HAND_TAP,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS),
+                    GestureConfig.ACTION_LOCK_SCREEN,
+                )
             }
         val original =
             base.copy(
@@ -209,9 +227,13 @@ class SettingsStateTest {
                 pointerDwellMs = 680,
                 pauseInLandscape = true,
                 pauseOnKeyboard = true,
-                swipeGesturesEnabled = true,
-                doubleTapEnabled = true,
+                leftSwipeGesturesEnabled = true,
+                rightSwipeGesturesEnabled = false,
+                leftDoubleTapEnabled = false,
+                rightDoubleTapEnabled = true,
                 verboseLogging = true,
+                bottomEdgeEnabled = true,
+                excludeFromRecents = true,
                 blockedPackages = setOf("com.game.alpha", "com.video.beta"),
                 independentEdgeRegions = true,
                 leftTriggerStartPercent = 15,
@@ -228,9 +250,25 @@ class SettingsStateTest {
         assertEquals(680, restored.pointerDwellMs)
         assertEquals(true, restored.pauseInLandscape)
         assertEquals(true, restored.pauseOnKeyboard)
+        assertEquals(true, restored.leftSwipeGesturesEnabled)
+        assertEquals(false, restored.rightSwipeGesturesEnabled)
+        assertEquals(false, restored.leftDoubleTapEnabled)
+        assertEquals(true, restored.rightDoubleTapEnabled)
         assertEquals(true, restored.swipeGesturesEnabled)
         assertEquals(true, restored.doubleTapEnabled)
+        assertEquals(false, restored.withEdgeSwipeEnabled("left", false).leftSwipeGesturesEnabled)
+        assertEquals(true, restored.withEdgeDoubleTapEnabled("left", true).leftDoubleTapEnabled)
         assertEquals(true, restored.verboseLogging)
+        assertEquals(true, restored.bottomEdgeEnabled)
+        assertEquals(true, restored.excludeFromRecents)
+        assertEquals(
+            GestureConfig.ACTION_ONE_HAND_TAP,
+            restored.actionByKey[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP)],
+        )
+        assertEquals(
+            GestureConfig.ACTION_LOCK_SCREEN,
+            restored.actionByKey[GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS)],
+        )
         assertEquals(setOf("com.game.alpha", "com.video.beta"), restored.blockedPackages)
         assertEquals(true, restored.independentEdgeRegions)
         assertEquals(15, restored.leftTriggerStartPercent)
@@ -353,5 +391,122 @@ class SettingsStateTest {
             )
         assertEquals(true, legacyActive.swipeGesturesEnabled)
         assertEquals(true, legacyActive.doubleTapEnabled)
+    }
+
+    @Test
+    fun `withZoneActionsEnabled fills missing zones without overwriting customized zones`() {
+        val baseKey = GestureConfig.actionKey(GestureConfig.EDGE_RIGHT, GestureConfig.GESTURE_SWIPE_UP)
+        val topKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_RIGHT, "top", GestureConfig.GESTURE_SWIPE_UP)
+        val midKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_RIGHT, "mid", GestureConfig.GESTURE_SWIPE_UP)
+        val customActions =
+            SettingsState.default().actionByKey.toMutableMap().apply {
+                put(baseKey, GestureConfig.ACTION_RECENTS)
+                put(topKey, GestureConfig.ACTION_SCREENSHOT)
+                remove(midKey)
+            }
+        val state = SettingsState.default().copy(zoneActionsEnabled = false, actionByKey = customActions)
+
+        val enabled = state.withZoneActionsEnabled(true)
+        assertEquals(true, enabled.zoneActionsEnabled)
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, enabled.actionByKey[topKey])
+        assertEquals(GestureConfig.ACTION_RECENTS, enabled.actionByKey[midKey])
+
+        val disabled = enabled.withZoneActionsEnabled(false)
+        assertEquals(false, disabled.zoneActionsEnabled)
+        assertEquals(enabled.actionByKey, disabled.actionByKey)
+    }
+
+    @Test
+    fun `withBottomEdgeEnabled populates missing bottom defaults and toggles flag`() {
+        val leftSwipeKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP)
+        val midSwipeKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "mid", GestureConfig.GESTURE_SWIPE_UP)
+        val rightLongKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS)
+        val stripped =
+            SettingsState.default().actionByKey.toMutableMap().apply {
+                remove(leftSwipeKey)
+                remove(midSwipeKey)
+                put(rightLongKey, GestureConfig.ACTION_LOCK_SCREEN)
+            }
+        val state = SettingsState.default().copy(bottomEdgeEnabled = false, actionByKey = stripped)
+
+        val enabled = state.withBottomEdgeEnabled(true)
+        assertEquals(true, enabled.bottomEdgeEnabled)
+        assertEquals(GestureConfig.ACTION_ONE_HAND_TAP, enabled.actionByKey[leftSwipeKey])
+        assertEquals(GestureConfig.ACTION_NONE, enabled.actionByKey[midSwipeKey])
+        assertEquals(GestureConfig.ACTION_LOCK_SCREEN, enabled.actionByKey[rightLongKey])
+
+        val disabled = enabled.withBottomEdgeEnabled(false)
+        assertEquals(false, disabled.bottomEdgeEnabled)
+        assertEquals(0, disabled.activeBottomZoneCount())
+    }
+
+    @Test
+    fun `hasActiveActionForZone and activeBottomZoneCount respect all switches`() {
+        val base = SettingsState.default()
+        val actions =
+            base.actionByKey.toMutableMap().apply {
+                put(
+                    GestureConfig.actionKey(GestureConfig.EDGE_LEFT, GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_ONE_HAND_TAP,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_LEFT, "top", GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_ONE_HAND_TAP,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_LEFT, "mid", GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_NONE,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_LEFT, "bottom", GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_NONE,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_RIGHT, "mid", GestureConfig.GESTURE_DOUBLE_CLICK),
+                    GestureConfig.ACTION_HOME,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_RIGHT, "bottom", GestureConfig.GESTURE_LONG_PRESS),
+                    GestureConfig.ACTION_SCREENSHOT,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "left", GestureConfig.GESTURE_SWIPE_UP),
+                    GestureConfig.ACTION_ONE_HAND_TAP,
+                )
+                put(
+                    GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, "right", GestureConfig.GESTURE_LONG_PRESS),
+                    GestureConfig.ACTION_LOCK_SCREEN,
+                )
+            }
+
+        val disabled =
+            base.copy(
+                actionByKey = actions,
+                zoneActionsEnabled = true,
+                leftSwipeGesturesEnabled = false,
+                rightSwipeGesturesEnabled = false,
+                leftDoubleTapEnabled = false,
+                rightDoubleTapEnabled = false,
+                bottomEdgeEnabled = false,
+            )
+        assertEquals(false, disabled.hasActiveActionForZone(GestureConfig.EDGE_LEFT, "top"))
+        assertEquals(false, disabled.hasActiveActionForZone(GestureConfig.EDGE_RIGHT, "mid"))
+        assertEquals(true, disabled.hasActiveActionForZone(GestureConfig.EDGE_RIGHT, "bottom"))
+        assertEquals(false, disabled.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, "left"))
+        assertEquals(0, disabled.activeBottomZoneCount())
+
+        val enabled =
+            disabled.copy(
+                leftSwipeGesturesEnabled = true,
+                rightDoubleTapEnabled = true,
+                bottomEdgeEnabled = true,
+            )
+        assertEquals(true, enabled.hasActiveActionForZone(GestureConfig.EDGE_LEFT, "top"))
+        assertEquals(false, enabled.hasActiveActionForZone(GestureConfig.EDGE_LEFT, "mid"))
+        assertEquals(true, enabled.hasActiveActionForZone(GestureConfig.EDGE_RIGHT, "mid"))
+        assertEquals(true, enabled.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, "left"))
+        assertEquals(false, enabled.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, "mid"))
+        assertEquals(true, enabled.hasActiveActionForZone(GestureConfig.EDGE_BOTTOM, "right"))
+        assertEquals(2, enabled.activeBottomZoneCount())
     }
 }

@@ -43,6 +43,14 @@ object SavedConfigBroadcaster {
                         }
                     }
                 }
+                GestureConfig.bottomZones.forEach { zone ->
+                    GestureConfig.bottomGestures.forEach { gesture ->
+                        val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        val defaultAction = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        val savedZone = if (prefs.contains(zoneKey)) prefs.getString(zoneKey, null) else null
+                        put(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: defaultAction))
+                    }
+                }
             }
 
         val intent =
@@ -112,12 +120,17 @@ object SavedConfigBroadcaster {
                 actionByKey,
             )
 
+        val leftSwipe = GestureConfig.resolveEdgeSwipeEnabled(prefs, "left")
+        val rightSwipe = GestureConfig.resolveEdgeSwipeEnabled(prefs, "right")
+        val leftDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(prefs, "left")
+        val rightDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(prefs, "right")
+
         return GestureConfig.putExtendedConfigExtras(
             intent = intent,
             pointerDwellMode =
                 prefs.getString(GestureConfig.KEY_POINTER_DWELL_MODE, GestureConfig.DEFAULT_POINTER_DWELL_MODE)
                     ?: GestureConfig.DEFAULT_POINTER_DWELL_MODE,
-            pointerDwellMs = prefs.getInt(GestureConfig.KEY_POINTER_DWELL_MS, GestureConfig.DEFAULT_POINTER_DWELL_MS),
+            pointerDwellMs = GestureConfig.resolvePointerDwellMs(prefs),
             pauseInLandscape =
                 prefs.getBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE),
             blockedPackages = SceneGuard.parseBlockedPackages(prefs.getString(GestureConfig.KEY_BLOCKED_PACKAGES, "")),
@@ -156,10 +169,20 @@ object SavedConfigBroadcaster {
                 ).coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS),
             pauseOnKeyboard =
                 prefs.getBoolean(GestureConfig.KEY_PAUSE_ON_KEYBOARD, GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD),
-            swipeGesturesEnabled = GestureConfig.resolveSwipeGesturesEnabled(prefs),
-            doubleTapEnabled = GestureConfig.resolveDoubleTapEnabled(prefs),
+            swipeGesturesEnabled = leftSwipe || rightSwipe,
+            doubleTapEnabled = leftDoubleTap || rightDoubleTap,
             configUpdatedAt = prefs.getLong(GestureConfig.KEY_CONFIG_UPDATED_AT, 0L),
             verboseLogging = prefs.getBoolean(GestureConfig.KEY_VERBOSE_LOGGING, GestureConfig.DEFAULT_VERBOSE_LOGGING),
+            liveRecentsSwipe = prefs.getBoolean(GestureConfig.KEY_LIVE_RECENTS_SWIPE, GestureConfig.DEFAULT_LIVE_RECENTS_SWIPE),
+            leftSwipeGesturesEnabled = leftSwipe,
+            rightSwipeGesturesEnabled = rightSwipe,
+            leftDoubleTapEnabled = leftDoubleTap,
+            rightDoubleTapEnabled = rightDoubleTap,
+            bottomEdgeEnabled =
+                prefs.getBoolean(
+                    GestureConfig.KEY_BOTTOM_EDGE_ENABLED,
+                    GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED,
+                ),
         )
     }
 
@@ -209,6 +232,11 @@ object SavedConfigBroadcaster {
                 GestureConfig.KEY_RIGHT_TRIGGER_END_PERCENT,
                 GestureConfig.DEFAULT_TRIGGER_REGION_END_PERCENT,
             ).coerceIn(0, 100)
+
+        val leftSwipe = GestureConfig.resolveEdgeSwipeEnabled(source, "left")
+        val rightSwipe = GestureConfig.resolveEdgeSwipeEnabled(source, "right")
+        val leftDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(source, "left")
+        val rightDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(source, "right")
 
         editor
             .putLong(GestureConfig.KEY_CONFIG_UPDATED_AT, updatedAt)
@@ -373,8 +401,7 @@ object SavedConfigBroadcaster {
             )
             .putInt(
                 GestureConfig.KEY_POINTER_DWELL_MS,
-                source.getInt(GestureConfig.KEY_POINTER_DWELL_MS, GestureConfig.DEFAULT_POINTER_DWELL_MS)
-                    .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS),
+                GestureConfig.resolvePointerDwellMs(source),
             )
             .putBoolean(
                 GestureConfig.KEY_PAUSE_IN_LANDSCAPE,
@@ -386,15 +413,31 @@ object SavedConfigBroadcaster {
             )
             .putBoolean(
                 GestureConfig.KEY_SWIPE_GESTURES_ENABLED,
-                GestureConfig.resolveSwipeGesturesEnabled(source),
+                leftSwipe || rightSwipe,
             )
             .putBoolean(
                 GestureConfig.KEY_DOUBLE_TAP_ENABLED,
-                GestureConfig.resolveDoubleTapEnabled(source),
+                leftDoubleTap || rightDoubleTap,
             )
+            .putBoolean(GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED, leftSwipe)
+            .putBoolean(GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED, rightSwipe)
+            .putBoolean(GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED, leftDoubleTap)
+            .putBoolean(GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED, rightDoubleTap)
             .putBoolean(
                 GestureConfig.KEY_VERBOSE_LOGGING,
                 source.getBoolean(GestureConfig.KEY_VERBOSE_LOGGING, GestureConfig.DEFAULT_VERBOSE_LOGGING),
+            )
+            .putBoolean(
+                GestureConfig.KEY_LIVE_RECENTS_SWIPE,
+                source.getBoolean(GestureConfig.KEY_LIVE_RECENTS_SWIPE, GestureConfig.DEFAULT_LIVE_RECENTS_SWIPE),
+            )
+            .putBoolean(
+                GestureConfig.KEY_BOTTOM_EDGE_ENABLED,
+                source.getBoolean(GestureConfig.KEY_BOTTOM_EDGE_ENABLED, GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED),
+            )
+            .putBoolean(
+                GestureConfig.KEY_EXCLUDE_FROM_RECENTS,
+                source.getBoolean(GestureConfig.KEY_EXCLUDE_FROM_RECENTS, GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS),
             )
             .putString(
                 GestureConfig.KEY_BLOCKED_PACKAGES,
@@ -438,6 +481,14 @@ object SavedConfigBroadcaster {
                     val savedZone = if (source.contains(zoneKey)) source.getString(zoneKey, null) else null
                     editor.putString(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: baseAction))
                 }
+            }
+        }
+        GestureConfig.bottomZones.forEach { zone ->
+            GestureConfig.bottomGestures.forEach { gesture ->
+                val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                val defaultAction = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                val savedZone = if (source.contains(zoneKey)) source.getString(zoneKey, null) else null
+                editor.putString(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: defaultAction))
             }
         }
         return updatedAt

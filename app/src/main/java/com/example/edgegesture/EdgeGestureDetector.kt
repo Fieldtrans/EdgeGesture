@@ -9,6 +9,7 @@ import kotlin.math.abs
 
 class EdgeGestureDetector(
     private val callbacks: Callbacks,
+    private val isLiveSwipeAction: (Context, Edge, String, String) -> Boolean = { _, _, _, _ -> false },
 ) {
     // Cached screen metrics to avoid repeated WindowManager calls
     private var cachedScreenWidth: Float = 0f
@@ -187,8 +188,21 @@ class EdgeGestureDetector(
         }
         val density = density(context)
         val edgeWidth = RuntimeGestureConfig.edgeWidthDp * density
-        val edge = resolveEdge(bounds.first, bounds.second, edgeWidth, event.rawX, event.rawY)
-        if (edge == null || !isInsideTriggerRegion(bounds.first, bounds.second, edge, event.rawX, event.rawY)) {
+        val selection =
+            resolveEdgeCandidate(
+                width = bounds.first,
+                height = bounds.second,
+                edgeWidth = edgeWidth,
+                x = event.rawX,
+                y = event.rawY,
+                bottomEdgeEnabled = RuntimeGestureConfig.bottomEdgeEnabled,
+                isSideInTriggerRegion = { side -> isInsideTriggerRegion(bounds.first, bounds.second, side, event.rawX, event.rawY) },
+                resolveZone = { e -> resolveZone(bounds.first, bounds.second, e, event.rawX, event.rawY) },
+                hasAction = { e, z -> hasAnyGestureActionForZone(e, z) },
+            )
+        val edge = selection?.first
+        val zone = selection?.second
+        if (edge == null || zone == null) {
             session = null
             clearExpiredDoubleTap(event.eventTime)
             return Decision.FORWARD
@@ -207,15 +221,13 @@ class EdgeGestureDetector(
             return Decision.FORWARD
         }
 
-        val zone = resolveZone(bounds.first, bounds.second, edge, event.rawX, event.rawY)
-
         if (!hasAnyGestureActionForZone(edge, zone)) {
             if (shouldLogDiagnosticDrop(event.eventTime)) {
                 AppLogger.w(
                     "Input",
                     "edge touch ignored: no active action edge=$edge zone=$zone " +
-                        "swipe=${RuntimeGestureConfig.swipeGesturesEnabled} " +
-                        "doubleTap=${RuntimeGestureConfig.doubleTapEnabled}",
+                        "swipe=${RuntimeGestureConfig.isSwipeEnabledFor(edge)} " +
+                        "doubleTap=${RuntimeGestureConfig.isDoubleTapEnabledFor(edge)}",
                 )
             }
             callbacks.onCancelLongPress()
@@ -272,6 +284,15 @@ class EdgeGestureDetector(
         val swipeDownEnabled = hasSwipeDownActionForZone(current.edge, current.zone)
         val swipeInEnabled = hasSwipeInActionForZone(current.edge, current.zone)
         val angleDeg = RuntimeGestureConfig.swipeAngleDegrees
+
+        if (isHorizontalFromBottomEdge(current.edge, dx, dy, density)) {
+            current.longPressArmed = false
+            callbacks.onCancelLongPress()
+            current.yielded = true
+            current.yieldedBySwipe = true
+            AppLogger.d("Input", "yield horizontal from bottom edge dx=$dx dy=$dy")
+            return Decision.REPLAY_HELD_THEN_FORWARD
+        }
 
         if (!swipeInEnabled) {
             if (isNativeBackIntent(current.edge, dx, dy, density) ||
@@ -348,7 +369,7 @@ class EdgeGestureDetector(
         pendingDoubleTap = null
         AppLogger.d("Input", "claim gesture=$gesture edge=${current.edge} dx=$dx dy=$dy")
 
-        if (shouldDispatchImmediately(current.edge, current.zone, gesture)) {
+        if (shouldDispatchImmediately(context, current.edge, current.zone, gesture)) {
             current.actionDispatched = true
             callbacks.onGesture(
                 context = context,
@@ -507,7 +528,7 @@ class EdgeGestureDetector(
         edge: Edge,
         zone: String,
     ): Boolean {
-        return GestureConfig.gestures.any { gesture ->
+        return GestureConfig.gesturesForEdge(edge.name.lowercase()).any { gesture ->
             RuntimeGestureConfig.actionFor(edge, zone, gesture) != GestureConfig.ACTION_NONE
         }
     }
@@ -548,11 +569,15 @@ class EdgeGestureDetector(
     }
 
     private fun shouldDispatchImmediately(
+        context: Context,
         edge: Edge,
         zone: String,
         gesture: String,
     ): Boolean {
-        return RuntimeGestureConfig.actionFor(edge, zone, gesture) == GestureConfig.ACTION_ONE_HAND_TAP
+        if (RuntimeGestureConfig.actionFor(edge, zone, gesture) == GestureConfig.ACTION_ONE_HAND_TAP) {
+            return true
+        }
+        return isLiveSwipeAction(context, edge, zone, gesture)
     }
 
     private fun handleDoubleTap(
@@ -745,6 +770,16 @@ class EdgeGestureDetector(
         return abs(dx) >= HORIZONTAL_YIELD_DISTANCE_DP * density && abs(dx) > abs(dy) * 0.75f
     }
 
+    private fun isHorizontalFromBottomEdge(
+        edge: Edge,
+        dx: Float,
+        dy: Float,
+        density: Float,
+    ): Boolean {
+        if (edge != Edge.BOTTOM) return false
+        return abs(dx) >= HORIZONTAL_YIELD_DISTANCE_DP * density && abs(dx) > abs(dy) * 0.75f
+    }
+
     private fun isOutwardHorizontalFromSideEdge(
         edge: Edge,
         dx: Float,
@@ -890,6 +925,64 @@ class EdgeGestureDetector(
             val vertical = abs(dy)
             val ratio = directionalRatio(swipeAngleDegrees).coerceAtLeast(1.05f)
             return horizontal >= thresholdPx && horizontal > vertical * ratio
+        }
+
+        internal fun horizontalZone(
+            x: Float,
+            width: Float,
+        ): String {
+            if (width <= 0f) return "mid"
+            return when {
+                x < width * (1f / 3f) -> "left"
+                x < width * (2f / 3f) -> "mid"
+                else -> "right"
+            }
+        }
+
+        internal fun resolveEdgeCandidate(
+            width: Float,
+            height: Float,
+            edgeWidth: Float,
+            x: Float,
+            y: Float,
+            bottomEdgeEnabled: Boolean,
+            isSideInTriggerRegion: (Edge) -> Boolean,
+            resolveZone: (Edge) -> String,
+            hasAction: (Edge, String) -> Boolean,
+        ): Pair<Edge, String>? {
+            val sideEdge =
+                when {
+                    x <= edgeWidth -> Edge.LEFT
+                    x >= width - edgeWidth -> Edge.RIGHT
+                    else -> null
+                }
+            val sideInRegion = sideEdge != null && isSideInTriggerRegion(sideEdge)
+            val sideZone = if (sideInRegion) resolveZone(sideEdge!!) else null
+            val sideValid = sideEdge != null && sideZone != null && hasAction(sideEdge, sideZone)
+
+            val bottomInEdge = bottomEdgeEnabled && y >= height - edgeWidth
+            val bottomZone = if (bottomInEdge) resolveZone(Edge.BOTTOM) else null
+            val bottomValid = bottomInEdge && bottomZone != null && hasAction(Edge.BOTTOM, bottomZone)
+
+            if (sideValid && bottomValid) {
+                val bottomDist = (height - y).coerceAtLeast(0f)
+                val sideDist =
+                    if (sideEdge == Edge.LEFT) {
+                        x.coerceAtLeast(0f)
+                    } else {
+                        (width - x).coerceAtLeast(0f)
+                    }
+                return if (bottomDist <= sideDist) {
+                    Edge.BOTTOM to bottomZone!!
+                } else {
+                    sideEdge!! to sideZone!!
+                }
+            }
+            if (bottomValid) return Edge.BOTTOM to bottomZone!!
+            if (sideValid) return sideEdge!! to sideZone!!
+            if (bottomInEdge && bottomZone != null) return Edge.BOTTOM to bottomZone
+            if (sideInRegion && sideZone != null) return sideEdge!! to sideZone
+            return null
         }
 
         internal fun verticalZoneForRange(

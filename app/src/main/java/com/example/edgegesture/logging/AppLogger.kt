@@ -149,20 +149,31 @@ object AppLogger {
     }
 
     fun hasAnyActiveAction(settings: SettingsState): Boolean {
-        return GestureConfig.edges.any { edge ->
-            val hasSwipe =
-                settings.swipeGesturesEnabled &&
-                    listOf(
-                        GestureConfig.GESTURE_SWIPE_UP,
-                        GestureConfig.GESTURE_SWIPE_DOWN,
-                        GestureConfig.GESTURE_SWIPE_IN,
-                    ).any { gesture -> hasActiveAction(settings, edge, gesture) }
-            val hasDoubleTap =
-                settings.doubleTapEnabled &&
-                    hasActiveAction(settings, edge, GestureConfig.GESTURE_DOUBLE_CLICK)
-            val hasLongPress = hasActiveAction(settings, edge, GestureConfig.GESTURE_LONG_PRESS)
-            hasSwipe || hasDoubleTap || hasLongPress
-        }
+        val sideActive =
+            GestureConfig.edges.any { edge ->
+                val hasSwipe =
+                    settings.isSwipeEnabledForEdge(edge) &&
+                        listOf(
+                            GestureConfig.GESTURE_SWIPE_UP,
+                            GestureConfig.GESTURE_SWIPE_DOWN,
+                            GestureConfig.GESTURE_SWIPE_IN,
+                        ).any { gesture -> hasActiveAction(settings, edge, gesture) }
+                val hasDoubleTap =
+                    settings.isDoubleTapEnabledForEdge(edge) &&
+                        hasActiveAction(settings, edge, GestureConfig.GESTURE_DOUBLE_CLICK)
+                val hasLongPress = hasActiveAction(settings, edge, GestureConfig.GESTURE_LONG_PRESS)
+                hasSwipe || hasDoubleTap || hasLongPress
+            }
+        val bottomActive =
+            settings.bottomEdgeEnabled &&
+                GestureConfig.bottomZones.any { zone ->
+                    GestureConfig.bottomGestures.any { gesture ->
+                        val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                    }
+                }
+        return sideActive || bottomActive
     }
 
     private fun hasActiveAction(
@@ -202,7 +213,7 @@ object AppLogger {
                 ),
             )
         } else {
-            if (!settings.swipeGesturesEnabled && !settings.doubleTapEnabled) {
+            if (!settings.swipeGesturesEnabled && !settings.doubleTapEnabled && !settings.bottomEdgeEnabled) {
                 warnings.add(
                     t(
                         "「边缘滑动」与「边缘双击」开关均为关闭，目前仅长按动作可触发。",
@@ -254,13 +265,16 @@ object AppLogger {
             appendLine()
             appendLine("--- Config Summary ---")
             appendLine(
-                "enabled=${settings.enabled} swipe=${settings.swipeGesturesEnabled} " +
-                    "doubleTap=${settings.doubleTapEnabled} zones=${settings.zoneActionsEnabled} " +
+                "enabled=${settings.enabled} " +
+                    "swipe=L:${settings.leftSwipeGesturesEnabled}/R:${settings.rightSwipeGesturesEnabled} " +
+                    "doubleTap=L:${settings.leftDoubleTapEnabled}/R:${settings.rightDoubleTapEnabled} " +
+                    "zones=${settings.zoneActionsEnabled} " +
                     "edgeWidth=${settings.edgeWidthDp}dp angle=${settings.swipeAngleDegrees}° " +
                     "distance=${settings.swipeDistanceDp}dp style=${settings.pointerControlStyle}",
             )
             appendLine(
                 "pauseLandscape=${settings.pauseInLandscape} pauseKeyboard=${settings.pauseOnKeyboard} " +
+                    "bottomEdge=${settings.bottomEdgeEnabled} excludeRecents=${settings.excludeFromRecents} " +
                     "blockedApps=${settings.blockedPackages.size} verboseLogging=${settings.verboseLogging}",
             )
             GestureConfig.edges.forEach { edge ->
@@ -270,6 +284,19 @@ object AppLogger {
                         "$gesture=$base"
                     }
                 appendLine("$edge: $summary")
+            }
+            if (settings.bottomEdgeEnabled) {
+                val bottomSummary =
+                    GestureConfig.bottomZones.joinToString(" | ") { zone ->
+                        val acts =
+                            GestureConfig.bottomGestures.joinToString(",") { gesture ->
+                                val key = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                                val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                                "$gesture=${settings.actionByKey[key] ?: fallback}"
+                            }
+                        "$zone:[$acts]"
+                    }
+                appendLine("bottom: $bottomSummary")
             }
             if (warnings.isNotEmpty()) {
                 appendLine()

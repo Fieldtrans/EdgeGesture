@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoubleArrow
 import androidx.compose.material.icons.rounded.SwipeVertical
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -79,9 +80,15 @@ internal fun copyZonePresets(
     targetZones: Collection<String>,
 ): Map<String, String> {
     val next = actionByKey.toMutableMap()
-    GestureConfig.gestures.forEach { gesture ->
+    GestureConfig.gesturesForEdge(edge).forEach { gesture ->
         val baseAction = actionByKey[GestureConfig.actionKey(edge, gesture)] ?: GestureConfig.defaultAction(edge, gesture)
-        val sourceValue = actionByKey[GestureConfig.zoneActionKey(edge, sourceZone, gesture)] ?: baseAction
+        val sourceValue =
+            actionByKey[GestureConfig.zoneActionKey(edge, sourceZone, gesture)]
+                ?: if (edge == GestureConfig.EDGE_BOTTOM) {
+                    GestureConfig.defaultZoneAction(edge, sourceZone, gesture)
+                } else {
+                    baseAction
+                }
         targetZones.forEach { targetZone ->
             if (targetZone != sourceZone) {
                 next[GestureConfig.zoneActionKey(edge, targetZone, gesture)] = sourceValue
@@ -116,18 +123,31 @@ internal fun findDifferentZones(
     edge: String,
     referenceZone: String,
 ): Set<String> {
-    return GestureConfig.zones
+    val edgeZones = GestureConfig.zonesForEdge(edge)
+    val edgeGestures = GestureConfig.gesturesForEdge(edge)
+    return edgeZones
         .asSequence()
         .filter { candidate -> candidate != referenceZone }
         .filter { candidate ->
-            GestureConfig.gestures.any { gesture ->
+            edgeGestures.any { gesture ->
                 val baseAction =
                     actionByKey[GestureConfig.actionKey(edge, gesture)]
                         ?: GestureConfig.defaultAction(edge, gesture)
-                val refAction =
-                    actionByKey[GestureConfig.zoneActionKey(edge, referenceZone, gesture)] ?: baseAction
+                val refFallback =
+                    if (edge == GestureConfig.EDGE_BOTTOM) {
+                        GestureConfig.defaultZoneAction(edge, referenceZone, gesture)
+                    } else {
+                        baseAction
+                    }
+                val candidateFallback =
+                    if (edge == GestureConfig.EDGE_BOTTOM) {
+                        GestureConfig.defaultZoneAction(edge, candidate, gesture)
+                    } else {
+                        baseAction
+                    }
+                val refAction = actionByKey[GestureConfig.zoneActionKey(edge, referenceZone, gesture)] ?: refFallback
                 val candidateAction =
-                    actionByKey[GestureConfig.zoneActionKey(edge, candidate, gesture)] ?: baseAction
+                    actionByKey[GestureConfig.zoneActionKey(edge, candidate, gesture)] ?: candidateFallback
                 refAction != candidateAction
             }
         }
@@ -143,6 +163,7 @@ private data class ZoneUndoState(
 fun ActionPage(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
+    onPreviewFocusChange: (TriggerPreviewFocus) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
@@ -150,8 +171,9 @@ fun ActionPage(
         remember(context) {
             runCatching { AutomationStore.tasks(AutomationStore.read(context)) }.getOrDefault(emptyList())
         }
-    var selectedEdge by remember { mutableStateOf("right") }
-    var selectedZone by remember { mutableStateOf("mid") }
+    var selectedEdge by remember { mutableStateOf(GestureConfig.EDGE_RIGHT) }
+    var selectedSideZone by remember { mutableStateOf("mid") }
+    var selectedBottomZone by remember { mutableStateOf("left") }
     var holdingZone by remember { mutableStateOf<String?>(null) }
     var syncMenuExpanded by remember { mutableStateOf(false) }
     var syncPulseId by remember { mutableIntStateOf(0) }
@@ -159,6 +181,21 @@ fun ActionPage(
     var undoState by remember { mutableStateOf<ZoneUndoState?>(null) }
     var hintPulseActive by remember { mutableStateOf(false) }
     var hasPulsedZoneHint by remember { mutableStateOf(false) }
+    val isBottomEdge = selectedEdge == GestureConfig.EDGE_BOTTOM
+    val selectedZone = if (isBottomEdge) selectedBottomZone else selectedSideZone
+    val edgeZones = GestureConfig.zonesForEdge(selectedEdge)
+    val updateSelectedZone: (String) -> Unit = { zone ->
+        if (isBottomEdge) selectedBottomZone = zone else selectedSideZone = zone
+    }
+
+    LaunchedEffect(selectedEdge, selectedZone, settings.zoneActionsEnabled, settings.bottomEdgeEnabled) {
+        onPreviewFocusChange(
+            TriggerPreviewFocus(
+                edge = selectedEdge,
+                zone = if (isBottomEdge || settings.zoneActionsEnabled) selectedZone else null,
+            ),
+        )
+    }
 
     LaunchedEffect(undoState) {
         if (undoState != null) {
@@ -186,8 +223,20 @@ fun ActionPage(
     }
 
     val diffZones =
-        remember(settings.actionByKey, selectedEdge, selectedZone, settings.zoneActionsEnabled) {
-            if (settings.zoneActionsEnabled) {
+        remember(
+            settings.actionByKey,
+            selectedEdge,
+            selectedZone,
+            settings.zoneActionsEnabled,
+            settings.bottomEdgeEnabled,
+        ) {
+            if (isBottomEdge) {
+                if (settings.bottomEdgeEnabled) {
+                    findDifferentZones(settings.actionByKey, selectedEdge, selectedZone)
+                } else {
+                    emptySet()
+                }
+            } else if (settings.zoneActionsEnabled) {
                 findDifferentZones(settings.actionByKey, selectedEdge, selectedZone)
             } else {
                 emptySet()
@@ -195,7 +244,7 @@ fun ActionPage(
         }
 
     fun keyFor(gesture: String): String {
-        return if (settings.zoneActionsEnabled) {
+        return if (isBottomEdge || settings.zoneActionsEnabled) {
             GestureConfig.zoneActionKey(selectedEdge, selectedZone, gesture)
         } else {
             GestureConfig.actionKey(selectedEdge, gesture)
@@ -203,6 +252,10 @@ fun ActionPage(
     }
 
     fun selectedActionFor(gesture: String): String {
+        if (isBottomEdge) {
+            val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, selectedZone, gesture)
+            return settings.actionByKey[keyFor(gesture)] ?: fallback
+        }
         val baseKey = GestureConfig.actionKey(selectedEdge, gesture)
         val fallback = settings.actionByKey[baseKey] ?: GestureConfig.defaultAction(selectedEdge, gesture)
         return settings.actionByKey[keyFor(gesture)] ?: fallback
@@ -210,11 +263,26 @@ fun ActionPage(
 
     fun gestureSubtitle(gesture: String): String? {
         return when (gesture) {
+            GestureConfig.GESTURE_SWIPE_UP ->
+                if (isBottomEdge) {
+                    t(
+                        "从底部向上滑动（推荐在「下左」配置单手指针）",
+                        "Swipe up from the bottom edge (pointer works well on Bottom Left)",
+                    )
+                } else {
+                    null
+                }
             GestureConfig.GESTURE_SWIPE_IN ->
                 if (selectedEdge == "left") {
-                    t("向右内划（开启后接管左侧返回）", "Swipe right inward (replaces left back)")
+                    t(
+                        "向右内划（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
+                        "Swipe right inward (full takeover in LSPosed; A11y capped at 200dp by Android, prefer up/down)",
+                    )
                 } else {
-                    t("向左内划（开启后接管右侧返回）", "Swipe left inward (replaces right back)")
+                    t(
+                        "向左内划（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
+                        "Swipe left inward (full takeover in LSPosed; A11y capped at 200dp by Android, prefer up/down)",
+                    )
                 }
             GestureConfig.GESTURE_LONG_PRESS ->
                 t("按住边缘 ${settings.longPressTimeoutMs}ms 触发", "Hold edge for ${settings.longPressTimeoutMs}ms")
@@ -228,58 +296,75 @@ fun ActionPage(
     ) {
         SettingsSection(t("边缘与分段", "Edge & Zones"), Icons.Rounded.AccountTree) {
             SlidingSegmentedControl(
-                options = GestureConfig.edges.map { edge -> SegmentedOption(edge, edgeLabel(edge)) },
+                options = GestureConfig.allEdges.map { edge -> SegmentedOption(edge, edgeLabel(edge)) },
                 selectedValue = selectedEdge,
-                onSelect = { selectedEdge = it },
+                onSelect = {
+                    selectedEdge = it
+                    holdingZone = null
+                    undoState = null
+                    lastSyncedZones = emptySet()
+                },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
             SettingsDivider()
-            SettingSwitch(
-                title = t("按上/中/下三段独立动作", "Split Edge into Top / Mid / Bottom"),
-                description =
-                    t(
-                        "开启后，将当前有效触发范围等分为上、中、下三段并可分别设置动作。",
-                        "Splits the active trigger range into three equal zones with independent actions.",
-                    ),
-                checked = settings.zoneActionsEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled) {
-                        val nextActions = settings.actionByKey.toMutableMap()
-                        GestureConfig.edges.forEach { edge ->
-                            GestureConfig.gestures.forEach { gesture ->
-                                val baseKey = GestureConfig.actionKey(edge, gesture)
-                                val baseAction = nextActions[baseKey] ?: GestureConfig.defaultAction(edge, gesture)
-                                GestureConfig.zones.forEach { zone ->
-                                    val zoneKey = GestureConfig.zoneActionKey(edge, zone, gesture)
-                                    if (nextActions[zoneKey].isNullOrBlank()) {
-                                        nextActions[zoneKey] = baseAction
-                                    }
-                                }
+            if (isBottomEdge) {
+                SettingSwitch(
+                    title = t("启用底部边缘三段", "Enable Bottom Edge (3 Zones)"),
+                    description =
+                        t(
+                            "默认关闭。分为下左 / 下中 / 下右三段，默认仅「下左上划」呼出单手指针。" +
+                                "全面屏底部受导航栏影响，LSPosed 模式体验最佳；无障碍模式仅覆盖已配置动作的分段。",
+                            "Off by default. Splits into Bottom Left / Center / Right with Bottom Left Swipe Up mapped " +
+                                "to the one-hand pointer. LSPosed is recommended; Accessibility overlays only mapped zones.",
+                        ),
+                    checked = settings.bottomEdgeEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            if (!hasPulsedZoneHint) {
+                                hasPulsedZoneHint = true
+                                hintPulseActive = true
                             }
+                        } else {
+                            holdingZone = null
+                            undoState = null
                         }
-                        if (!hasPulsedZoneHint) {
-                            hasPulsedZoneHint = true
-                            hintPulseActive = true
+                        onSettingsChange(settings.withBottomEdgeEnabled(enabled))
+                    },
+                )
+            } else {
+                SettingSwitch(
+                    title = t("按上/中/下三段独立动作", "Split Edge into Top / Mid / Bottom"),
+                    description =
+                        t(
+                            "开启后，将当前有效触发范围等分为上、中、下三段并可分别设置动作。",
+                            "Splits the active trigger range into three equal zones with independent actions.",
+                        ),
+                    checked = settings.zoneActionsEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            if (!hasPulsedZoneHint) {
+                                hasPulsedZoneHint = true
+                                hintPulseActive = true
+                            }
+                        } else {
+                            holdingZone = null
+                            undoState = null
                         }
-                        onSettingsChange(settings.copy(zoneActionsEnabled = true, actionByKey = nextActions))
-                    } else {
-                        holdingZone = null
-                        undoState = null
-                        onSettingsChange(settings.copy(zoneActionsEnabled = false))
-                    }
-                },
-            )
+                        onSettingsChange(settings.withZoneActionsEnabled(enabled))
+                    },
+                )
+            }
             AnimatedVisibility(
-                visible = settings.zoneActionsEnabled,
+                visible = if (isBottomEdge) settings.bottomEdgeEnabled else settings.zoneActionsEnabled,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsDivider()
                     SlidingSegmentedControl(
-                        options = GestureConfig.zones.map { zone -> SegmentedOption(zone, zoneLabel(zone)) },
+                        options = edgeZones.map { zone -> SegmentedOption(zone, zoneLabel(selectedEdge, zone)) },
                         selectedValue = selectedZone,
-                        onSelect = { selectedZone = it },
+                        onSelect = updateSelectedZone,
                         diffValues = diffZones,
                         syncedValues = lastSyncedZones,
                         syncPulseId = syncPulseId,
@@ -292,17 +377,17 @@ fun ActionPage(
                                 }
                         },
                         onHoldConfirm = { sourceZone ->
-                            val targets = GestureConfig.zones.filter { it != sourceZone }
+                            val targets = edgeZones.filter { it != sourceZone }
                             val nextActions = copyZonePresets(settings.actionByKey, selectedEdge, sourceZone, targets)
-                            val targetLabels = targets.joinToString(t("、", ", ")) { zoneLabel(it) }
-                            selectedZone = sourceZone
+                            val targetLabels = targets.joinToString(t("、", ", ")) { zoneLabel(selectedEdge, it) }
+                            updateSelectedZone(sourceZone)
                             applySync(
                                 nextActions = nextActions,
                                 targetZones = targets.toSet(),
                                 message =
                                     t(
-                                        "已将「${zoneLabel(sourceZone)}」同步到$targetLabels",
-                                        "Synced ${zoneLabel(sourceZone)} to $targetLabels",
+                                        "已将「${zoneLabel(selectedEdge, sourceZone)}」同步到$targetLabels",
+                                        "Synced ${zoneLabel(selectedEdge, sourceZone)} to $targetLabels",
                                     ),
                             )
                         },
@@ -329,35 +414,37 @@ fun ActionPage(
                             onSettingsChange(settings.copy(actionByKey = snapshot.previousActions))
                         },
                         onSelectSyncOption = { option ->
-                            val others = GestureConfig.zones.filter { it != selectedZone }
+                            val others = edgeZones.filter { it != selectedZone }
                             val otherEdge = if (selectedEdge == "left") "right" else "left"
                             when (option) {
                                 "all" -> {
                                     val nextActions =
                                         copyZonePresets(settings.actionByKey, selectedEdge, selectedZone, others)
-                                    val targetLabels = others.joinToString(t("、", ", ")) { zoneLabel(it) }
+                                    val targetLabels = others.joinToString(t("、", ", ")) { zoneLabel(selectedEdge, it) }
                                     applySync(
                                         nextActions = nextActions,
                                         targetZones = others.toSet(),
                                         message =
                                             t(
-                                                "已将「${zoneLabel(selectedZone)}」同步到$targetLabels",
-                                                "Synced ${zoneLabel(selectedZone)} to $targetLabels",
+                                                "已将「${zoneLabel(selectedEdge, selectedZone)}」同步到$targetLabels",
+                                                "Synced ${zoneLabel(selectedEdge, selectedZone)} to $targetLabels",
                                             ),
                                     )
                                 }
                                 "edge" -> {
-                                    val nextActions =
-                                        copyEdgeZones(settings.actionByKey, selectedEdge, otherEdge)
-                                    applySync(
-                                        nextActions = nextActions,
-                                        targetZones = GestureConfig.zones.toSet(),
-                                        message =
-                                            t(
-                                                "已将${edgeLabel(selectedEdge)}三段同步到${edgeLabel(otherEdge)}",
-                                                "Synced ${edgeLabel(selectedEdge)} zones to ${edgeLabel(otherEdge)}",
-                                            ),
-                                    )
+                                    if (!isBottomEdge) {
+                                        val nextActions =
+                                            copyEdgeZones(settings.actionByKey, selectedEdge, otherEdge)
+                                        applySync(
+                                            nextActions = nextActions,
+                                            targetZones = GestureConfig.zones.toSet(),
+                                            message =
+                                                t(
+                                                    "已将${edgeLabel(selectedEdge)}三段同步到${edgeLabel(otherEdge)}",
+                                                    "Synced ${edgeLabel(selectedEdge)} zones to ${edgeLabel(otherEdge)}",
+                                                ),
+                                        )
+                                    }
                                 }
                                 else -> {
                                     if (option in others) {
@@ -373,8 +460,8 @@ fun ActionPage(
                                             targetZones = setOf(option),
                                             message =
                                                 t(
-                                                    "已复制到「${zoneLabel(option)}」",
-                                                    "Copied to ${zoneLabel(option)}",
+                                                    "已复制到「${zoneLabel(selectedEdge, option)}」",
+                                                    "Copied to ${zoneLabel(selectedEdge, option)}",
                                                 ),
                                         )
                                     }
@@ -382,113 +469,245 @@ fun ActionPage(
                             }
                         },
                     )
-                }
-            }
-        }
 
-        val zoneSuffix =
-            if (settings.zoneActionsEnabled) {
-                " · ${zoneLabel(selectedZone)}"
-            } else {
-                ""
-            }
-        SettingsSection(
-            title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘滑动", "${edgeLabel(selectedEdge)}$zoneSuffix · Edge Swipes"),
-            icon = Icons.Rounded.SwipeVertical,
-        ) {
-            SettingSwitch(
-                title = t("启用边缘滑动", "Enable Edge Swipes"),
-                description =
-                    t(
-                        "默认关闭；开启后响应上滑、下滑与内划动作。",
-                        "Off by default; enables swipe up, down, and inward actions.",
-                    ),
-                checked = settings.swipeGesturesEnabled,
-                onCheckedChange = { onSettingsChange(settings.copy(swipeGesturesEnabled = it)) },
-            )
-            AnimatedVisibility(
-                visible = settings.swipeGesturesEnabled,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                val swipeGestures =
-                    listOf(
-                        GestureConfig.GESTURE_SWIPE_UP,
-                        GestureConfig.GESTURE_SWIPE_DOWN,
-                        GestureConfig.GESTURE_SWIPE_IN,
-                    )
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsDivider()
-                    swipeGestures.forEachIndexed { index, gesture ->
-                        val targetKey = keyFor(gesture)
-                        ActionDropdownRow(
-                            title = gestureLabel(gesture),
-                            subtitle = gestureSubtitle(gesture),
-                            gesture = gesture,
-                            selectedAction = selectedActionFor(gesture),
-                            automationTasks = automationTasks,
-                            onActionSelected = { action ->
-                                onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
-                            },
-                        )
-                        if (index < swipeGestures.lastIndex) {
-                            SettingsDivider()
+                    AnimatedVisibility(
+                        visible = isBottomEdge && selectedBottomZone == "mid",
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    modifier =
+                                        Modifier
+                                            .padding(top = 1.dp)
+                                            .size(16.dp),
+                                )
+                                Text(
+                                    text =
+                                        t(
+                                            "「下中」与全面屏系统小白条重叠，建议保持「无动作」以免影响回桌面和最近任务。",
+                                            "Bottom Center overlaps the system gesture bar. Keep it set to No Action " +
+                                                "to avoid interfering with Home and Recents.",
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        SettingsSection(
-            title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘双击", "${edgeLabel(selectedEdge)}$zoneSuffix · Double-Tap"),
-            icon = Icons.Rounded.DoubleArrow,
-        ) {
-            SettingSwitch(
-                title = t("启用边缘双击", "Enable Edge Double-Tap"),
-                description =
-                    t(
-                        "默认关闭以避免边缘单击干扰；开启后连续轻触两次触发。",
-                        "Off by default to keep edge taps instant; enable for double-tap actions.",
-                    ),
-                checked = settings.doubleTapEnabled,
-                onCheckedChange = { onSettingsChange(settings.copy(doubleTapEnabled = it)) },
-            )
+        if (isBottomEdge) {
             AnimatedVisibility(
-                visible = settings.doubleTapEnabled,
+                visible = settings.bottomEdgeEnabled,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                val targetKey = keyFor(GestureConfig.GESTURE_DOUBLE_CLICK)
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsDivider()
-                    ActionDropdownRow(
-                        title = gestureLabel(GestureConfig.GESTURE_DOUBLE_CLICK),
-                        gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
-                        selectedAction = selectedActionFor(GestureConfig.GESTURE_DOUBLE_CLICK),
-                        automationTasks = automationTasks,
-                        onActionSelected = { action ->
-                            onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
-                        },
-                    )
+                val activeZoneLabel = zoneLabel(selectedEdge, selectedBottomZone)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    SettingsSection(
+                        title = t("$activeZoneLabel · 上划", "$activeZoneLabel · Swipe Up"),
+                        icon = Icons.Rounded.SwipeVertical,
+                    ) {
+                        val swipeUpKey = keyFor(GestureConfig.GESTURE_SWIPE_UP)
+                        ActionDropdownRow(
+                            title = gestureLabel(GestureConfig.GESTURE_SWIPE_UP),
+                            subtitle = gestureSubtitle(GestureConfig.GESTURE_SWIPE_UP),
+                            gesture = GestureConfig.GESTURE_SWIPE_UP,
+                            selectedAction = selectedActionFor(GestureConfig.GESTURE_SWIPE_UP),
+                            automationTasks = automationTasks,
+                            onActionSelected = { action ->
+                                onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (swipeUpKey to action)))
+                            },
+                        )
+                        SettingsDivider()
+                        SettingSwitch(
+                            title = t("模拟底部上滑手势动画（LSPosed）", "Live Bottom-Swipe Animation (LSPosed)"),
+                            description =
+                                t(
+                                    "触发「主屏幕」或「最近任务」时实时映射为底部上滑，获得系统原生跟手动画；" +
+                                        "三键导航、横屏或无障碍模式自动回退。",
+                                    "Live-remaps Home or Recents swipes into a bottom swipe-up for native follow-finger " +
+                                        "animations; auto-falls back on 3-button nav, landscape, or Accessibility.",
+                                ),
+                            checked = settings.liveRecentsSwipe,
+                            onCheckedChange = { onSettingsChange(settings.copy(liveRecentsSwipe = it)) },
+                        )
+                    }
+
+                    SettingsSection(
+                        title = t("$activeZoneLabel · 双击", "$activeZoneLabel · Double-Tap"),
+                        icon = Icons.Rounded.DoubleArrow,
+                    ) {
+                        val doubleKey = keyFor(GestureConfig.GESTURE_DOUBLE_CLICK)
+                        ActionDropdownRow(
+                            title = gestureLabel(GestureConfig.GESTURE_DOUBLE_CLICK),
+                            gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
+                            selectedAction = selectedActionFor(GestureConfig.GESTURE_DOUBLE_CLICK),
+                            automationTasks = automationTasks,
+                            onActionSelected = { action ->
+                                onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (doubleKey to action)))
+                            },
+                        )
+                    }
+
+                    SettingsSection(
+                        title = t("$activeZoneLabel · 长按", "$activeZoneLabel · Long-Press"),
+                        icon = Icons.Rounded.TouchApp,
+                    ) {
+                        val longKey = keyFor(GestureConfig.GESTURE_LONG_PRESS)
+                        ActionDropdownRow(
+                            title = gestureLabel(GestureConfig.GESTURE_LONG_PRESS),
+                            subtitle = gestureSubtitle(GestureConfig.GESTURE_LONG_PRESS),
+                            gesture = GestureConfig.GESTURE_LONG_PRESS,
+                            selectedAction = selectedActionFor(GestureConfig.GESTURE_LONG_PRESS),
+                            automationTasks = automationTasks,
+                            onActionSelected = { action ->
+                                onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (longKey to action)))
+                            },
+                        )
+                    }
                 }
             }
-        }
+        } else {
+            val zoneSuffix =
+                if (settings.zoneActionsEnabled) {
+                    " · ${zoneLabel(selectedEdge, selectedZone)}"
+                } else {
+                    ""
+                }
+            SettingsSection(
+                title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘滑动", "${edgeLabel(selectedEdge)}$zoneSuffix · Edge Swipes"),
+                icon = Icons.Rounded.SwipeVertical,
+            ) {
+                val edgeSwipeEnabled = settings.isSwipeEnabledForEdge(selectedEdge)
+                SettingSwitch(
+                    title = t("启用${edgeLabel(selectedEdge)}滑动", "Enable ${edgeLabel(selectedEdge)} Swipes"),
+                    description =
+                        t(
+                            "仅控制${edgeLabel(selectedEdge)}的上滑、下滑与内划，左右独立开关。",
+                            "Controls swipe up, down, and inward for this edge independently.",
+                        ),
+                    checked = edgeSwipeEnabled,
+                    onCheckedChange = { onSettingsChange(settings.withEdgeSwipeEnabled(selectedEdge, it)) },
+                )
+                AnimatedVisibility(
+                    visible = edgeSwipeEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    val swipeGestures =
+                        listOf(
+                            GestureConfig.GESTURE_SWIPE_UP,
+                            GestureConfig.GESTURE_SWIPE_DOWN,
+                            GestureConfig.GESTURE_SWIPE_IN,
+                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+                        swipeGestures.forEachIndexed { index, gesture ->
+                            val targetKey = keyFor(gesture)
+                            ActionDropdownRow(
+                                title = gestureLabel(gesture),
+                                subtitle = gestureSubtitle(gesture),
+                                gesture = gesture,
+                                selectedAction = selectedActionFor(gesture),
+                                automationTasks = automationTasks,
+                                onActionSelected = { action ->
+                                    onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
+                                },
+                            )
+                            if (index < swipeGestures.lastIndex) {
+                                SettingsDivider()
+                            }
+                        }
+                        SettingsDivider()
+                        SettingSwitch(
+                            title = t("模拟底部上滑手势动画（LSPosed）", "Live Bottom-Swipe Animation (LSPosed)"),
+                            description =
+                                t(
+                                    "侧边滑动触发「主屏幕」或「最近任务」时实时映射为底部上滑，获得系统原生回桌面/进后台跟手动画；" +
+                                        "三键导航、横屏或无障碍模式自动回退。",
+                                    "Live-remaps side swipes for Home or Recents into a bottom swipe-up for native follow-finger " +
+                                        "animations; auto-falls back on 3-button nav, landscape, or Accessibility.",
+                                ),
+                            checked = settings.liveRecentsSwipe,
+                            onCheckedChange = { onSettingsChange(settings.copy(liveRecentsSwipe = it)) },
+                        )
+                    }
+                }
+            }
 
-        SettingsSection(
-            title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘长按", "${edgeLabel(selectedEdge)}$zoneSuffix · Long-Press"),
-            icon = Icons.Rounded.TouchApp,
-        ) {
-            val targetKey = keyFor(GestureConfig.GESTURE_LONG_PRESS)
-            ActionDropdownRow(
-                title = gestureLabel(GestureConfig.GESTURE_LONG_PRESS),
-                subtitle = gestureSubtitle(GestureConfig.GESTURE_LONG_PRESS),
-                gesture = GestureConfig.GESTURE_LONG_PRESS,
-                selectedAction = selectedActionFor(GestureConfig.GESTURE_LONG_PRESS),
-                automationTasks = automationTasks,
-                onActionSelected = { action ->
-                    onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
-                },
-            )
+            SettingsSection(
+                title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘双击", "${edgeLabel(selectedEdge)}$zoneSuffix · Double-Tap"),
+                icon = Icons.Rounded.DoubleArrow,
+            ) {
+                val edgeDoubleTapEnabled = settings.isDoubleTapEnabledForEdge(selectedEdge)
+                SettingSwitch(
+                    title = t("启用${edgeLabel(selectedEdge)}双击", "Enable ${edgeLabel(selectedEdge)} Double-Tap"),
+                    description =
+                        t(
+                            "仅控制${edgeLabel(selectedEdge)}的边缘双击，默认关闭以避免单击干扰。",
+                            "Controls double-tap for this edge independently; off by default.",
+                        ),
+                    checked = edgeDoubleTapEnabled,
+                    onCheckedChange = { onSettingsChange(settings.withEdgeDoubleTapEnabled(selectedEdge, it)) },
+                )
+                AnimatedVisibility(
+                    visible = edgeDoubleTapEnabled,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
+                    val targetKey = keyFor(GestureConfig.GESTURE_DOUBLE_CLICK)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsDivider()
+                        ActionDropdownRow(
+                            title = gestureLabel(GestureConfig.GESTURE_DOUBLE_CLICK),
+                            gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
+                            selectedAction = selectedActionFor(GestureConfig.GESTURE_DOUBLE_CLICK),
+                            automationTasks = automationTasks,
+                            onActionSelected = { action ->
+                                onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
+                            },
+                        )
+                    }
+                }
+            }
+
+            SettingsSection(
+                title = t("${edgeLabel(selectedEdge)}$zoneSuffix · 边缘长按", "${edgeLabel(selectedEdge)}$zoneSuffix · Long-Press"),
+                icon = Icons.Rounded.TouchApp,
+            ) {
+                val targetKey = keyFor(GestureConfig.GESTURE_LONG_PRESS)
+                ActionDropdownRow(
+                    title = gestureLabel(GestureConfig.GESTURE_LONG_PRESS),
+                    subtitle = gestureSubtitle(GestureConfig.GESTURE_LONG_PRESS),
+                    gesture = GestureConfig.GESTURE_LONG_PRESS,
+                    selectedAction = selectedActionFor(GestureConfig.GESTURE_LONG_PRESS),
+                    automationTasks = automationTasks,
+                    onActionSelected = { action ->
+                        onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
+                    },
+                )
+            }
         }
 
         ExpandableSettingsSection(
@@ -556,8 +775,9 @@ private fun ZoneSyncHintBar(
         animationSpec = tween(220),
         label = "zoneSyncBarColor",
     )
-    val otherZones = GestureConfig.zones.filter { it != selectedZone }
+    val otherZones = GestureConfig.zonesForEdge(selectedEdge).filter { it != selectedZone }
     val otherEdge = if (selectedEdge == "left") "right" else "left"
+    val isBottomEdge = selectedEdge == GestureConfig.EDGE_BOTTOM
     val modeKey =
         when {
             holdingZone != null -> "holding:$holdingZone"
@@ -590,8 +810,8 @@ private fun ZoneSyncHintBar(
                 when {
                     state.startsWith("holding:") -> {
                         val source = holdingZone ?: selectedZone
-                        val targets = GestureConfig.zones.filter { it != source }
-                        val targetText = targets.joinToString(t("、", ", ")) { zoneLabel(it) }
+                        val targets = GestureConfig.zonesForEdge(selectedEdge).filter { it != source }
+                        val targetText = targets.joinToString(t("、", ", ")) { zoneLabel(selectedEdge, it) }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -605,8 +825,8 @@ private fun ZoneSyncHintBar(
                             Text(
                                 text =
                                     t(
-                                        "继续按住，同步「${zoneLabel(source)}」到$targetText…",
-                                        "Keep holding to sync ${zoneLabel(source)} to $targetText…",
+                                        "继续按住，同步「${zoneLabel(selectedEdge, source)}」到$targetText…",
+                                        "Keep holding to sync ${zoneLabel(selectedEdge, source)} to $targetText…",
                                     ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -712,7 +932,7 @@ private fun ZoneSyncHintBar(
 
                 val menuOptions =
                     buildList {
-                        val otherLabels = otherZones.joinToString(t("、", ", ")) { zoneLabel(it) }
+                        val otherLabels = otherZones.joinToString(t("、", ", ")) { zoneLabel(selectedEdge, it) }
                         add(
                             GlideOption(
                                 value = "all",
@@ -724,21 +944,27 @@ private fun ZoneSyncHintBar(
                             add(
                                 GlideOption(
                                     value = target,
-                                    label = t("仅复制到${zoneLabel(target)}", "Copy to ${zoneLabel(target)}"),
+                                    label =
+                                        t(
+                                            "仅复制到${zoneLabel(selectedEdge, target)}",
+                                            "Copy to ${zoneLabel(selectedEdge, target)}",
+                                        ),
                                 ),
                             )
                         }
-                        add(
-                            GlideOption(
-                                value = "edge",
-                                label =
-                                    t(
-                                        "将${edgeLabel(selectedEdge)}三段同步到${edgeLabel(otherEdge)}",
-                                        "Sync ${edgeLabel(selectedEdge)} to ${edgeLabel(otherEdge)}",
-                                    ),
-                                tag = t("双侧", "Edge"),
-                            ),
-                        )
+                        if (!isBottomEdge) {
+                            add(
+                                GlideOption(
+                                    value = "edge",
+                                    label =
+                                        t(
+                                            "将${edgeLabel(selectedEdge)}三段同步到${edgeLabel(otherEdge)}",
+                                            "Sync ${edgeLabel(selectedEdge)} to ${edgeLabel(otherEdge)}",
+                                        ),
+                                    tag = t("双侧", "Edge"),
+                                ),
+                            )
+                        }
                     }
                 GlideActionMenu(
                     expanded = syncMenuExpanded,

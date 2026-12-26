@@ -1,5 +1,6 @@
 package com.example.edgegesture
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
         val initialState = loadState()
         latestState = initialState
         settingsState = initialState
+        applyExcludeFromRecents(initialState.excludeFromRecents)
         hookStatusState = readHookStatus()
         syncDeviceProtectedConfig(initialState)
         val initialIntent = buildConfigIntent(initialState)
@@ -141,6 +143,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         appLanguageState = AppLanguageManager.sync(this)
         syncExternalConfigState()
+        latestState?.let { applyExcludeFromRecents(it.excludeFromRecents) }
         hookStatusState = readHookStatus()
         val current = latestState
         if (current != null && current.enabled && !hookStatusState.enhancedActive && hookStatusState.lsposedLoaded) {
@@ -209,12 +212,17 @@ class MainActivity : ComponentActivity() {
     private fun loadState(): SettingsState {
         val prefs = SavedConfigBroadcaster.chooseConfigPrefs(this)
 
-        val resolvedSwipeEnabled = GestureConfig.resolveSwipeGesturesEnabled(prefs)
-        val resolvedDoubleTapEnabled = GestureConfig.resolveDoubleTapEnabled(prefs)
+        val resolvedLeftSwipe = GestureConfig.resolveEdgeSwipeEnabled(prefs, "left")
+        val resolvedRightSwipe = GestureConfig.resolveEdgeSwipeEnabled(prefs, "right")
+        val resolvedLeftDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(prefs, "left")
+        val resolvedRightDoubleTap = GestureConfig.resolveEdgeDoubleTapEnabled(prefs, "right")
+        val resolvedSwipeEnabled = resolvedLeftSwipe || resolvedRightSwipe
+        val resolvedDoubleTapEnabled = resolvedLeftDoubleTap || resolvedRightDoubleTap
         val resolvedVerboseLogging = prefs.getBoolean(GestureConfig.KEY_VERBOSE_LOGGING, GestureConfig.DEFAULT_VERBOSE_LOGGING)
+        val resolvedPointerDwellMs = GestureConfig.resolvePointerDwellMs(prefs)
         RuntimeGestureConfig.verboseLogging = resolvedVerboseLogging
 
-        // 配置版本迁移：v3 自动恢复 v1.4.2 升级用户已配置的滑动/双击开关（仅执行一次）
+        // 配置版本迁移：v3 恢复 v1.4.2 升级开关；v4 将未改动的旧默认指针蓄力时间 520ms 迁至 750ms（仅执行一次）
         val configVersion = prefs.getInt(GestureConfig.KEY_CONFIG_SCHEMA_VERSION, 0)
         if (configVersion < GestureConfig.CURRENT_CONFIG_SCHEMA_VERSION) {
             val migratedAt = System.currentTimeMillis()
@@ -234,6 +242,11 @@ class MainActivity : ComponentActivity() {
                         editor
                             .putBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, resolvedSwipeEnabled)
                             .putBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, resolvedDoubleTapEnabled)
+                            .putBoolean(GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED, resolvedLeftSwipe)
+                            .putBoolean(GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED, resolvedRightSwipe)
+                            .putBoolean(GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED, resolvedLeftDoubleTap)
+                            .putBoolean(GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED, resolvedRightDoubleTap)
+                            .putInt(GestureConfig.KEY_POINTER_DWELL_MS, resolvedPointerDwellMs)
                             .putLong(GestureConfig.KEY_CONFIG_UPDATED_AT, migratedAt)
                     }
                     editor.apply()
@@ -243,7 +256,7 @@ class MainActivity : ComponentActivity() {
                 AppLogger.i(
                     "Config",
                     "migrated config schema v$configVersion->v${GestureConfig.CURRENT_CONFIG_SCHEMA_VERSION} " +
-                        "swipe=$resolvedSwipeEnabled doubleTap=$resolvedDoubleTapEnabled",
+                        "swipe=$resolvedSwipeEnabled doubleTap=$resolvedDoubleTapEnabled dwellMs=$resolvedPointerDwellMs",
                 )
             }
         }
@@ -263,6 +276,14 @@ class MainActivity : ComponentActivity() {
                             val savedZone = if (prefs.contains(zoneKey)) prefs.getString(zoneKey, null) else null
                             put(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: baseAction))
                         }
+                    }
+                }
+                GestureConfig.bottomZones.forEach { zone ->
+                    GestureConfig.bottomGestures.forEach { gesture ->
+                        val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        val defaultAction = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                        val savedZone = if (prefs.contains(zoneKey)) prefs.getString(zoneKey, null) else null
+                        put(zoneKey, GestureConfig.sanitizeAction(gesture, savedZone ?: defaultAction))
                     }
                 }
             }
@@ -386,9 +407,7 @@ class MainActivity : ComponentActivity() {
                 GestureConfig.sanitizePointerDwellMode(
                     prefs.getString(GestureConfig.KEY_POINTER_DWELL_MODE, GestureConfig.DEFAULT_POINTER_DWELL_MODE),
                 ),
-            pointerDwellMs =
-                prefs.getInt(GestureConfig.KEY_POINTER_DWELL_MS, GestureConfig.DEFAULT_POINTER_DWELL_MS)
-                    .coerceIn(GestureConfig.POINTER_DWELL_MIN_MS, GestureConfig.POINTER_DWELL_MAX_MS),
+            pointerDwellMs = resolvedPointerDwellMs,
             pauseInLandscape =
                 prefs.getBoolean(GestureConfig.KEY_PAUSE_IN_LANDSCAPE, GestureConfig.DEFAULT_PAUSE_IN_LANDSCAPE),
             blockedPackages = SceneGuard.parseBlockedPackages(prefs.getString(GestureConfig.KEY_BLOCKED_PACKAGES, "")),
@@ -410,9 +429,26 @@ class MainActivity : ComponentActivity() {
                 ).coerceIn(GestureConfig.MIN_LONG_PRESS_TIMEOUT_MS, GestureConfig.MAX_LONG_PRESS_TIMEOUT_MS),
             pauseOnKeyboard =
                 prefs.getBoolean(GestureConfig.KEY_PAUSE_ON_KEYBOARD, GestureConfig.DEFAULT_PAUSE_ON_KEYBOARD),
-            swipeGesturesEnabled = resolvedSwipeEnabled,
-            doubleTapEnabled = resolvedDoubleTapEnabled,
+            leftSwipeGesturesEnabled = resolvedLeftSwipe,
+            rightSwipeGesturesEnabled = resolvedRightSwipe,
+            leftDoubleTapEnabled = resolvedLeftDoubleTap,
+            rightDoubleTapEnabled = resolvedRightDoubleTap,
             verboseLogging = resolvedVerboseLogging,
+            liveRecentsSwipe =
+                prefs.getBoolean(
+                    GestureConfig.KEY_LIVE_RECENTS_SWIPE,
+                    GestureConfig.DEFAULT_LIVE_RECENTS_SWIPE,
+                ),
+            bottomEdgeEnabled =
+                prefs.getBoolean(
+                    GestureConfig.KEY_BOTTOM_EDGE_ENABLED,
+                    GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED,
+                ),
+            excludeFromRecents =
+                prefs.getBoolean(
+                    GestureConfig.KEY_EXCLUDE_FROM_RECENTS,
+                    GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS,
+                ),
         )
     }
 
@@ -463,6 +499,7 @@ class MainActivity : ComponentActivity() {
 
     private fun saveConfig(state: SettingsState) {
         latestState = state
+        applyExcludeFromRecents(state.excludeFromRecents)
 
         val savedAt = System.currentTimeMillis()
         val editor = getSharedPreferences(GestureConfig.PREFS_NAME, MODE_PRIVATE).edit()
@@ -550,7 +587,22 @@ class MainActivity : ComponentActivity() {
             swipeGesturesEnabled = state.swipeGesturesEnabled,
             doubleTapEnabled = state.doubleTapEnabled,
             verboseLogging = state.verboseLogging,
+            liveRecentsSwipe = state.liveRecentsSwipe,
+            leftSwipeGesturesEnabled = state.leftSwipeGesturesEnabled,
+            rightSwipeGesturesEnabled = state.rightSwipeGesturesEnabled,
+            leftDoubleTapEnabled = state.leftDoubleTapEnabled,
+            rightDoubleTapEnabled = state.rightDoubleTapEnabled,
+            bottomEdgeEnabled = state.bottomEdgeEnabled,
         )
+    }
+
+    private fun applyExcludeFromRecents(exclude: Boolean) {
+        runCatching {
+            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            activityManager.appTasks.forEach { task ->
+                task.setExcludeFromRecents(exclude)
+            }
+        }
     }
 
     private fun performUiHaptic(confirm: Boolean) {
@@ -700,7 +752,14 @@ class MainActivity : ComponentActivity() {
             .putBoolean(GestureConfig.KEY_PAUSE_ON_KEYBOARD, state.pauseOnKeyboard)
             .putBoolean(GestureConfig.KEY_SWIPE_GESTURES_ENABLED, state.swipeGesturesEnabled)
             .putBoolean(GestureConfig.KEY_DOUBLE_TAP_ENABLED, state.doubleTapEnabled)
+            .putBoolean(GestureConfig.KEY_LEFT_SWIPE_GESTURES_ENABLED, state.leftSwipeGesturesEnabled)
+            .putBoolean(GestureConfig.KEY_RIGHT_SWIPE_GESTURES_ENABLED, state.rightSwipeGesturesEnabled)
+            .putBoolean(GestureConfig.KEY_LEFT_DOUBLE_TAP_ENABLED, state.leftDoubleTapEnabled)
+            .putBoolean(GestureConfig.KEY_RIGHT_DOUBLE_TAP_ENABLED, state.rightDoubleTapEnabled)
             .putBoolean(GestureConfig.KEY_VERBOSE_LOGGING, state.verboseLogging)
+            .putBoolean(GestureConfig.KEY_LIVE_RECENTS_SWIPE, state.liveRecentsSwipe)
+            .putBoolean(GestureConfig.KEY_BOTTOM_EDGE_ENABLED, state.bottomEdgeEnabled)
+            .putBoolean(GestureConfig.KEY_EXCLUDE_FROM_RECENTS, state.excludeFromRecents)
             .putString(GestureConfig.KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(state.blockedPackages))
             .putBoolean(GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS, state.independentEdgeRegions)
             .putInt(
