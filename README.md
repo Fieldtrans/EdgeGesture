@@ -14,6 +14,10 @@
 
 EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量自动化工具，帮助你轻松操作屏幕上方或远处区域。应用采用 **免 Root 无障碍模式** 与 **Root + LSPosed 增强模式** 双引擎架构，支持 Android 8.0+（`minSdk 26`，`compileSdk 36` / Android 16）。
 
+<p align="center">
+  <img src="docs/media/demo-zh.gif" alt="EdgeGesture 功能演示：直线箭头、悬停蓄力拖拽、摇杆光标与三段边缘手势" width="840" />
+</p>
+
 ## 双引擎对比
 
 | 对比项 | 免 Root 无障碍模式 | Root + LSPosed 增强模式 |
@@ -88,6 +92,10 @@ app/build/outputs/apk/release/EdgeGesture-v1.5.0.apk
 [Download APK](https://github.com/Fieldtrans/EdgeGesture/releases/latest) | [Docs](docs/README.md) | [Install Guide](docs/INSTALL.zh-CN.md) | [Automation Guide](docs/AUTOMATION.zh-CN.md) | [Troubleshooting](docs/TROUBLESHOOTING.zh-CN.md) | [Changelog](CHANGELOG.md)
 
 EdgeGesture is a one-handed edge gesture and lightweight automation utility for large Android phones. It ships with a dual-engine architecture—**No-Root Accessibility** and **Root + LSPosed Enhanced**—supporting Android 8.0+ (`minSdk 26`, `compileSdk 36` / Android 16).
+
+<p align="center">
+  <img src="docs/media/demo-en.gif" alt="EdgeGesture demo: Line Arrow, Dwell Charging Ring & Remote Drag, Tracker + Cursor Top Mist, and 3-Zone Edge Gestures" width="840" />
+</p>
 
 ## Dual-Engine Comparison
 
