@@ -1,6 +1,6 @@
 # EdgeGesture
 
-[![Release](https://img.shields.io/badge/release-v1.6.0-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.6.1-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Android CI](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml/badge.svg)](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml)
 [![Download APK](https://img.shields.io/badge/download-APK-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fieldtrans/EdgeGesture/total?label=downloads)](https://github.com/Fieldtrans/EdgeGesture/releases)
@@ -25,7 +25,7 @@ EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量�
 | 权限要求 | 无需 Root，开启系统无障碍服务即可 | 需要 Root 并启用 LSPosed（推荐作用域：Android 系统/框架） |
 | 输入路径 | 无障碍服务边缘触发层 + 手势注入 | Hook `system_server` 输入过滤器（`IInputFilter`） |
 | 悬浮层占用 | 仅左右/顶部触发条 + 指针显示层 | 无透明全屏触摸层，视觉 Overlay 不拦截触摸 |
-| 边缘手势 | 5 种（上划 / 下滑 / 内划 / 双击 / 长按）+ 左右三段 + 底部三段（默认关） | 5 种（上划 / 下滑 / 内划 / 双击 / 长按）+ 左右三段 + 底部三段（默认关） |
+| 边缘手势 | 5 种（上滑 / 下滑 / 内滑 / 双击 / 长按）+ 左右三段 + 底部三段（默认关） | 5 种（上滑 / 下滑 / 内滑 / 双击 / 长按）+ 左右三段 + 底部三段（默认关） |
 | 防误触与截图 | 横屏暂停、按需键盘暂停（`TYPE_INPUT_METHOD`）、黑名单 | 横屏暂停、按需键盘暂停（系统 IME 状态）、黑名单、`ScreenshotHelper` 截图 |
 | 诊断日志 | Timber 双进程滚动日志 + 应用内「诊断日志」面板 | `XposedBridge.log` + `logcat` 镜像 + 防抖 IPC 汇总至「诊断日志」 |
 | 自动化能力 | AutoX（找字点击、自动关弹窗、刷视频循环、签到结果校验）+ 悬浮标点 | 系统级实时触摸录制/回放 + 结合无障碍执行 AutoX 复合步骤 |
@@ -37,8 +37,8 @@ EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量�
 
 | 模块 | 支持内容 / 交互 | 默认状态与说明 |
 | --- | --- | --- |
-| 5 种边缘手势 | `上划`、`下滑`、`内划`、`双击`、`长按`（底部支持 `上划` / `双击` / `长按`） | 左右边缘可独立设置垂直范围与「上 / 中 / 下」三段动作；可选启用**底部三段**（`下左 / 下中 / 下右`，默认仅「下左上划」呼出单手指针，下中留空避让小白条） |
-| 12 种绑定动作 | 无动作、单手点击屏幕、返回、主屏幕、最近任务、上一个应用、通知栏、快捷设置、截屏、锁屏、分屏、打开自动化（及直接运行指定自动化任务） | `上滑` / `下滑` / `内划` / `长按` 均可绑全部动作（如上滑/下滑均设「最近任务」）；`双击` 排除「单手点击屏幕」 |
+| 5 种边缘手势 | `上滑`、`下滑`、`内滑`、`双击`、`长按`（底部支持 `上滑` / `双击` / `长按`） | 左右边缘可独立设置垂直范围与「上 / 中 / 下」三段动作；可选启用**底部三段**（`下左 / 下中 / 下右`，默认仅「下左上滑」呼出单手指针，下中留空避让小白条） |
+| 12 种绑定动作 | 无动作、单手点击屏幕、返回、主屏幕、最近任务、上一个应用、通知栏、快捷设置、截屏、锁屏、分屏、打开自动化（及直接运行指定自动化任务） | `上滑` / `下滑` / `内滑` / `长按` 均可绑全部动作（如上滑/下滑均设「最近任务」）；`双击` 排除「单手点击屏幕」 |
 | 滑动 / 双击总开关 | 动作页支持**左右独立**开关 `滑动手势` 与 `双击手势` | 全新安装默认关闭；从 v1.4.2 或旧开发版升级且已有非 `none` 动作时，v3 一次性自动迁移会保留原配置 |
 | 单手指针与悬停圆环 | **直线箭头**与 **Tracker + Cursor 摇杆光标**；松手点击、停顿蓄力圆环（长按 / 长按并拖动） | 蓄力时长 `350–1500ms`（默认 `750ms`）可调；内置防误触静默前摇、速度自适应平滑滤波、增益缩放抖动容差与圆环锚定锁定；LSPosed 主屏幕/最近任务支持**模拟底部上滑原生跟手动画** |
 | 场景防误触与隐藏 | 横屏自动暂停、**键盘弹出暂停**、可搜索应用黑名单、**在最近任务中隐藏** | **键盘弹出暂停默认关闭**；首页「系统与快捷」支持一键在最近任务列表中隐藏 EdgeGesture |
@@ -74,7 +74,7 @@ EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量�
 Release APK 输出位置：
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.6.0.apk
+app/build/outputs/apk/release/EdgeGesture-v1.6.1.apk
 ```
 
 更多文档与发布流程请查看 [文档目录](docs/README.md) 与 [更新日志](CHANGELOG.md)。
@@ -152,7 +152,7 @@ Requires **JDK 21** and Android SDK (API 36).
 Release APK output:
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.6.0.apk
+app/build/outputs/apk/release/EdgeGesture-v1.6.1.apk
 ```
 
 > **Safety Notice**: The LSPosed enhanced engine hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.

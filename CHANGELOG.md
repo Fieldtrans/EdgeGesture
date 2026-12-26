@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.1 - 2026-12-26
+
+- Improved No-Root Accessibility double-tap and long-press reliability: switched pass-through taps to in-place `FLAG_NOT_TOUCHABLE` toggling (`updateViewLayout`) instead of tearing down/recreating edge overlays, cancelled stale pending pass-through taps on `ACTION_DOWN` and active touch sessions, added pass-through race grace (`+28ms`) and radial tap/long-press slop (`20dp` / `22dp` / `80dp` double-tap, `300ms` tap hold, `20dp` back-fallback slop), allowed long-press after a potential first tap, and raised max double-tap wait from `320ms` to `450ms` across both engines and UI (#2).
+- Unified Simplified Chinese swipe wording (`划` -> `滑`) across UI strings, tutorial, and docs, and clarified Android 10+ full-screen gesture-bar limitations for Accessibility bottom/inward swipes (#2).
+
 ## 1.6.0 - 2026-12-26
 
 - Added opt-in **Bottom Edge 3-Zone Gestures** (`Bottom Left` / `Bottom Center` / `Bottom Right`, off by default, defaulting only `Bottom Left Swipe Up` to `One-hand Tap` and leaving `Bottom Center` unmapped to protect the system gesture bar) across LSPosed, Accessibility (per-mapped-zone overlays only), Pointer, Feedback Overlay, Diagnostics, and JSON export/import (#1).

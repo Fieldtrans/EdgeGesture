@@ -54,10 +54,10 @@ fun NewUserGuideDialog(onDismiss: () -> Unit) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     GuideTutorialRow(
                         type = GuideIllustrationType.EdgeSwipe,
-                        title = t("斜上划调出", "Swipe Diagonally Up"),
+                        title = t("斜上滑调出", "Swipe Diagonally Up"),
                         body =
                             t(
-                                "从左右触发区向屏幕内侧斜上划，出现直线箭头或摇杆光标。",
+                                "从左右触发区向屏幕内侧斜上滑，出现直线箭头或摇杆光标。",
                                 "Swipe diagonally up from a side trigger area to show the line pointer or cursor.",
                             ),
                     )

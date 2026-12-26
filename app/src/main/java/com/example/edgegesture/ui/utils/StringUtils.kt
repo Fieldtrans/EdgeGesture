@@ -25,11 +25,11 @@ fun gestureLabel(gesture: String): String {
         "click" -> t("单击", "Tap")
         "double_click" -> t("双击", "Double Tap")
         "long_press" -> t("长按", "Long Press")
-        "swipe_up" -> t("上划", "Swipe Up")
-        "swipe_down" -> t("下划", "Swipe Down")
-        "swipe_in" -> t("内划", "Swipe Inward")
-        "swipe_left" -> t("左划", "Swipe Left")
-        "swipe_right" -> t("右划", "Swipe Right")
+        "swipe_up" -> t("上滑", "Swipe Up")
+        "swipe_down" -> t("下滑", "Swipe Down")
+        "swipe_in" -> t("内滑", "Swipe Inward")
+        "swipe_left" -> t("左滑", "Swipe Left")
+        "swipe_right" -> t("右滑", "Swipe Right")
         else -> gesture
     }
 }

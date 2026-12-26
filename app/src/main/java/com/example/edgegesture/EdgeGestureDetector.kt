@@ -865,7 +865,7 @@ class EdgeGestureDetector(
         const val RECENTS_COOLDOWN_MS = 350L
         private const val DIAGNOSTIC_DROP_COOLDOWN_MS = 4_000L
         const val MIN_DOUBLE_TAP_TIMEOUT_MS = 120
-        const val MAX_DOUBLE_TAP_TIMEOUT_MS = 320
+        const val MAX_DOUBLE_TAP_TIMEOUT_MS = 450
         const val NATIVE_BACK_YIELD_SLOP_DP = 8f
         const val HORIZONTAL_YIELD_DISTANCE_DP = 6f
         const val POSSIBLE_UP_DISTANCE_DP = 10f

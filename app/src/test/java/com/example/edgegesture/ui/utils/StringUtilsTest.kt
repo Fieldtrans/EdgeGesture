@@ -22,9 +22,11 @@ class StringUtilsTest {
 
         assertEquals("双击", gestureLabel("double_click"))
         assertEquals("长按", gestureLabel("long_press"))
-        assertEquals("上划", gestureLabel("swipe_up"))
-        assertEquals("下划", gestureLabel("swipe_down"))
-        assertEquals("内划", gestureLabel("swipe_in"))
+        assertEquals("上滑", gestureLabel("swipe_up"))
+        assertEquals("下滑", gestureLabel("swipe_down"))
+        assertEquals("内滑", gestureLabel("swipe_in"))
+        assertEquals("左滑", gestureLabel("swipe_left"))
+        assertEquals("右滑", gestureLabel("swipe_right"))
         assertEquals("custom_gesture", gestureLabel("custom_gesture"))
 
         assertEquals("无动作", actionLabel(GestureConfig.ACTION_NONE))
@@ -71,6 +73,8 @@ class StringUtilsTest {
         assertEquals("Swipe Up", gestureLabel("swipe_up"))
         assertEquals("Swipe Down", gestureLabel("swipe_down"))
         assertEquals("Swipe Inward", gestureLabel("swipe_in"))
+        assertEquals("Swipe Left", gestureLabel("swipe_left"))
+        assertEquals("Swipe Right", gestureLabel("swipe_right"))
         assertEquals("No Action", actionLabel(GestureConfig.ACTION_NONE))
         assertEquals("One-Hand Tap", actionLabel(GestureConfig.ACTION_ONE_HAND_TAP))
         assertEquals("Back", actionLabel(GestureConfig.ACTION_BACK))

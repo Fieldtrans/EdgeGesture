@@ -32,11 +32,14 @@ class EdgeAccessibilityService : AccessibilityService() {
     )
 
     private val edgeViews = mutableMapOf<OverlaySlot, View>()
+    private val edgeViewParams = mutableMapOf<OverlaySlot, WindowManager.LayoutParams>()
     private val touchControllers = mutableMapOf<OverlaySlot, EdgeTouchController>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
     private var overlaySignature: OverlaySignature? = null
     private var edgeOverlaysSuspended = false
+    private var passThroughGeneration = 0
+    private var pendingPassThroughRunnable: Runnable? = null
 
     private val configReceiver =
         object : BroadcastReceiver() {
@@ -361,6 +364,7 @@ class EdgeAccessibilityService : AccessibilityService() {
         runCatching {
             windowManager.addView(view, params)
             edgeViews[slot] = view
+            edgeViewParams[slot] = params
             touchControllers[slot] = controller
         }.onFailure {
             AppLogger.a11y(LogLevel.ERROR, "Overlay", "accessibility add overlay failed edge=$edge message=${it.message}", it)
@@ -406,6 +410,7 @@ class EdgeAccessibilityService : AccessibilityService() {
         runCatching {
             windowManager.addView(view, params)
             edgeViews[slot] = view
+            edgeViewParams[slot] = params
             touchControllers[slot] = controller
         }.onFailure {
             AppLogger.a11y(
@@ -418,25 +423,68 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     private fun removeEdgeOverlays() {
+        cancelPendingPassThrough()
+        passThroughGeneration++
         touchControllers.values.forEach { it.cleanup() }
         edgeViews.values.forEach { view ->
             runCatching { windowManager.removeView(view) }
         }
         edgeViews.clear()
+        edgeViewParams.clear()
         touchControllers.clear()
+    }
+
+    private fun hasActiveTouchSession(): Boolean {
+        return touchControllers.values.any { it.hasActiveSession() }
+    }
+
+    private fun setEdgeOverlaysPassThrough(passThrough: Boolean) {
+        edgeViews.forEach { (slot, view) ->
+            val params = edgeViewParams[slot] ?: return@forEach
+            val nextFlags =
+                if (passThrough) {
+                    params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                } else {
+                    params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                }
+            if (params.flags != nextFlags) {
+                params.flags = nextFlags
+                runCatching { windowManager.updateViewLayout(view, params) }
+            }
+        }
+    }
+
+    private fun cancelPendingPassThrough() {
+        val runnable = pendingPassThroughRunnable ?: return
+        pendingPassThroughRunnable = null
+        mainHandler.removeCallbacks(runnable)
+    }
+
+    private fun performPassThroughTapNow(
+        x: Float,
+        y: Float,
+        durationMs: Long = POINTER_TAP_DURATION_MS,
+    ) {
+        val gen = ++passThroughGeneration
+        setEdgeOverlaysPassThrough(true)
+        mainHandler.postDelayed({
+            if (passThroughGeneration != gen || edgeOverlaysSuspended) return@postDelayed
+            AccessibilityActionDispatcher.tap(this, x, y, durationMs = durationMs) {
+                mainHandler.postDelayed({
+                    if (passThroughGeneration == gen && !edgeOverlaysSuspended) {
+                        setEdgeOverlaysPassThrough(false)
+                    }
+                }, PASS_THROUGH_RESTORE_DELAY_MS)
+            }
+        }, PASS_THROUGH_TAP_DELAY_MS)
     }
 
     internal fun dispatchPointerTap(
         x: Float,
         y: Float,
     ) {
-        removeEdgeOverlays()
-        overlaySignature = null
-        mainHandler.postDelayed({
-            AccessibilityActionDispatcher.tap(this, x, y) {
-                mainHandler.postDelayed({ refreshEdgeOverlays() }, PASS_THROUGH_RESTORE_DELAY_MS)
-            }
-        }, PASS_THROUGH_TAP_DELAY_MS)
+        cancelPendingPassThrough()
+        performPassThroughTapNow(x, y, durationMs = POINTER_TAP_DURATION_MS)
     }
 
     private fun schedulePassThroughTap(
@@ -444,17 +492,20 @@ class EdgeAccessibilityService : AccessibilityService() {
         y: Float,
         delayMs: Long,
     ): Runnable {
-        val runnable =
+        cancelPendingPassThrough()
+        lateinit var runnable: Runnable
+        runnable =
             Runnable {
+                if (pendingPassThroughRunnable === runnable) {
+                    pendingPassThroughRunnable = null
+                }
+                if (hasActiveTouchSession() || edgeOverlaysSuspended || !RuntimeGestureConfig.enabled) {
+                    return@Runnable
+                }
                 DebugLog.info("accessibility pass-through tap x=$x y=$y")
-                removeEdgeOverlays()
-                overlaySignature = null
-                mainHandler.postDelayed({
-                    AccessibilityActionDispatcher.tap(this, x, y) {
-                        mainHandler.postDelayed({ refreshEdgeOverlays() }, PASS_THROUGH_RESTORE_DELAY_MS)
-                    }
-                }, PASS_THROUGH_TAP_DELAY_MS)
+                performPassThroughTapNow(x, y, durationMs = PASS_THROUGH_TAP_DURATION_MS)
             }
+        pendingPassThroughRunnable = runnable
         mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
         return runnable
     }
@@ -462,6 +513,9 @@ class EdgeAccessibilityService : AccessibilityService() {
     private fun cancelPassThroughTap(runnable: Runnable?) {
         if (runnable != null) {
             mainHandler.removeCallbacks(runnable)
+            if (pendingPassThroughRunnable === runnable) {
+                pendingPassThroughRunnable = null
+            }
         }
     }
 
@@ -587,6 +641,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         private var pendingTap: PendingTap? = null
         private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = true)
 
+        fun hasActiveSession(): Boolean = session != null
+
         fun cleanup() {
             cancelLongPress(session)
             longPressIndicator.dismissImmediate()
@@ -617,6 +673,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                     }
                     cancelLongPress(session)
                     session?.pointerController?.cancel(immediate = true)
+                    service.cancelPendingPassThrough()
                     val zone =
                         fixedZone
                             ?: if (edge == EdgeGestureDetector.Edge.BOTTOM) {
@@ -624,15 +681,26 @@ class EdgeAccessibilityService : AccessibilityService() {
                             } else {
                                 verticalZone(event.rawY)
                             }
+                    val density = service.resources.displayMetrics.density
                     val pending = pendingTap
                     val doubleAction = RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_DOUBLE_CLICK)
                     val isPotentialSecondTap =
                         pending != null &&
-                            EdgeGestureDetector.isDoubleTapActionMatch(pending.action, doubleAction) &&
-                            event.eventTime - pending.eventTime in 0L..doubleTapTimeoutMs()
+                            isPotentialSecondTapMatch(
+                                pendingAction = pending.action,
+                                currentAction = doubleAction,
+                                deltaTimeMs = event.eventTime - pending.eventTime,
+                                timeoutMs = doubleTapTimeoutMs(),
+                                dx = event.rawX - pending.x,
+                                dy = event.rawY - pending.y,
+                                slopPx = DOUBLE_TAP_SLOP_DP * density,
+                            )
                     if (isPotentialSecondTap) {
-                        service.cancelPassThroughTap(pending.passThroughTap)
-                        pendingTap = pending.copy(passThroughTap = null)
+                        service.cancelPassThroughTap(pending?.passThroughTap)
+                        pendingTap = pending?.copy(passThroughTap = null)
+                    } else {
+                        pending?.passThroughTap?.let { service.cancelPassThroughTap(it) }
+                        pendingTap = null
                     }
                     val newSession =
                         TouchSession(
@@ -642,11 +710,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                             zone = zone,
                         )
                     session = newSession
-                    if (!isPotentialSecondTap &&
-                        RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_LONG_PRESS) !=
+                    if (RuntimeGestureConfig.actionFor(edge, zone, GestureConfig.GESTURE_LONG_PRESS) !=
                         GestureConfig.ACTION_NONE
                     ) {
-                        val delayMs = longPressTimeoutMs()
+                        val delayMs = computeLongPressDelayMs(longPressTimeoutMs(), isPotentialSecondTap)
                         longPressIndicator.startCharging(service, edge, event.rawX, event.rawY, delayMs)
                         val runnable =
                             Runnable {
@@ -725,6 +792,9 @@ class EdgeAccessibilityService : AccessibilityService() {
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
+                    DebugLog.info(
+                        "accessibility touch cancelled edge=$edge zone=${session?.zone} claimed=${session?.claimedGesture}",
+                    )
                     cancelLongPress(session)
                     session?.pointerController?.cancel()
                     session = null
@@ -748,8 +818,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             val density = service.resources.displayMetrics.density
             val dx = event.rawX - current.downX
             val dy = event.rawY - current.downY
-            val tapSlop = TAP_SLOP_DP * density
-            if (abs(dx) > tapSlop || abs(dy) > tapSlop) {
+            if (!isWithinAccessibilitySlop(dx, dy, LONG_PRESS_SLOP_DP * density)) {
                 cancelLongPress(current)
             }
 
@@ -905,7 +974,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                     service.schedulePassThroughTap(
                         event.rawX,
                         event.rawY,
-                        if (doubleTapEnabled) doubleTapTimeoutMs() else 0L,
+                        computePassThroughDelayMs(doubleTapEnabled, doubleTapTimeoutMs()),
                     )
                 pendingTap =
                     if (doubleTapEnabled) {
@@ -929,8 +998,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             val density = service.resources.displayMetrics.density
             val tapSlop = TAP_SLOP_DP * density
             return event.eventTime - current.createdAt <= TAP_MAX_HOLD_MS &&
-                abs(event.rawX - current.downX) <= tapSlop &&
-                abs(event.rawY - current.downY) <= tapSlop
+                isWithinAccessibilitySlop(event.rawX - current.downX, event.rawY - current.downY, tapSlop)
         }
 
         private fun isMatchingDoubleTap(
@@ -1001,18 +1069,68 @@ class EdgeAccessibilityService : AccessibilityService() {
         fun activeInstance(): EdgeAccessibilityService? = instance
 
         private const val PREFERRED_REFRESH_RATE = 120f
-        const val TAP_MAX_HOLD_MS = 260L
+        const val TAP_MAX_HOLD_MS = 300L
         const val MIN_DOUBLE_TAP_TIMEOUT_MS = 120
-        const val MAX_DOUBLE_TAP_TIMEOUT_MS = 320
-        const val TAP_SLOP_DP = 14f
-        const val DOUBLE_TAP_SLOP_DP = 64f
+        const val MAX_DOUBLE_TAP_TIMEOUT_MS = 450
+        const val TAP_SLOP_DP = 20f
+        const val LONG_PRESS_SLOP_DP = 22f
+        const val DOUBLE_TAP_SLOP_DP = 80f
         const val PASS_THROUGH_TAP_DELAY_MS = 8L
         const val PASS_THROUGH_RESTORE_DELAY_MS = 12L
+        const val PASS_THROUGH_RACE_GRACE_MS = 28L
+        const val PASS_THROUGH_TAP_DURATION_MS = 25L
+        const val POINTER_TAP_DURATION_MS = 45L
+        const val LONG_PRESS_SECOND_TAP_MARGIN_MS = 40L
         const val MAX_SYSTEM_GESTURE_EXCLUSION_DP = 200f
         const val ACCESSIBILITY_MAX_BOTTOM_HEIGHT_SCREEN_PERCENT = 0.06f
-        const val NATIVE_BACK_FALLBACK_SLOP_DP = 14f
+        const val NATIVE_BACK_FALLBACK_SLOP_DP = 20f
         const val NATIVE_BACK_FALLBACK_COMMIT_DP = 28f
         const val NATIVE_BACK_FALLBACK_RATIO = 1.2f
+
+        internal fun isWithinAccessibilitySlop(
+            dx: Float,
+            dy: Float,
+            slopPx: Float,
+        ): Boolean {
+            return slopPx >= 0f && dx * dx + dy * dy <= slopPx * slopPx
+        }
+
+        internal fun computePassThroughDelayMs(
+            doubleTapEnabled: Boolean,
+            doubleTapTimeoutMs: Long,
+        ): Long {
+            return if (doubleTapEnabled) {
+                doubleTapTimeoutMs.coerceAtLeast(0L) + PASS_THROUGH_RACE_GRACE_MS
+            } else {
+                0L
+            }
+        }
+
+        internal fun computeLongPressDelayMs(
+            baseDelayMs: Long,
+            isPotentialSecondTap: Boolean,
+        ): Long {
+            return if (isPotentialSecondTap) {
+                maxOf(baseDelayMs, TAP_MAX_HOLD_MS + LONG_PRESS_SECOND_TAP_MARGIN_MS)
+            } else {
+                baseDelayMs
+            }
+        }
+
+        internal fun isPotentialSecondTapMatch(
+            pendingAction: String,
+            currentAction: String,
+            deltaTimeMs: Long,
+            timeoutMs: Long,
+            dx: Float,
+            dy: Float,
+            slopPx: Float,
+        ): Boolean {
+            return EdgeGestureDetector.isDoubleTapActionMatch(pendingAction, currentAction) &&
+                deltaTimeMs in 0L..timeoutMs &&
+                isWithinAccessibilitySlop(dx, dy, slopPx)
+        }
+
         const val ZONE_MASK_TOP = 1
         const val ZONE_MASK_MID = 2
         const val ZONE_MASK_BOTTOM = 4

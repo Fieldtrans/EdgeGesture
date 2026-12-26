@@ -194,6 +194,7 @@ class CoreEngineHardeningTest {
 
     @Test
     fun accessibilityNativeBackFallbackDetectsInwardHorizontalSwipesOnly() {
+        assertFalse(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, 32f, 4f, 2f))
         assertTrue(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, 40f, 10f, 2f))
         assertFalse(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, -40f, 10f, 2f))
         assertFalse(EdgeAccessibilityService.isNativeBackFallbackMove(EdgeGestureDetector.Edge.LEFT, 40f, 45f, 2f))
@@ -201,6 +202,65 @@ class CoreEngineHardeningTest {
         assertTrue(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, -70f, 15f, 2f))
         assertFalse(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, -40f, 10f, 2f))
         assertFalse(EdgeAccessibilityService.isNativeBackFallbackCommit(EdgeGestureDetector.Edge.RIGHT, 70f, 10f, 2f))
+    }
+
+    @Test
+    fun accessibilitySlopAndPassThroughHelpersSupportForgivingTapAndLongPress() {
+        assertTrue(EdgeAccessibilityService.isWithinAccessibilitySlop(36f, 16f, 40f))
+        assertFalse(EdgeAccessibilityService.isWithinAccessibilitySlop(36f, 36f, 40f))
+        assertFalse(EdgeAccessibilityService.isWithinAccessibilitySlop(0f, 0f, -1f))
+
+        assertEquals(248L, EdgeAccessibilityService.computePassThroughDelayMs(doubleTapEnabled = true, doubleTapTimeoutMs = 220L))
+        assertEquals(0L, EdgeAccessibilityService.computePassThroughDelayMs(doubleTapEnabled = false, doubleTapTimeoutMs = 220L))
+
+        assertEquals(380L, EdgeAccessibilityService.computeLongPressDelayMs(baseDelayMs = 380L, isPotentialSecondTap = false))
+        assertEquals(380L, EdgeAccessibilityService.computeLongPressDelayMs(baseDelayMs = 380L, isPotentialSecondTap = true))
+        assertEquals(340L, EdgeAccessibilityService.computeLongPressDelayMs(baseDelayMs = 220L, isPotentialSecondTap = true))
+
+        assertTrue(
+            EdgeAccessibilityService.isPotentialSecondTapMatch(
+                pendingAction = GestureConfig.ACTION_RECENTS,
+                currentAction = GestureConfig.ACTION_RECENTS,
+                deltaTimeMs = 180L,
+                timeoutMs = 220L,
+                dx = 10f,
+                dy = 60f,
+                slopPx = 160f,
+            ),
+        )
+        assertFalse(
+            EdgeAccessibilityService.isPotentialSecondTapMatch(
+                pendingAction = GestureConfig.ACTION_RECENTS,
+                currentAction = GestureConfig.ACTION_RECENTS,
+                deltaTimeMs = 180L,
+                timeoutMs = 220L,
+                dx = 0f,
+                dy = 180f,
+                slopPx = 160f,
+            ),
+        )
+        assertFalse(
+            EdgeAccessibilityService.isPotentialSecondTapMatch(
+                pendingAction = GestureConfig.ACTION_RECENTS,
+                currentAction = GestureConfig.ACTION_RECENTS,
+                deltaTimeMs = 221L,
+                timeoutMs = 220L,
+                dx = 0f,
+                dy = 0f,
+                slopPx = 160f,
+            ),
+        )
+        assertFalse(
+            EdgeAccessibilityService.isPotentialSecondTapMatch(
+                pendingAction = GestureConfig.ACTION_RECENTS,
+                currentAction = GestureConfig.ACTION_BACK,
+                deltaTimeMs = 150L,
+                timeoutMs = 220L,
+                dx = 0f,
+                dy = 0f,
+                slopPx = 160f,
+            ),
+        )
     }
 
     @Test

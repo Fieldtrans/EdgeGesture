@@ -400,9 +400,10 @@ fun TriggerPage(
                         description =
                             t(
                                 "底部高度跟随触发边缘宽度（${settings.edgeWidthDp}dp），分为下左 / 下中 / 下右三段；" +
-                                    "可在「手势动作 → 下边缘」中设置具体动作。",
+                                    "可在「手势动作 → 下边缘」中设置。无障碍模式在全面屏下受系统底部手势限制，建议配合 LSPosed 或三键导航使用。",
                                 "Bottom depth follows Trigger Edge Width (${settings.edgeWidthDp}dp) and splits into " +
-                                    "Bottom Left / Center / Right; edit actions in Actions → Bottom.",
+                                    "Bottom Left / Center / Right; edit in Actions → Bottom. Android 10+ full-screen nav " +
+                                    "restricts Accessibility bottom swipes; LSPosed or 3-button nav is recommended.",
                             ),
                         checked = settings.bottomEdgeEnabled,
                         onCheckedChange = { onSettingsChange(settings.withBottomEdgeEnabled(it)) },

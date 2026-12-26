@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.edgegesture.EdgeGestureDetector
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.automation.AutomationStore
 import com.example.edgegesture.automation.AutomationTask
@@ -275,12 +276,12 @@ fun ActionPage(
             GestureConfig.GESTURE_SWIPE_IN ->
                 if (selectedEdge == "left") {
                     t(
-                        "向右内划（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
+                        "向右内滑（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
                         "Swipe right inward (full takeover in LSPosed; A11y capped at 200dp by Android, prefer up/down)",
                     )
                 } else {
                     t(
-                        "向左内划（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
+                        "向左内滑（LSPosed 全高度接管返回；无障碍受系统 200dp 限制，建议用上/下滑）",
                         "Swipe left inward (full takeover in LSPosed; A11y capped at 200dp by Android, prefer up/down)",
                     )
                 }
@@ -312,10 +313,11 @@ fun ActionPage(
                     title = t("启用底部边缘三段", "Enable Bottom Edge (3 Zones)"),
                     description =
                         t(
-                            "默认关闭。分为下左 / 下中 / 下右三段，默认仅「下左上划」呼出单手指针。" +
-                                "全面屏底部受导航栏影响，LSPosed 模式体验最佳；无障碍模式仅覆盖已配置动作的分段。",
+                            "默认关闭。分为下左 / 下中 / 下右三段，默认仅「下左上滑」呼出单手指针。" +
+                                "Android 10+ 全面屏底部手势由系统优先接管，无障碍模式在全面屏下易与系统上滑冲突，建议配合 LSPosed 或三键导航使用。",
                             "Off by default. Splits into Bottom Left / Center / Right with Bottom Left Swipe Up mapped " +
-                                "to the one-hand pointer. LSPosed is recommended; Accessibility overlays only mapped zones.",
+                                "to the one-hand pointer. Android 10+ prioritizes system bottom gestures over Accessibility " +
+                                "overlays; LSPosed or 3-button nav is recommended.",
                         ),
                     checked = settings.bottomEdgeEnabled,
                     onCheckedChange = { enabled ->
@@ -525,7 +527,7 @@ fun ActionPage(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     SettingsSection(
-                        title = t("$activeZoneLabel · 上划", "$activeZoneLabel · Swipe Up"),
+                        title = t("$activeZoneLabel · 上滑", "$activeZoneLabel · Swipe Up"),
                         icon = Icons.Rounded.SwipeVertical,
                     ) {
                         val swipeUpKey = keyFor(GestureConfig.GESTURE_SWIPE_UP)
@@ -604,7 +606,7 @@ fun ActionPage(
                     title = t("启用${edgeLabel(selectedEdge)}滑动", "Enable ${edgeLabel(selectedEdge)} Swipes"),
                     description =
                         t(
-                            "仅控制${edgeLabel(selectedEdge)}的上滑、下滑与内划，左右独立开关。",
+                            "仅控制${edgeLabel(selectedEdge)}的上滑、下滑与内滑，左右独立开关。",
                             "Controls swipe up, down, and inward for this edge independently.",
                         ),
                     checked = edgeSwipeEnabled,
@@ -728,7 +730,7 @@ fun ActionPage(
                     ),
                 value = settings.doubleTapTimeoutMs,
                 defaultValue = GestureConfig.DEFAULT_DOUBLE_TAP_TIMEOUT_MS,
-                range = 120..320,
+                range = EdgeGestureDetector.MIN_DOUBLE_TAP_TIMEOUT_MS..EdgeGestureDetector.MAX_DOUBLE_TAP_TIMEOUT_MS,
                 onValueChange = { onSettingsChange(settings.copy(doubleTapTimeoutMs = it)) },
             )
             SettingsDivider()
