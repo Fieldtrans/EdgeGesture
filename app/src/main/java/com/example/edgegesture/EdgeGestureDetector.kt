@@ -574,7 +574,11 @@ class EdgeGestureDetector(
         zone: String,
         gesture: String,
     ): Boolean {
-        if (RuntimeGestureConfig.actionFor(edge, zone, gesture) == GestureConfig.ACTION_ONE_HAND_TAP) {
+        val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
+        if (action == GestureConfig.ACTION_ONE_HAND_TAP ||
+            action == GestureConfig.ACTION_PIE_MENU ||
+            action == GestureConfig.ACTION_SUB_GESTURE
+        ) {
             return true
         }
         return isLiveSwipeAction(context, edge, zone, gesture)

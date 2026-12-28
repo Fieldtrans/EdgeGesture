@@ -183,6 +183,10 @@ object SavedConfigBroadcaster {
                     GestureConfig.KEY_BOTTOM_EDGE_ENABLED,
                     GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED,
                 ),
+            pieMenuJson =
+                PieMenuConfig.fromJsonString(prefs.getString(GestureConfig.KEY_PIE_MENU_JSON, null)).toJsonString(),
+            subGestureJson =
+                SubGestureConfig.fromJsonString(prefs.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null)).toJsonString(),
         )
     }
 
@@ -438,6 +442,14 @@ object SavedConfigBroadcaster {
             .putBoolean(
                 GestureConfig.KEY_EXCLUDE_FROM_RECENTS,
                 source.getBoolean(GestureConfig.KEY_EXCLUDE_FROM_RECENTS, GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS),
+            )
+            .putString(
+                GestureConfig.KEY_PIE_MENU_JSON,
+                PieMenuConfig.fromJsonString(source.getString(GestureConfig.KEY_PIE_MENU_JSON, null)).toJsonString(),
+            )
+            .putString(
+                GestureConfig.KEY_SUB_GESTURE_JSON,
+                SubGestureConfig.fromJsonString(source.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null)).toJsonString(),
             )
             .putString(
                 GestureConfig.KEY_BLOCKED_PACKAGES,

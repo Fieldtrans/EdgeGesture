@@ -61,6 +61,20 @@ class MainHook : IXposedHookLoadPackage {
     private val heldTouchEvents = ArrayDeque<MotionEvent>()
     private val physicalTouchActive = AtomicBoolean(false)
     private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = false)
+    private val pieMenuController by lazy { PieMenuController(useAccessibilityLayer = false) }
+    private val subGestureHud by lazy { SubGestureHudOverlay(useAccessibilityLayer = false) }
+
+    private data class SubGestureSession(
+        val edge: EdgeGestureDetector.Edge,
+        val zone: String,
+        val gesture: String,
+        val startX: Float,
+        val startY: Float,
+        val tracker: SubGestureTracker,
+        val config: SubGestureConfig,
+    )
+
+    @Volatile private var activeSubGesture: SubGestureSession? = null
 
     @Volatile private var pendingLongPressRunnable: Runnable? = null
 
@@ -84,6 +98,170 @@ class MainHook : IXposedHookLoadPackage {
         val pending = pendingLongPressRunnable ?: return
         pendingLongPressRunnable = null
         mainHandler.removeCallbacks(pending)
+    }
+
+    private fun cancelActiveSubGesture(immediate: Boolean = false) {
+        val hadSession = activeSubGesture != null
+        activeSubGesture = null
+        if (hadSession || subGestureHud.isActive()) {
+            subGestureHud.dismiss(confirmed = false, immediate = immediate)
+        }
+    }
+
+    private fun startPieMenu(
+        context: Context,
+        edge: EdgeGestureDetector.Edge,
+        gesture: String,
+        startX: Float,
+        startY: Float,
+        x: Float,
+        y: Float,
+    ) {
+        val config = RuntimeGestureConfig.pieMenuConfig.sanitized()
+        HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
+        pieMenuController.show(
+            context = context,
+            edge = edge,
+            anchorX = x,
+            anchorY = y,
+            config = config,
+        ) { selectedSlot ->
+            mainHandler.post {
+                GestureActionDispatcher.performAction(
+                    context = context,
+                    action = selectedSlot.action,
+                    edge = edge,
+                    gesture = gesture,
+                    startX = startX,
+                    startY = startY,
+                    x = x,
+                    y = y,
+                    showFeedbackPulse = false,
+                )
+            }
+        }
+        if (!physicalTouchActive.get()) {
+            pieMenuController.cancel(immediate = true)
+        }
+    }
+
+    private fun startSubGesture(
+        context: Context,
+        edge: EdgeGestureDetector.Edge,
+        zone: String,
+        gesture: String,
+        startX: Float,
+        startY: Float,
+        x: Float,
+        y: Float,
+    ) {
+        val subConfig = RuntimeGestureConfig.subGestureConfig.sanitized()
+        if (!subConfig.hasAnyAction()) return
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val tracker =
+            SubGestureTracker(
+                side = edgeToPieAnchorSide(edge),
+                anchorX = x,
+                anchorY = y,
+                stepDistancePx = subConfig.stepDistanceDp * density,
+            )
+        activeSubGesture =
+            SubGestureSession(
+                edge = edge,
+                zone = zone,
+                gesture = gesture,
+                startX = startX,
+                startY = startY,
+                tracker = tracker,
+                config = subConfig,
+            )
+        val pieCfg = RuntimeGestureConfig.pieMenuConfig
+        HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
+        subGestureHud.show(
+            context = context,
+            edge = edge,
+            anchorX = x,
+            anchorY = y,
+            config = subConfig,
+            highlightColor = pieCfg.highlightColor,
+            backgroundColor = pieCfg.backgroundColor,
+            panelAlpha = pieCfg.panelAlpha,
+            useDynamicM3 = pieCfg.useDynamicM3,
+        )
+        if (!physicalTouchActive.get()) {
+            cancelActiveSubGesture(immediate = true)
+        }
+    }
+
+    private fun handleSubGestureMotion(
+        context: Context,
+        event: MotionEvent,
+    ) {
+        val session = activeSubGesture ?: return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val previous = session.tracker.selectedDirection
+                val next = session.tracker.onMove(event.rawX, event.rawY)
+                if (session.tracker.hasDirectionChanged(previous, next)) {
+                    if (next != null && session.config.actionFor(next) != GestureConfig.ACTION_NONE) {
+                        HapticEngine.perform(context, HapticEngine.HapticCue.THRESHOLD_TICK)
+                    }
+                }
+                subGestureHud.update(next, event.rawX, event.rawY)
+                if (next != null) {
+                    val action = session.config.actionFor(next)
+                    if (action == GestureConfig.ACTION_PIE_MENU) {
+                        activeSubGesture = null
+                        subGestureHud.dismiss(confirmed = true, immediate = false)
+                        startPieMenu(
+                            context = context,
+                            edge = session.edge,
+                            gesture = session.gesture,
+                            startX = session.startX,
+                            startY = session.startY,
+                            x = event.rawX,
+                            y = event.rawY,
+                        )
+                    } else if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                        activeSubGesture = null
+                        subGestureHud.dismiss(confirmed = true, immediate = false)
+                        HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
+                        OneHandPointer.start(context, event.rawX, event.rawY, event.rawX, event.rawY)
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val finalDirection = session.tracker.onMove(event.rawX, event.rawY)
+                activeSubGesture = null
+                val action = finalDirection?.let { session.config.actionFor(it) } ?: GestureConfig.ACTION_NONE
+                val confirmed = action != GestureConfig.ACTION_NONE
+                subGestureHud.dismiss(confirmed = confirmed, immediate = false)
+                if (confirmed) {
+                    mainHandler.post {
+                        GestureActionDispatcher.performAction(
+                            context = context,
+                            action = action,
+                            edge = session.edge,
+                            gesture = session.gesture,
+                            startX = session.startX,
+                            startY = session.startY,
+                            x = event.rawX,
+                            y = event.rawY,
+                            showFeedbackPulse = false,
+                        )
+                    }
+                } else {
+                    HapticEngine.perform(context, HapticEngine.HapticCue.CANCEL)
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL,
+            MotionEvent.ACTION_POINTER_DOWN,
+            -> {
+                cancelActiveSubGesture(immediate = false)
+            }
+        }
     }
 
     private val detector: EdgeGestureDetector =
@@ -116,7 +294,28 @@ class MainHook : IXposedHookLoadPackage {
                         )
                         return
                     }
-                    if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                    if (action == GestureConfig.ACTION_PIE_MENU) {
+                        startPieMenu(
+                            context = context,
+                            edge = edge,
+                            gesture = gesture,
+                            startX = startX,
+                            startY = startY,
+                            x = x,
+                            y = y,
+                        )
+                    } else if (action == GestureConfig.ACTION_SUB_GESTURE) {
+                        startSubGesture(
+                            context = context,
+                            edge = edge,
+                            zone = zone,
+                            gesture = gesture,
+                            startX = startX,
+                            startY = startY,
+                            x = x,
+                            y = y,
+                        )
+                    } else if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
                         GestureActionDispatcher.perform(
                             context = context,
                             edge = edge,
@@ -174,18 +373,41 @@ class MainHook : IXposedHookLoadPackage {
                             } else {
                                 longPressIndicator.complete()
                             }
-                            GestureActionDispatcher.perform(
-                                context = ctx,
-                                edge = triggered.edge,
-                                zone = triggered.zone,
-                                gesture = triggered.gesture,
-                                startX = triggered.startX,
-                                startY = triggered.startY,
-                                x = triggered.x,
-                                y = triggered.y,
-                            )
-                            if (action == GestureConfig.ACTION_ONE_HAND_TAP && !physicalTouchActive.get()) {
-                                OneHandPointer.cancel()
+                            if (action == GestureConfig.ACTION_PIE_MENU) {
+                                startPieMenu(
+                                    context = ctx,
+                                    edge = triggered.edge,
+                                    gesture = triggered.gesture,
+                                    startX = triggered.startX,
+                                    startY = triggered.startY,
+                                    x = triggered.x,
+                                    y = triggered.y,
+                                )
+                            } else if (action == GestureConfig.ACTION_SUB_GESTURE) {
+                                startSubGesture(
+                                    context = ctx,
+                                    edge = triggered.edge,
+                                    zone = triggered.zone,
+                                    gesture = triggered.gesture,
+                                    startX = triggered.startX,
+                                    startY = triggered.startY,
+                                    x = triggered.x,
+                                    y = triggered.y,
+                                )
+                            } else {
+                                GestureActionDispatcher.perform(
+                                    context = ctx,
+                                    edge = triggered.edge,
+                                    zone = triggered.zone,
+                                    gesture = triggered.gesture,
+                                    startX = triggered.startX,
+                                    startY = triggered.startY,
+                                    x = triggered.x,
+                                    y = triggered.y,
+                                )
+                                if (action == GestureConfig.ACTION_ONE_HAND_TAP && !physicalTouchActive.get()) {
+                                    OneHandPointer.cancel()
+                                }
                             }
                         }
                     pendingLongPressRunnable = runnable
@@ -687,6 +909,8 @@ class MainHook : IXposedHookLoadPackage {
                 // A new physical stream must never inherit an old pointer/claimed gesture.
                 OneHandPointer.onPhysicalDown()
                 OneHandPointer.cancel()
+                pieMenuController.cancel(immediate = true)
+                cancelActiveSubGesture(immediate = true)
                 recycleHeldTouchEvents()
             }
             MotionEvent.ACTION_UP,
@@ -696,8 +920,10 @@ class MainHook : IXposedHookLoadPackage {
         val context = systemContext ?: return EdgeGestureDetector.Decision.FORWARD
         val isDown = event.actionMasked == MotionEvent.ACTION_DOWN
         val pointerActive = OneHandPointer.isActive()
+        val pieActive = pieMenuController.isActive()
+        val subGestureActive = activeSubGesture != null
         val hasDetectorSession = synchronized(inputLock) { detector.hasActiveSession() }
-        if (isDown || pointerActive || hasDetectorSession) {
+        if (isDown || pointerActive || pieActive || subGestureActive || hasDetectorSession) {
             if (!DeviceState.canRunGestures(context)) {
                 resetInputState()
                 return EdgeGestureDetector.Decision.FORWARD
@@ -705,7 +931,32 @@ class MainHook : IXposedHookLoadPackage {
         }
 
         return try {
-            if (pointerActive && OneHandPointer.handleMotion(context, event)) {
+            if (pieActive) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> pieMenuController.updateTouch(context, event.rawX, event.rawY)
+                    MotionEvent.ACTION_UP -> {
+                        pieMenuController.finish(context, event.rawX, event.rawY)
+                        synchronized(inputLock) { detector.reset() }
+                    }
+                    MotionEvent.ACTION_CANCEL,
+                    MotionEvent.ACTION_POINTER_DOWN,
+                    -> {
+                        pieMenuController.cancel(immediate = false)
+                        synchronized(inputLock) { detector.reset() }
+                    }
+                }
+                EdgeGestureDetector.Decision.CONSUME
+            } else if (subGestureActive) {
+                handleSubGestureMotion(context, event)
+                if (
+                    event.actionMasked == MotionEvent.ACTION_UP ||
+                    event.actionMasked == MotionEvent.ACTION_CANCEL ||
+                    event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
+                ) {
+                    synchronized(inputLock) { detector.reset() }
+                }
+                EdgeGestureDetector.Decision.CONSUME
+            } else if (pointerActive && OneHandPointer.handleMotion(context, event)) {
                 if (
                     event.actionMasked == MotionEvent.ACTION_UP ||
                     event.actionMasked == MotionEvent.ACTION_CANCEL ||
@@ -846,6 +1097,8 @@ class MainHook : IXposedHookLoadPackage {
         BottomSwipeRecentsBridge.abort(activeForwarderRef.get())
         cancelScheduledLongPress()
         OneHandPointer.cancel()
+        pieMenuController.cancel(immediate = true)
+        cancelActiveSubGesture(immediate = true)
         synchronized(inputLock) { detector.reset() }
         recycleHeldTouchEvents()
     }

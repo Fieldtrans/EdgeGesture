@@ -165,6 +165,7 @@ fun ActionPage(
     settings: SettingsState,
     onSettingsChange: (SettingsState) -> Unit,
     onPreviewFocusChange: (TriggerPreviewFocus) -> Unit = {},
+    onOpenPieMenu: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalAppHaptics.current
@@ -712,6 +713,17 @@ fun ActionPage(
             }
         }
 
+        SubGestureEditorSection(
+            settings = settings,
+            onSettingsChange = onSettingsChange,
+            automationTasks = automationTasks,
+        )
+
+        PieMenuBannerCard(
+            pieConfig = settings.pieMenuConfig,
+            onClick = onOpenPieMenu,
+        )
+
         ExpandableSettingsSection(
             title = t("高级判定参数", "Advanced Timing"),
             subtitle =
@@ -994,6 +1006,8 @@ private fun ActionDropdownRow(
     val actions = remember(gesture) { actionValuesForGesture(gesture) }
     val noneTag = t("关闭", "Off")
     val pointerTag = t("指针", "Pointer")
+    val pieTag = t("扇形", "Pie")
+    val subGestureTag = t("子手势", "Sub")
     val navTag = t("导航", "Nav")
     val systemTag = t("系统", "System")
     val autoTag = t("自动化", "Auto")
@@ -1003,6 +1017,8 @@ private fun ActionDropdownRow(
                 when (action) {
                     GestureConfig.ACTION_NONE -> noneTag
                     GestureConfig.ACTION_ONE_HAND_TAP -> pointerTag
+                    GestureConfig.ACTION_PIE_MENU -> pieTag
+                    GestureConfig.ACTION_SUB_GESTURE -> subGestureTag
                     GestureConfig.ACTION_BACK,
                     GestureConfig.ACTION_HOME,
                     GestureConfig.ACTION_RECENTS,

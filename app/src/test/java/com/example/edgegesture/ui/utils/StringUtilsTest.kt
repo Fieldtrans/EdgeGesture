@@ -87,6 +87,8 @@ class StringUtilsTest {
         assertEquals("Lock Screen", actionLabel(GestureConfig.ACTION_LOCK_SCREEN))
         assertEquals("Split Screen", actionLabel(GestureConfig.ACTION_SPLIT_SCREEN))
         assertEquals("Open Automation", actionLabel(GestureConfig.ACTION_OPEN_AUTOMATION))
+        assertEquals("Open Pie Menu", actionLabel(GestureConfig.ACTION_PIE_MENU))
+        assertEquals("Sub-Gesture (Turn)", actionLabel(GestureConfig.ACTION_SUB_GESTURE))
         assertEquals("Run Automation", actionLabel("automation:task_1"))
         assertEquals("Top Zone", zoneLabel("top"))
         assertEquals("Middle Zone", zoneLabel("mid"))
@@ -109,7 +111,11 @@ class StringUtilsTest {
         assertEquals(GestureConfig.actionValues, actionValuesForGesture("swipe_in"))
         assertEquals(GestureConfig.actionValues, actionValuesForGesture("long_press"))
         assertEquals(
-            GestureConfig.actionValues.filter { it != GestureConfig.ACTION_ONE_HAND_TAP },
+            GestureConfig.actionValues.filter {
+                it != GestureConfig.ACTION_ONE_HAND_TAP &&
+                    it != GestureConfig.ACTION_PIE_MENU &&
+                    it != GestureConfig.ACTION_SUB_GESTURE
+            },
             actionValuesForGesture("double_click"),
         )
         assertEquals(listOf(GestureConfig.ACTION_NONE), actionValuesForGesture("unknown"))

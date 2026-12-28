@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.0 - 2026-12-28
+
+- Added **Pie Radial Menu** (`pie_menu`) across both LSPosed and No-Root Accessibility engines (#3):
+  - Supports **3–8 customizable slots** binding installed **Apps** (with squircle app icons & searchable app picker), **System Actions** (rendered with official Google Material 3 Rounded vector paths), and **Automation Tasks**.
+  - Styled with a zero-shadow **Liquid Glass** (`GlassSurface` + `GlassLens`) circular pin aesthetic, staggered spring bloom (`24ms`), smooth selected ↔ unselected morph, and matching floating liquid-glass title capsule.
+  - Matches EdgeGesture's Material 3 Sage Light/Dark palette by default, with full customization for **base size (`36–64dp`)**, **outer/inner radius**, **glass opacity**, and **custom M3 color presets / RGB**, plus a 1:1 interactive preview stage in Settings.
+- Added **Sub-Gestures (2-Stage Turns)** (`sub_gesture`) across both engines (#3):
+  - Supports 4 directional second-stage turns (**Up / Down / Inward / Outward**) with configurable turn distance (`28–96dp`), hysteresis release, liquid-glass directional HUD, and chaining directly into `Pie Menu`, `One-hand Tap`, apps, system actions, or automation tasks.
+- Fixed Settings navigation to maintain a proper `backStack` so pressing Back returns to the actual previous screen instead of jumping straight to Home.
+- Hardened LSPosed early-init stability by making overlay `Handler` and cache initialization lazy/null-safe and adding R8 `-keep` rules for all Pie/Sub-Gesture classes.
+
 ## 1.6.1 - 2026-12-26
 
 - Improved No-Root Accessibility double-tap and long-press reliability: switched pass-through taps to in-place `FLAG_NOT_TOUCHABLE` toggling (`updateViewLayout`) instead of tearing down/recreating edge overlays, cancelled stale pending pass-through taps on `ACTION_DOWN` and active touch sessions, added pass-through race grace (`+28ms`) and radial tap/long-press slop (`20dp` / `22dp` / `80dp` double-tap, `300ms` tap hold, `20dp` back-fallback slop), allowed long-press after a potential first tap, and raised max double-tap wait from `320ms` to `450ms` across both engines and UI (#2).

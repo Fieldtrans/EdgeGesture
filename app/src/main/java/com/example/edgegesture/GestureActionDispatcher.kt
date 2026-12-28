@@ -56,7 +56,29 @@ object GestureActionDispatcher {
     ) {
         val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
         AppLogger.i("Action", "dispatch edge=$edge zone=$zone gesture=$gesture action=$action")
+        performAction(
+            context = context,
+            action = action,
+            edge = edge,
+            gesture = gesture,
+            startX = startX,
+            startY = startY,
+            x = x,
+            y = y,
+        )
+    }
 
+    fun performAction(
+        context: Context,
+        action: String,
+        edge: EdgeGestureDetector.Edge,
+        gesture: String,
+        startX: Float,
+        startY: Float,
+        x: Float,
+        y: Float,
+        showFeedbackPulse: Boolean = true,
+    ) {
         if (!DeviceState.canRunGestures(context)) {
             AppLogger.d("Action", "gesture ignored because device is locked or screen is off")
             return
@@ -115,6 +137,11 @@ object GestureActionDispatcher {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 openAutomation(context)
             }
+            isAppAction(action) -> {
+                val pkg = extractAppPackage(action) ?: return
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                launchApp(context, pkg)
+            }
             GestureConfig.isAutomationTaskAction(action) -> {
                 val taskId = action.removePrefix(GestureConfig.ACTION_AUTOMATION_PREFIX)
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -126,8 +153,11 @@ object GestureActionDispatcher {
             }
         }
         val showPulse =
-            action != GestureConfig.ACTION_NONE &&
+            showFeedbackPulse &&
+                action != GestureConfig.ACTION_NONE &&
                 action != GestureConfig.ACTION_ONE_HAND_TAP &&
+                action != GestureConfig.ACTION_PIE_MENU &&
+                action != GestureConfig.ACTION_SUB_GESTURE &&
                 action != GestureConfig.ACTION_SCREENSHOT &&
                 action != GestureConfig.ACTION_LOCK_SCREEN
         if (showPulse) {
@@ -136,6 +166,22 @@ object GestureActionDispatcher {
             } else if (gesture != GestureConfig.GESTURE_LONG_PRESS) {
                 EdgeFeedbackOverlay.showEdgeActionPulse(context, edge, x, y, useAccessibilityLayer = false)
             }
+        }
+    }
+
+    private fun launchApp(
+        context: Context,
+        packageName: String,
+    ) {
+        runCatching {
+            val launchIntent =
+                context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?: error("no launch intent for $packageName")
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            context.startActivity(launchIntent)
+            AppLogger.i("Action", "action -> launchApp $packageName")
+        }.onFailure {
+            AppLogger.w("Action", "launchApp failed pkg=$packageName: ${it.message}", it)
         }
     }
 

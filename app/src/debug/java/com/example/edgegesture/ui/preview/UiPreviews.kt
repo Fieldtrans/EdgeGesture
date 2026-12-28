@@ -197,6 +197,49 @@ private fun ActionDetailDarkPreview() {
 }
 
 @Preview(
+    name = "Pie Menu (Light)",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 1280,
+)
+@Composable
+private fun PieMenuLightPreview() {
+    EdgeGestureTheme(darkTheme = false, dynamicColor = false) {
+        SettingsScreen(
+            settings = SettingsState.default(),
+            onSettingsChange = {},
+            onExport = {},
+            onImport = {},
+            hookStatus = sampleActiveHookStatus(),
+            onShowGuide = {},
+            initialDestination = SettingsDestination.PieMenu,
+        )
+    }
+}
+
+@Preview(
+    name = "Pie Menu (Dark)",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 1280,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun PieMenuDarkPreview() {
+    EdgeGestureTheme(darkTheme = true, dynamicColor = false) {
+        SettingsScreen(
+            settings = SettingsState.default(),
+            onSettingsChange = {},
+            onExport = {},
+            onImport = {},
+            hookStatus = sampleActiveHookStatus(),
+            onShowGuide = {},
+            initialDestination = SettingsDestination.PieMenu,
+        )
+    }
+}
+
+@Preview(
     name = "Guide Dialog",
     showBackground = true,
     widthDp = 412,

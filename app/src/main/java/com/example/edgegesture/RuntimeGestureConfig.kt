@@ -124,6 +124,10 @@ object RuntimeGestureConfig {
 
     @Volatile var bottomEdgeEnabled: Boolean = GestureConfig.DEFAULT_BOTTOM_EDGE_ENABLED
 
+    @Volatile var pieMenuConfig: PieMenuConfig = PieMenuConfig()
+
+    @Volatile var subGestureConfig: SubGestureConfig = SubGestureConfig()
+
     @Volatile var hapticFeedbackEnabled: Boolean = GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED
     private val actionByKey =
         mutableMapOf<String, String>().apply {
@@ -382,6 +386,12 @@ object RuntimeGestureConfig {
         verboseLogging = intent.getBooleanExtra(GestureConfig.KEY_VERBOSE_LOGGING, verboseLogging)
         liveRecentsSwipe = intent.getBooleanExtra(GestureConfig.KEY_LIVE_RECENTS_SWIPE, liveRecentsSwipe)
         bottomEdgeEnabled = intent.getBooleanExtra(GestureConfig.KEY_BOTTOM_EDGE_ENABLED, bottomEdgeEnabled)
+        if (intent.hasExtra(GestureConfig.KEY_PIE_MENU_JSON)) {
+            pieMenuConfig = PieMenuConfig.fromJsonString(intent.getStringExtra(GestureConfig.KEY_PIE_MENU_JSON))
+        }
+        if (intent.hasExtra(GestureConfig.KEY_SUB_GESTURE_JSON)) {
+            subGestureConfig = SubGestureConfig.fromJsonString(intent.getStringExtra(GestureConfig.KEY_SUB_GESTURE_JSON))
+        }
         hapticFeedbackEnabled = intent.getBooleanExtra(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->
@@ -535,6 +545,12 @@ object RuntimeGestureConfig {
         verboseLogging = prefs.getBoolean(GestureConfig.KEY_VERBOSE_LOGGING, verboseLogging)
         liveRecentsSwipe = prefs.getBoolean(GestureConfig.KEY_LIVE_RECENTS_SWIPE, liveRecentsSwipe)
         bottomEdgeEnabled = prefs.getBoolean(GestureConfig.KEY_BOTTOM_EDGE_ENABLED, bottomEdgeEnabled)
+        if (prefs.contains(GestureConfig.KEY_PIE_MENU_JSON)) {
+            pieMenuConfig = PieMenuConfig.fromJsonString(prefs.getString(GestureConfig.KEY_PIE_MENU_JSON, null))
+        }
+        if (prefs.contains(GestureConfig.KEY_SUB_GESTURE_JSON)) {
+            subGestureConfig = SubGestureConfig.fromJsonString(prefs.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null))
+        }
         hapticFeedbackEnabled = prefs.getBoolean(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->

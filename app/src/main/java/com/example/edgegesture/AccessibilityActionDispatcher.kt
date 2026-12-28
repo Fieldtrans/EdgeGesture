@@ -72,7 +72,29 @@ object AccessibilityActionDispatcher {
     ) {
         val action = RuntimeGestureConfig.actionFor(edge, zone, gesture)
         DebugLog.info("accessibility dispatch edge=$edge zone=$zone gesture=$gesture action=$action")
+        performAction(
+            service = service,
+            action = action,
+            edge = edge,
+            gesture = gesture,
+            startX = startX,
+            startY = startY,
+            x = x,
+            y = y,
+        )
+    }
 
+    fun performAction(
+        service: AccessibilityService,
+        action: String,
+        edge: EdgeGestureDetector.Edge,
+        gesture: String,
+        startX: Float,
+        startY: Float,
+        x: Float,
+        y: Float,
+        showFeedbackPulse: Boolean = true,
+    ) {
         if (!DeviceState.canRunGestures(service)) {
             DebugLog.info("accessibility gesture ignored because device is locked or screen is off")
             return
@@ -170,6 +192,12 @@ object AccessibilityActionDispatcher {
                 openAutomation(service)
             }
 
+            isAppAction(action) -> {
+                val pkg = extractAppPackage(action) ?: return
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                launchApp(service, pkg)
+            }
+
             GestureConfig.isAutomationTaskAction(action) -> {
                 val taskId = action.removePrefix(GestureConfig.ACTION_AUTOMATION_PREFIX)
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -187,8 +215,11 @@ object AccessibilityActionDispatcher {
             }
         }
         val showPulse =
-            action != GestureConfig.ACTION_NONE &&
+            showFeedbackPulse &&
+                action != GestureConfig.ACTION_NONE &&
                 action != GestureConfig.ACTION_ONE_HAND_TAP &&
+                action != GestureConfig.ACTION_PIE_MENU &&
+                action != GestureConfig.ACTION_SUB_GESTURE &&
                 action != GestureConfig.ACTION_SCREENSHOT &&
                 action != GestureConfig.ACTION_LOCK_SCREEN
         if (showPulse) {
@@ -197,6 +228,22 @@ object AccessibilityActionDispatcher {
             } else if (gesture != GestureConfig.GESTURE_LONG_PRESS) {
                 EdgeFeedbackOverlay.showEdgeActionPulse(service, edge, x, y, useAccessibilityLayer = true)
             }
+        }
+    }
+
+    private fun launchApp(
+        service: AccessibilityService,
+        packageName: String,
+    ) {
+        runCatching {
+            val launchIntent =
+                service.packageManager.getLaunchIntentForPackage(packageName)
+                    ?: error("no launch intent for $packageName")
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            service.startActivity(launchIntent)
+            DebugLog.info("accessibility action -> launchApp $packageName")
+        }.onFailure {
+            DebugLog.info("accessibility launchApp failed pkg=$packageName: ${it.message}")
         }
     }
 

@@ -67,6 +67,8 @@ object GestureConfig {
     const val KEY_LIVE_RECENTS_SWIPE = "live_recents_swipe"
     const val KEY_BOTTOM_EDGE_ENABLED = "bottom_edge_enabled"
     const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
+    const val KEY_PIE_MENU_JSON = "pie_menu_json"
+    const val KEY_SUB_GESTURE_JSON = "sub_gesture_json"
     const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val STATUS_PREFS_NAME = "hook_status"
@@ -89,6 +91,8 @@ object GestureConfig {
     const val ACTION_SPLIT_SCREEN = "split_screen"
     const val ACTION_OPEN_AUTOMATION = "open_automation"
     const val ACTION_POWER_MENU = "power_menu"
+    const val ACTION_PIE_MENU = "pie_menu"
+    const val ACTION_SUB_GESTURE = "sub_gesture"
     const val ACTION_AUTOMATION_PREFIX = "automation:"
     const val ACTION_TRIGGER_AUTOMATION = "com.example.edgegesture.TRIGGER_AUTOMATION"
     const val EXTRA_AUTOMATION_TASK_ID = "automation_task_id"
@@ -239,6 +243,8 @@ object GestureConfig {
         listOf(
             ACTION_NONE,
             ACTION_ONE_HAND_TAP,
+            ACTION_PIE_MENU,
+            ACTION_SUB_GESTURE,
             ACTION_BACK,
             ACTION_HOME,
             ACTION_RECENTS,
@@ -254,6 +260,8 @@ object GestureConfig {
         listOf(
             "无动作",
             "单手点击屏幕",
+            "打开 Pie 菜单",
+            "子手势（折线转向）",
             "返回",
             "主屏幕",
             "最近任务",
@@ -277,7 +285,12 @@ object GestureConfig {
             GESTURE_SWIPE_IN,
             GESTURE_LONG_PRESS,
             -> actionValues
-            GESTURE_DOUBLE_CLICK -> actionValues.filter { it != ACTION_ONE_HAND_TAP }
+            GESTURE_DOUBLE_CLICK ->
+                actionValues.filter {
+                    it != ACTION_ONE_HAND_TAP &&
+                        it != ACTION_PIE_MENU &&
+                        it != ACTION_SUB_GESTURE
+                }
             else -> listOf(ACTION_NONE)
         }
     }
@@ -345,6 +358,8 @@ object GestureConfig {
         }
         return defaultAction(edge, gesture)
     }
+
+    fun automationTaskAction(taskId: String): String = "$ACTION_AUTOMATION_PREFIX$taskId"
 
     fun isAutomationTaskAction(action: String): Boolean {
         if (!action.startsWith(ACTION_AUTOMATION_PREFIX)) return false
@@ -624,6 +639,8 @@ object GestureConfig {
         leftDoubleTapEnabled: Boolean = doubleTapEnabled,
         rightDoubleTapEnabled: Boolean = doubleTapEnabled,
         bottomEdgeEnabled: Boolean = DEFAULT_BOTTOM_EDGE_ENABLED,
+        pieMenuJson: String = PieMenuConfig().toJsonString(),
+        subGestureJson: String = SubGestureConfig().toJsonString(),
     ): Intent {
         val leftStart = leftTriggerStartPercent.coerceIn(0, 100)
         val leftEnd = leftTriggerEndPercent.coerceIn(0, 100)
@@ -649,6 +666,8 @@ object GestureConfig {
         intent.putExtra(KEY_VERBOSE_LOGGING, verboseLogging)
         intent.putExtra(KEY_LIVE_RECENTS_SWIPE, liveRecentsSwipe)
         intent.putExtra(KEY_BOTTOM_EDGE_ENABLED, bottomEdgeEnabled)
+        intent.putExtra(KEY_PIE_MENU_JSON, pieMenuJson)
+        intent.putExtra(KEY_SUB_GESTURE_JSON, subGestureJson)
         intent.putExtra(KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(blockedPackages))
         intent.putExtra(KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
         intent.putExtra(KEY_LEFT_TRIGGER_START_PERCENT, minOf(leftStart, leftEnd))

@@ -83,6 +83,7 @@ fun OverviewPage(
     onOpenTrigger: () -> Unit,
     onOpenPointer: () -> Unit,
     onOpenActions: () -> Unit,
+    onOpenPieMenu: () -> Unit = {},
     appLanguage: AppLanguage = AppLanguage.SYSTEM,
     onLanguageChange: (AppLanguage) -> Unit = {},
 ) {
@@ -262,6 +263,10 @@ fun OverviewPage(
                     modifier = Modifier.weight(1f),
                 )
             }
+            PieMenuBannerCard(
+                pieConfig = settings.pieMenuConfig,
+                onClick = onOpenPieMenu,
+            )
         }
 
         SceneGuardSection(

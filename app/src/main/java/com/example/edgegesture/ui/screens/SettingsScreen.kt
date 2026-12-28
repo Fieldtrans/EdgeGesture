@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.TouchApp
@@ -72,6 +73,7 @@ enum class SettingsDestination {
     Trigger,
     Pointer,
     Actions,
+    PieMenu,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,10 +90,33 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit = {},
 ) {
     val haptics = rememberAppHaptics(settings.hapticFeedbackEnabled)
-    var currentDestination by remember(initialDestination) { mutableStateOf(initialDestination) }
+    var backStack by remember(initialDestination) {
+        mutableStateOf(
+            if (initialDestination == SettingsDestination.Home) {
+                listOf(SettingsDestination.Home)
+            } else {
+                listOf(SettingsDestination.Home, initialDestination)
+            },
+        )
+    }
+    var navigatingForward by remember { mutableStateOf(true) }
+    val currentDestination = backStack.last()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
     var actionPreviewFocus by remember { mutableStateOf(TriggerPreviewFocus(edge = GestureConfig.EDGE_RIGHT)) }
+
+    fun navigateTo(destination: SettingsDestination) {
+        if (destination == currentDestination) return
+        navigatingForward = true
+        backStack = backStack + destination
+    }
+
+    fun navigateBack() {
+        if (backStack.size > 1) {
+            navigatingForward = false
+            backStack = backStack.dropLast(1)
+        }
+    }
 
     LaunchedEffect(currentDestination) {
         scrollBehavior.state.contentOffset = 0f
@@ -110,9 +135,9 @@ fun SettingsScreen(
             uri?.let(onImport)
         }
 
-    BackHandler(enabled = currentDestination != SettingsDestination.Home) {
+    BackHandler(enabled = backStack.size > 1) {
         haptics.click()
-        currentDestination = SettingsDestination.Home
+        navigateBack()
     }
 
     CompositionLocalProvider(LocalAppHaptics provides haptics) {
@@ -149,6 +174,7 @@ fun SettingsScreen(
                                         SettingsDestination.Trigger -> t("触发区域", "Trigger Area")
                                         SettingsDestination.Pointer -> t("指针与手感", "Pointer & Feel")
                                         SettingsDestination.Actions -> t("手势动作", "Gesture Actions")
+                                        SettingsDestination.PieMenu -> t("Pie 扇形菜单", "Pie Menu")
                                     }
                                 val destinationIcon =
                                     when (destination) {
@@ -161,6 +187,7 @@ fun SettingsScreen(
                                                 Icons.Rounded.NorthWest
                                             }
                                         SettingsDestination.Actions -> Icons.Rounded.AccountTree
+                                        SettingsDestination.PieMenu -> Icons.Rounded.PieChart
                                     }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -191,11 +218,11 @@ fun SettingsScreen(
                             }
                         },
                         navigationIcon = {
-                            if (currentDestination != SettingsDestination.Home) {
+                            if (backStack.size > 1) {
                                 IconButton(
                                     onClick = {
                                         haptics.click()
-                                        currentDestination = SettingsDestination.Home
+                                        navigateBack()
                                     },
                                 ) {
                                     Icon(
@@ -286,8 +313,7 @@ fun SettingsScreen(
                 AnimatedContent(
                     targetState = currentDestination,
                     transitionSpec = {
-                        val goingForward = targetState != SettingsDestination.Home
-                        if (goingForward) {
+                        if (navigatingForward) {
                             (
                                 slideInHorizontally(
                                     animationSpec = tween(SHARED_AXIS_DURATION_MS, easing = M3EmphasizedEasing),
@@ -334,9 +360,10 @@ fun SettingsScreen(
                                         settings = settings,
                                         onSettingsChange = onSettingsChange,
                                         hookStatus = hookStatus,
-                                        onOpenTrigger = { currentDestination = SettingsDestination.Trigger },
-                                        onOpenPointer = { currentDestination = SettingsDestination.Pointer },
-                                        onOpenActions = { currentDestination = SettingsDestination.Actions },
+                                        onOpenTrigger = { navigateTo(SettingsDestination.Trigger) },
+                                        onOpenPointer = { navigateTo(SettingsDestination.Pointer) },
+                                        onOpenActions = { navigateTo(SettingsDestination.Actions) },
+                                        onOpenPieMenu = { navigateTo(SettingsDestination.PieMenu) },
                                         appLanguage = appLanguage,
                                         onLanguageChange = onLanguageChange,
                                     )
@@ -380,6 +407,24 @@ fun SettingsScreen(
                                         settings = settings,
                                         onSettingsChange = onSettingsChange,
                                         onPreviewFocusChange = { actionPreviewFocus = it },
+                                        onOpenPieMenu = { navigateTo(SettingsDestination.PieMenu) },
+                                    )
+                                }
+                            }
+                        }
+                        SettingsDestination.PieMenu -> {
+                            LazyColumn(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = PAGE_BOTTOM_SPACING),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                item {
+                                    PieMenuPage(
+                                        settings = settings,
+                                        onSettingsChange = onSettingsChange,
                                     )
                                 }
                             }

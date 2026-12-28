@@ -2,6 +2,8 @@ package com.example.edgegesture.ui.utils
 
 import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.extractAppPackage
+import com.example.edgegesture.isAppAction
 
 fun t(
     zh: String,
@@ -38,6 +40,8 @@ fun actionLabel(action: String): String {
     return when {
         action == GestureConfig.ACTION_NONE -> t("无动作", "No Action")
         action == GestureConfig.ACTION_ONE_HAND_TAP -> t("单手点击屏幕", "One-Hand Tap")
+        action == GestureConfig.ACTION_PIE_MENU -> t("打开 Pie 菜单", "Open Pie Menu")
+        action == GestureConfig.ACTION_SUB_GESTURE -> t("子手势（折线转向）", "Sub-Gesture (Turn)")
         action == GestureConfig.ACTION_BACK -> t("返回", "Back")
         action == GestureConfig.ACTION_HOME -> t("主屏幕", "Home")
         action == GestureConfig.ACTION_RECENTS -> t("最近任务", "Recents")
@@ -48,6 +52,11 @@ fun actionLabel(action: String): String {
         action == GestureConfig.ACTION_LOCK_SCREEN -> t("锁屏", "Lock Screen")
         action == GestureConfig.ACTION_SPLIT_SCREEN -> t("分屏", "Split Screen")
         action == GestureConfig.ACTION_OPEN_AUTOMATION -> t("打开自动化", "Open Automation")
+        isAppAction(action) -> {
+            val pkg = extractAppPackage(action).orEmpty()
+            val shortName = pkg.substringAfterLast('.').ifBlank { pkg }
+            t("启动：$shortName", "Launch: $shortName")
+        }
         action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> t("运行自动化", "Run Automation")
         else -> action
     }

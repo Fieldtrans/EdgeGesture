@@ -640,6 +640,8 @@ class EdgeAccessibilityService : AccessibilityService() {
         private var session: TouchSession? = null
         private var pendingTap: PendingTap? = null
         private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = true)
+        private val pieMenuController = PieMenuController(useAccessibilityLayer = true)
+        private val subGestureHud = SubGestureHudOverlay(useAccessibilityLayer = true)
 
         fun hasActiveSession(): Boolean = session != null
 
@@ -647,9 +649,72 @@ class EdgeAccessibilityService : AccessibilityService() {
             cancelLongPress(session)
             longPressIndicator.dismissImmediate()
             session?.pointerController?.cancel(immediate = true)
+            pieMenuController.cancel(immediate = true)
+            subGestureHud.dismiss(confirmed = false, immediate = true)
             session = null
             pendingTap?.passThroughTap?.let { service.cancelPassThroughTap(it) }
             pendingTap = null
+        }
+
+        private fun startPieMenu(
+            target: TouchSession,
+            gesture: String,
+            x: Float,
+            y: Float,
+        ) {
+            val config = RuntimeGestureConfig.pieMenuConfig.sanitized()
+            target.pieActive = true
+            HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
+            pieMenuController.show(
+                context = service,
+                edge = edge,
+                anchorX = x,
+                anchorY = y,
+                config = config,
+            ) { selectedSlot ->
+                AccessibilityActionDispatcher.performAction(
+                    service = service,
+                    action = selectedSlot.action,
+                    edge = edge,
+                    gesture = gesture,
+                    startX = target.downX,
+                    startY = target.downY,
+                    x = x,
+                    y = y,
+                    showFeedbackPulse = false,
+                )
+            }
+        }
+
+        private fun startSubGesture(
+            target: TouchSession,
+            x: Float,
+            y: Float,
+        ) {
+            val subConfig = RuntimeGestureConfig.subGestureConfig.sanitized()
+            if (!subConfig.hasAnyAction()) return
+            val density = service.resources.displayMetrics.density.coerceAtLeast(1f)
+            target.subGestureTracker =
+                SubGestureTracker(
+                    side = edgeToPieAnchorSide(edge),
+                    anchorX = x,
+                    anchorY = y,
+                    stepDistancePx = subConfig.stepDistanceDp * density,
+                )
+            target.subGestureConfig = subConfig
+            val pieCfg = RuntimeGestureConfig.pieMenuConfig
+            HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
+            subGestureHud.show(
+                context = service,
+                edge = edge,
+                anchorX = x,
+                anchorY = y,
+                config = subConfig,
+                highlightColor = pieCfg.highlightColor,
+                backgroundColor = pieCfg.backgroundColor,
+                panelAlpha = pieCfg.panelAlpha,
+                useDynamicM3 = pieCfg.useDynamicM3,
+            )
         }
 
         private fun cancelLongPress(target: TouchSession?) {
@@ -673,6 +738,8 @@ class EdgeAccessibilityService : AccessibilityService() {
                     }
                     cancelLongPress(session)
                     session?.pointerController?.cancel(immediate = true)
+                    pieMenuController.cancel(immediate = true)
+                    subGestureHud.dismiss(confirmed = false, immediate = true)
                     service.cancelPendingPassThrough()
                     val zone =
                         fixedZone
@@ -751,6 +818,21 @@ class EdgeAccessibilityService : AccessibilityService() {
                                         ).also {
                                             it.start(newSession.lastX, newSession.lastY)
                                         }
+                                } else if (action == GestureConfig.ACTION_PIE_MENU) {
+                                    newSession.actionDispatched = true
+                                    startPieMenu(
+                                        target = newSession,
+                                        gesture = GestureConfig.GESTURE_LONG_PRESS,
+                                        x = newSession.lastX,
+                                        y = newSession.lastY,
+                                    )
+                                } else if (action == GestureConfig.ACTION_SUB_GESTURE) {
+                                    newSession.actionDispatched = true
+                                    startSubGesture(
+                                        target = newSession,
+                                        x = newSession.lastX,
+                                        y = newSession.lastY,
+                                    )
                                 } else {
                                     newSession.actionDispatched = true
                                     AccessibilityActionDispatcher.perform(
@@ -777,6 +859,10 @@ class EdgeAccessibilityService : AccessibilityService() {
                     if (activePointer != null) {
                         activePointer.cancel()
                         session = null
+                    } else if (session?.pieActive == true || session?.subGestureTracker != null) {
+                        pieMenuController.cancel(immediate = false)
+                        subGestureHud.dismiss(confirmed = false, immediate = false)
+                        session = null
                     }
                     true
                 }
@@ -797,6 +883,8 @@ class EdgeAccessibilityService : AccessibilityService() {
                     )
                     cancelLongPress(session)
                     session?.pointerController?.cancel()
+                    pieMenuController.cancel(immediate = false)
+                    subGestureHud.dismiss(confirmed = false, immediate = false)
                     session = null
                     true
                 }
@@ -809,6 +897,53 @@ class EdgeAccessibilityService : AccessibilityService() {
             val current = session ?: return
             current.lastX = event.rawX
             current.lastY = event.rawY
+            if (current.pieActive) {
+                pieMenuController.updateTouch(service, event.rawX, event.rawY)
+                return
+            }
+            val subTracker = current.subGestureTracker
+            val subConfig = current.subGestureConfig
+            if (subTracker != null && subConfig != null) {
+                val previous = subTracker.selectedDirection
+                val next = subTracker.onMove(event.rawX, event.rawY)
+                if (subTracker.hasDirectionChanged(previous, next)) {
+                    if (next != null && subConfig.actionFor(next) != GestureConfig.ACTION_NONE) {
+                        HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
+                    }
+                }
+                subGestureHud.update(next, event.rawX, event.rawY)
+                if (next != null) {
+                    val action = subConfig.actionFor(next)
+                    if (action == GestureConfig.ACTION_PIE_MENU) {
+                        current.subGestureTracker = null
+                        current.subGestureConfig = null
+                        subGestureHud.dismiss(confirmed = true, immediate = false)
+                        startPieMenu(
+                            target = current,
+                            gesture = current.claimedGesture ?: GestureConfig.GESTURE_SWIPE_IN,
+                            x = event.rawX,
+                            y = event.rawY,
+                        )
+                    } else if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
+                        current.subGestureTracker = null
+                        current.subGestureConfig = null
+                        subGestureHud.dismiss(confirmed = true, immediate = false)
+                        current.pointerController =
+                            AccessibilityPointerController(
+                                service = service,
+                                edge = edge,
+                                screenWidth = screenWidth,
+                                screenHeight = screenHeight,
+                                downX = current.downX,
+                                downY = current.downY,
+                                notificationOnly = false,
+                            ).also {
+                                it.start(event.rawX, event.rawY)
+                            }
+                    }
+                }
+                return
+            }
             current.pointerController?.let {
                 it.moveTo(event.rawX, event.rawY)
                 return
@@ -888,6 +1023,23 @@ class EdgeAccessibilityService : AccessibilityService() {
                         it.start(event.rawX, event.rawY)
                     }
                 DebugLog.info("accessibility pointer started edge=$edge zone=${current.zone} gesture=$matchedGesture")
+            } else if (action == GestureConfig.ACTION_PIE_MENU) {
+                current.actionDispatched = true
+                startPieMenu(
+                    target = current,
+                    gesture = matchedGesture,
+                    x = event.rawX,
+                    y = event.rawY,
+                )
+                DebugLog.info("accessibility pie menu started edge=$edge zone=${current.zone} gesture=$matchedGesture")
+            } else if (action == GestureConfig.ACTION_SUB_GESTURE) {
+                current.actionDispatched = true
+                startSubGesture(
+                    target = current,
+                    x = event.rawX,
+                    y = event.rawY,
+                )
+                DebugLog.info("accessibility sub-gesture started edge=$edge zone=${current.zone} gesture=$matchedGesture")
             } else {
                 DebugLog.info("accessibility swipe confirmed edge=$edge zone=${current.zone} gesture=$matchedGesture")
             }
@@ -897,6 +1049,36 @@ class EdgeAccessibilityService : AccessibilityService() {
             val current = session ?: return
             cancelLongPress(current)
             session = null
+
+            if (current.pieActive) {
+                pieMenuController.finish(service, event.rawX, event.rawY)
+                return
+            }
+
+            val subTracker = current.subGestureTracker
+            val subConfig = current.subGestureConfig
+            if (subTracker != null && subConfig != null) {
+                val finalDirection = subTracker.onMove(event.rawX, event.rawY)
+                val action = finalDirection?.let { subConfig.actionFor(it) } ?: GestureConfig.ACTION_NONE
+                val confirmed = action != GestureConfig.ACTION_NONE
+                subGestureHud.dismiss(confirmed = confirmed, immediate = false)
+                if (confirmed) {
+                    AccessibilityActionDispatcher.performAction(
+                        service = service,
+                        action = action,
+                        edge = edge,
+                        gesture = current.claimedGesture ?: GestureConfig.GESTURE_SWIPE_IN,
+                        startX = current.downX,
+                        startY = current.downY,
+                        x = event.rawX,
+                        y = event.rawY,
+                        showFeedbackPulse = false,
+                    )
+                } else {
+                    HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
+                }
+                return
+            }
 
             current.pointerController?.let {
                 it.moveTo(event.rawX, event.rawY)
@@ -1052,6 +1234,9 @@ class EdgeAccessibilityService : AccessibilityService() {
             var nativeBackFallbackArmed: Boolean = false,
             var longPressRunnable: Runnable? = null,
             var pointerController: AccessibilityPointerController? = null,
+            var pieActive: Boolean = false,
+            var subGestureTracker: SubGestureTracker? = null,
+            var subGestureConfig: SubGestureConfig? = null,
         )
 
         private data class PendingTap(
