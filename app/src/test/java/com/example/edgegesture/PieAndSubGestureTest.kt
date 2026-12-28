@@ -82,6 +82,7 @@ class PieAndSubGestureTest {
                 inwardAction = appAction("com.example.demo"),
                 outwardAction = GestureConfig.ACTION_BACK,
                 stepDistanceDp = 10,
+                hudScalePercent = 200,
             )
         val restored = SubGestureConfig.fromJsonString(raw.toJsonString())
         assertEquals(ACTION_PIE_MENU, restored.upAction)
@@ -89,6 +90,7 @@ class PieAndSubGestureTest {
         assertEquals("app:com.example.demo", restored.inwardAction)
         assertEquals(GestureConfig.ACTION_BACK, restored.outwardAction)
         assertEquals(SubGestureConfig.MIN_STEP_DISTANCE_DP, restored.stepDistanceDp)
+        assertEquals(SubGestureConfig.MAX_HUD_SCALE_PERCENT, restored.hudScalePercent)
         assertTrue(restored.hasAnyAction())
     }
 
@@ -155,8 +157,17 @@ class PieAndSubGestureTest {
                 anchorX = 100f,
                 anchorY = 1000f,
                 stepDistancePx = 100f,
+                initialSwipeDirection = SubGestureDirection.INWARD,
             )
-        assertEquals(SubGestureDirection.INWARD, leftTracker.onMove(220f, 1000f))
+        // Diagonal 45° dead-zone stays neutral instead of misfiring
+        assertNull(leftTracker.onMove(190f, 910f))
+        // Initial swipe momentum guard: 110px inward (< 128px) does not fire INWARD immediately
+        assertNull(leftTracker.onMove(210f, 1000f))
+        // Beyond 1.28x initial-axis threshold locks INWARD
+        assertEquals(SubGestureDirection.INWARD, leftTracker.onMove(235f, 1000f))
+        // Sticky switch hysteresis: slight upward wobble while INWARD stays INWARD
+        assertEquals(SubGestureDirection.INWARD, leftTracker.onMove(210f, 910f))
+        // Clear outward pull switches cleanly
         assertEquals(SubGestureDirection.OUTWARD, leftTracker.onMove(-20f, 1000f))
     }
 
@@ -201,7 +212,9 @@ class PieAndSubGestureTest {
         val swipeInActions = GestureConfig.actionValuesForGesture(GestureConfig.GESTURE_SWIPE_IN)
         assertNotNull(swipeInActions.firstOrNull { it == GestureConfig.ACTION_PIE_MENU })
         val doubleTapActions = GestureConfig.actionValuesForGesture(GestureConfig.GESTURE_DOUBLE_CLICK)
-        assertFalse(GestureConfig.ACTION_PIE_MENU in doubleTapActions)
+        assertTrue(GestureConfig.ACTION_PIE_MENU in doubleTapActions)
+        assertFalse(GestureConfig.ACTION_ONE_HAND_TAP in doubleTapActions)
+        assertFalse(GestureConfig.ACTION_SUB_GESTURE in doubleTapActions)
     }
 
     @Test

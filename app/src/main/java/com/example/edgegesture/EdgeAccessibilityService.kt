@@ -661,9 +661,10 @@ class EdgeAccessibilityService : AccessibilityService() {
             gesture: String,
             x: Float,
             y: Float,
+            tapToSelect: Boolean = false,
         ) {
             val config = RuntimeGestureConfig.pieMenuConfig.sanitized()
-            target.pieActive = true
+            target.pieActive = !tapToSelect
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             pieMenuController.show(
                 context = service,
@@ -671,6 +672,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                 anchorX = x,
                 anchorY = y,
                 config = config,
+                tapToSelect = tapToSelect,
             ) { selectedSlot ->
                 AccessibilityActionDispatcher.performAction(
                     service = service,
@@ -679,6 +681,37 @@ class EdgeAccessibilityService : AccessibilityService() {
                     gesture = gesture,
                     startX = target.downX,
                     startY = target.downY,
+                    x = x,
+                    y = y,
+                    showFeedbackPulse = false,
+                )
+            }
+        }
+
+        private fun startTapToSelectPieMenu(
+            gesture: String,
+            startX: Float,
+            startY: Float,
+            x: Float,
+            y: Float,
+        ) {
+            val config = RuntimeGestureConfig.pieMenuConfig.sanitized()
+            HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
+            pieMenuController.show(
+                context = service,
+                edge = edge,
+                anchorX = x,
+                anchorY = y,
+                config = config,
+                tapToSelect = true,
+            ) { selectedSlot ->
+                AccessibilityActionDispatcher.performAction(
+                    service = service,
+                    action = selectedSlot.action,
+                    edge = edge,
+                    gesture = gesture,
+                    startX = startX,
+                    startY = startY,
                     x = x,
                     y = y,
                     showFeedbackPulse = false,
@@ -700,8 +733,11 @@ class EdgeAccessibilityService : AccessibilityService() {
                     anchorX = x,
                     anchorY = y,
                     stepDistancePx = subConfig.stepDistanceDp * density,
+                    initialSwipeDirection = initialSubGestureDirectionFor(target.claimedGesture),
                 )
             target.subGestureConfig = subConfig
+            target.subGestureLockedDirection = null
+            target.subGestureLockedSinceMs = 0L
             val pieCfg = RuntimeGestureConfig.pieMenuConfig
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             subGestureHud.show(
@@ -907,13 +943,19 @@ class EdgeAccessibilityService : AccessibilityService() {
                 val previous = subTracker.selectedDirection
                 val next = subTracker.onMove(event.rawX, event.rawY)
                 if (subTracker.hasDirectionChanged(previous, next)) {
+                    current.subGestureLockedDirection = next
+                    current.subGestureLockedSinceMs = event.eventTime
                     if (next != null && subConfig.actionFor(next) != GestureConfig.ACTION_NONE) {
                         HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
                     }
                 }
                 subGestureHud.update(next, event.rawX, event.rawY)
-                if (next != null) {
-                    val action = subConfig.actionFor(next)
+                val heldEnough =
+                    next != null &&
+                        current.subGestureLockedDirection == next &&
+                        event.eventTime - current.subGestureLockedSinceMs >= SubGestureTracker.ESCALATION_HOLD_MS
+                if (heldEnough) {
+                    val action = subConfig.actionFor(next!!)
                     if (action == GestureConfig.ACTION_PIE_MENU) {
                         current.subGestureTracker = null
                         current.subGestureConfig = null
@@ -923,6 +965,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                             gesture = current.claimedGesture ?: GestureConfig.GESTURE_SWIPE_IN,
                             x = event.rawX,
                             y = event.rawY,
+                            tapToSelect = false,
                         )
                     } else if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
                         current.subGestureTracker = null
@@ -1062,7 +1105,15 @@ class EdgeAccessibilityService : AccessibilityService() {
                 val action = finalDirection?.let { subConfig.actionFor(it) } ?: GestureConfig.ACTION_NONE
                 val confirmed = action != GestureConfig.ACTION_NONE
                 subGestureHud.dismiss(confirmed = confirmed, immediate = false)
-                if (confirmed) {
+                if (action == GestureConfig.ACTION_PIE_MENU) {
+                    startTapToSelectPieMenu(
+                        gesture = current.claimedGesture ?: GestureConfig.GESTURE_SWIPE_IN,
+                        startX = current.downX,
+                        startY = current.downY,
+                        x = event.rawX,
+                        y = event.rawY,
+                    )
+                } else if (confirmed && action != GestureConfig.ACTION_ONE_HAND_TAP) {
                     AccessibilityActionDispatcher.performAction(
                         service = service,
                         action = action,
@@ -1140,16 +1191,26 @@ class EdgeAccessibilityService : AccessibilityService() {
             if (pending != null && isMatchingDoubleTap(pending, current, currentAction, event)) {
                 service.cancelPassThroughTap(pending.passThroughTap)
                 pendingTap = null
-                AccessibilityActionDispatcher.perform(
-                    service = service,
-                    edge = edge,
-                    zone = current.zone,
-                    gesture = "double_click",
-                    startX = pending.x,
-                    startY = pending.y,
-                    x = event.rawX,
-                    y = event.rawY,
-                )
+                if (currentAction == GestureConfig.ACTION_PIE_MENU) {
+                    startTapToSelectPieMenu(
+                        gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
+                        startX = pending.x,
+                        startY = pending.y,
+                        x = event.rawX,
+                        y = event.rawY,
+                    )
+                } else {
+                    AccessibilityActionDispatcher.perform(
+                        service = service,
+                        edge = edge,
+                        zone = current.zone,
+                        gesture = "double_click",
+                        startX = pending.x,
+                        startY = pending.y,
+                        x = event.rawX,
+                        y = event.rawY,
+                    )
+                }
             } else {
                 val doubleTapEnabled = currentAction != GestureConfig.ACTION_NONE
                 val passThroughTap =
@@ -1237,6 +1298,8 @@ class EdgeAccessibilityService : AccessibilityService() {
             var pieActive: Boolean = false,
             var subGestureTracker: SubGestureTracker? = null,
             var subGestureConfig: SubGestureConfig? = null,
+            var subGestureLockedDirection: SubGestureDirection? = null,
+            var subGestureLockedSinceMs: Long = 0L,
         )
 
         private data class PendingTap(

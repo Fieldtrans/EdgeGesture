@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1 - 2026-12-28
+
+- Added **Double-Tap → Pie Radial Menu** support across both LSPosed and No-Root Accessibility engines with persistent tap-to-select / press-and-slide interaction and a 10-second idle auto-dismiss guard (#3).
+- Upgraded **Sub-Gestures (2-Stage Turns)** sizing and anti-misoperation controls (#3):
+  - Added **Sub-gesture HUD size (`75%–145%`)** scaling pills, text, center hub, and 4-way directional spread, and expanded max turn distance to `120dp`.
+  - Added 45° diagonal dead-zone (`1.22x`), sticky direction-switch hysteresis (`1.45x`), same-axis initial-swipe momentum guard (`1.28x`), and `110ms` hold-to-escalate protection before jumping into `Pie Menu` or `One-hand Tap`.
+- Refined **Pie Radial Menu** Liquid Glass material and physics:
+  - Tuned frosted thick-glass orb & floating capsule rendering (higher frosted veil, curved edge refraction wall, specular lens sheen, bottom caustic reflection, delicate `0.60dp` bevel, zero drop shadows, zero outer stepped halo).
+  - Replaced icon rotation / outer-ring highlight with a **2nd-order underdamped spring bounce** on the circular glass base (`stiffness = 460`, `damping = 15`, `impulse = 4.6`, subtle jelly stretch) while keeping official Material 3 Rounded icons upright with smooth color transition.
+  - Updated defaults (`30%` opacity, `64dp` base diameter, `190dp` spread radius), expanded customizable ranges (`36–76dp` base size, `110–230dp` spread radius), and placed opacity, base size, and spread radius sliders together on the main Pie settings card.
+
 ## 1.7.0 - 2026-12-28
 
 - Added **Pie Radial Menu** (`pie_menu`) across both LSPosed and No-Root Accessibility engines (#3):

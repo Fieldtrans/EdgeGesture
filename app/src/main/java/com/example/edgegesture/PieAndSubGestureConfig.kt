@@ -201,11 +201,11 @@ data class PieMenuConfig(
 
         const val MIN_PANEL_ALPHA = 64
         const val MAX_PANEL_ALPHA = 255
-        const val DEFAULT_PANEL_ALPHA = 216
+        const val DEFAULT_PANEL_ALPHA = 77
 
         const val MIN_OUTER_RADIUS_DP = 110
-        const val MAX_OUTER_RADIUS_DP = 220
-        const val DEFAULT_OUTER_RADIUS_DP = 156
+        const val MAX_OUTER_RADIUS_DP = 230
+        const val DEFAULT_OUTER_RADIUS_DP = 190
 
         const val MIN_INNER_RADIUS_DP = 34
         const val MAX_INNER_RADIUS_DP = 84
@@ -213,8 +213,8 @@ data class PieMenuConfig(
         const val DEFAULT_INNER_RADIUS_DP = 48
 
         const val MIN_PIN_SIZE_DP = 36
-        const val MAX_PIN_SIZE_DP = 64
-        const val DEFAULT_PIN_SIZE_DP = 46
+        const val MAX_PIN_SIZE_DP = 76
+        const val DEFAULT_PIN_SIZE_DP = 64
 
         private const val KEY_SLOTS = "slots"
         private const val KEY_SLOT_ACTION = "action"
@@ -302,6 +302,7 @@ data class SubGestureConfig(
     val inwardAction: String = GestureConfig.ACTION_HOME,
     val outwardAction: String = GestureConfig.ACTION_BACK,
     val stepDistanceDp: Int = DEFAULT_STEP_DISTANCE_DP,
+    val hudScalePercent: Int = DEFAULT_HUD_SCALE_PERCENT,
 ) {
     fun actionFor(direction: SubGestureDirection): String {
         return when (direction) {
@@ -337,6 +338,7 @@ data class SubGestureConfig(
             inwardAction = sanitizeSubGestureAction(inwardAction),
             outwardAction = sanitizeSubGestureAction(outwardAction),
             stepDistanceDp = stepDistanceDp.coerceIn(MIN_STEP_DISTANCE_DP, MAX_STEP_DISTANCE_DP),
+            hudScalePercent = hudScalePercent.coerceIn(MIN_HUD_SCALE_PERCENT, MAX_HUD_SCALE_PERCENT),
         )
     }
 
@@ -348,20 +350,26 @@ data class SubGestureConfig(
             .put(KEY_INWARD_ACTION, clean.inwardAction)
             .put(KEY_OUTWARD_ACTION, clean.outwardAction)
             .put(KEY_STEP_DISTANCE_DP, clean.stepDistanceDp)
+            .put(KEY_HUD_SCALE_PERCENT, clean.hudScalePercent)
     }
 
     fun toJsonString(): String = toJson().toString()
 
     companion object {
         const val MIN_STEP_DISTANCE_DP = 28
-        const val MAX_STEP_DISTANCE_DP = 96
+        const val MAX_STEP_DISTANCE_DP = 120
         const val DEFAULT_STEP_DISTANCE_DP = 44
+
+        const val MIN_HUD_SCALE_PERCENT = 75
+        const val MAX_HUD_SCALE_PERCENT = 145
+        const val DEFAULT_HUD_SCALE_PERCENT = 100
 
         private const val KEY_UP_ACTION = "upAction"
         private const val KEY_DOWN_ACTION = "downAction"
         private const val KEY_INWARD_ACTION = "inwardAction"
         private const val KEY_OUTWARD_ACTION = "outwardAction"
         private const val KEY_STEP_DISTANCE_DP = "stepDistanceDp"
+        private const val KEY_HUD_SCALE_PERCENT = "hudScalePercent"
 
         fun fromJson(json: JSONObject?): SubGestureConfig {
             if (json == null) return SubGestureConfig()
@@ -373,6 +381,7 @@ data class SubGestureConfig(
                     inwardAction = json.optSafeString(KEY_INWARD_ACTION, GestureConfig.ACTION_HOME),
                     outwardAction = json.optSafeString(KEY_OUTWARD_ACTION, GestureConfig.ACTION_BACK),
                     stepDistanceDp = json.optSafeInt(KEY_STEP_DISTANCE_DP, DEFAULT_STEP_DISTANCE_DP),
+                    hudScalePercent = json.optSafeInt(KEY_HUD_SCALE_PERCENT, DEFAULT_HUD_SCALE_PERCENT),
                 ).sanitized()
             } catch (_: Throwable) {
                 SubGestureConfig()
@@ -558,6 +567,15 @@ object PieGeometry {
     }
 }
 
+fun initialSubGestureDirectionFor(gesture: String?): SubGestureDirection? {
+    return when (gesture) {
+        GestureConfig.GESTURE_SWIPE_UP -> SubGestureDirection.UP
+        GestureConfig.GESTURE_SWIPE_DOWN -> SubGestureDirection.DOWN
+        GestureConfig.GESTURE_SWIPE_IN -> SubGestureDirection.INWARD
+        else -> null
+    }
+}
+
 class SubGestureTracker(
     val side: PieGeometry.PieAnchorSide,
     anchorX: Float,
@@ -593,12 +611,24 @@ class SubGestureTracker(
         if (!distance.isFinite()) return selectedDirection
 
         val releaseThreshold = stepDistancePx * HYSTERESIS_RELEASE_RATIO
-        selectedDirection =
-            when {
-                distance >= stepDistancePx -> resolveDirection(dx, dy)
-                distance < releaseThreshold -> null
-                else -> selectedDirection
+        if (distance < releaseThreshold) {
+            selectedDirection = null
+            return null
+        }
+        if (distance < stepDistancePx) {
+            return selectedDirection
+        }
+
+        val candidate = resolveDirectionWithDeadZone(dx, dy, selectedDirection) ?: return selectedDirection
+        val requiredDistance =
+            if (candidate == initialSwipeDirection && selectedDirection != candidate) {
+                stepDistancePx * INITIAL_AXIS_DISTANCE_MULTIPLIER
+            } else {
+                stepDistancePx
             }
+        if (distance >= requiredDistance) {
+            selectedDirection = candidate
+        }
         return selectedDirection
     }
 
@@ -609,13 +639,35 @@ class SubGestureTracker(
 
     fun distanceFromAnchor(): Float = hypot(currentX - anchorX, currentY - anchorY)
 
-    private fun resolveDirection(
+    private fun resolveDirectionWithDeadZone(
         dx: Float,
         dy: Float,
-    ): SubGestureDirection {
-        if (abs(dy) >= abs(dx)) {
-            return if (dy < 0f) SubGestureDirection.UP else SubGestureDirection.DOWN
+        current: SubGestureDirection?,
+    ): SubGestureDirection? {
+        val absX = abs(dx)
+        val absY = abs(dy)
+        val ratio = if (current == null) ENTER_AXIS_RATIO else SWITCH_AXIS_RATIO
+        val primaryCandidate =
+            when {
+                absY >= absX * ratio -> if (dy < 0f) SubGestureDirection.UP else SubGestureDirection.DOWN
+                absX >= absY * ratio -> resolveHorizontal(dx)
+                else -> null
+            }
+        if (primaryCandidate != null) return primaryCandidate
+        if (current != null) {
+            val keepsCurrentAxis =
+                when (current) {
+                    SubGestureDirection.UP -> dy < 0f && absY * SWITCH_AXIS_RATIO >= absX
+                    SubGestureDirection.DOWN -> dy > 0f && absY * SWITCH_AXIS_RATIO >= absX
+                    SubGestureDirection.INWARD -> resolveHorizontal(dx) == SubGestureDirection.INWARD && absX * SWITCH_AXIS_RATIO >= absY
+                    SubGestureDirection.OUTWARD -> resolveHorizontal(dx) == SubGestureDirection.OUTWARD && absX * SWITCH_AXIS_RATIO >= absY
+                }
+            if (keepsCurrentAxis) return current
         }
+        return null
+    }
+
+    private fun resolveHorizontal(dx: Float): SubGestureDirection {
         return when (side) {
             PieGeometry.PieAnchorSide.LEFT -> {
                 if (dx > 0f) SubGestureDirection.INWARD else SubGestureDirection.OUTWARD
@@ -633,6 +685,10 @@ class SubGestureTracker(
 
     companion object {
         const val HYSTERESIS_RELEASE_RATIO = 0.68f
+        const val ENTER_AXIS_RATIO = 1.22f
+        const val SWITCH_AXIS_RATIO = 1.45f
+        const val INITIAL_AXIS_DISTANCE_MULTIPLIER = 1.28f
+        const val ESCALATION_HOLD_MS = 110L
         private const val MIN_STEP_PX = 1f
     }
 }

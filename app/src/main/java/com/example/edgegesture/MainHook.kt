@@ -72,6 +72,8 @@ class MainHook : IXposedHookLoadPackage {
         val startY: Float,
         val tracker: SubGestureTracker,
         val config: SubGestureConfig,
+        var lockedDirection: SubGestureDirection? = null,
+        var lockedSinceMs: Long = 0L,
     )
 
     @Volatile private var activeSubGesture: SubGestureSession? = null
@@ -116,6 +118,7 @@ class MainHook : IXposedHookLoadPackage {
         startY: Float,
         x: Float,
         y: Float,
+        tapToSelect: Boolean = (gesture == GestureConfig.GESTURE_DOUBLE_CLICK),
     ) {
         val config = RuntimeGestureConfig.pieMenuConfig.sanitized()
         HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
@@ -125,6 +128,7 @@ class MainHook : IXposedHookLoadPackage {
             anchorX = x,
             anchorY = y,
             config = config,
+            tapToSelect = tapToSelect,
         ) { selectedSlot ->
             mainHandler.post {
                 GestureActionDispatcher.performAction(
@@ -140,7 +144,7 @@ class MainHook : IXposedHookLoadPackage {
                 )
             }
         }
-        if (!physicalTouchActive.get()) {
+        if (!tapToSelect && !physicalTouchActive.get()) {
             pieMenuController.cancel(immediate = true)
         }
     }
@@ -164,6 +168,7 @@ class MainHook : IXposedHookLoadPackage {
                 anchorX = x,
                 anchorY = y,
                 stepDistancePx = subConfig.stepDistanceDp * density,
+                initialSwipeDirection = initialSubGestureDirectionFor(gesture),
             )
         activeSubGesture =
             SubGestureSession(
@@ -203,13 +208,19 @@ class MainHook : IXposedHookLoadPackage {
                 val previous = session.tracker.selectedDirection
                 val next = session.tracker.onMove(event.rawX, event.rawY)
                 if (session.tracker.hasDirectionChanged(previous, next)) {
+                    session.lockedDirection = next
+                    session.lockedSinceMs = event.eventTime
                     if (next != null && session.config.actionFor(next) != GestureConfig.ACTION_NONE) {
                         HapticEngine.perform(context, HapticEngine.HapticCue.THRESHOLD_TICK)
                     }
                 }
                 subGestureHud.update(next, event.rawX, event.rawY)
-                if (next != null) {
-                    val action = session.config.actionFor(next)
+                val heldEnough =
+                    next != null &&
+                        session.lockedDirection == next &&
+                        event.eventTime - session.lockedSinceMs >= SubGestureTracker.ESCALATION_HOLD_MS
+                if (heldEnough) {
+                    val action = session.config.actionFor(next!!)
                     if (action == GestureConfig.ACTION_PIE_MENU) {
                         activeSubGesture = null
                         subGestureHud.dismiss(confirmed = true, immediate = false)
@@ -221,6 +232,7 @@ class MainHook : IXposedHookLoadPackage {
                             startY = session.startY,
                             x = event.rawX,
                             y = event.rawY,
+                            tapToSelect = false,
                         )
                     } else if (action == GestureConfig.ACTION_ONE_HAND_TAP) {
                         activeSubGesture = null
@@ -237,7 +249,18 @@ class MainHook : IXposedHookLoadPackage {
                 val action = finalDirection?.let { session.config.actionFor(it) } ?: GestureConfig.ACTION_NONE
                 val confirmed = action != GestureConfig.ACTION_NONE
                 subGestureHud.dismiss(confirmed = confirmed, immediate = false)
-                if (confirmed) {
+                if (action == GestureConfig.ACTION_PIE_MENU) {
+                    startPieMenu(
+                        context = context,
+                        edge = session.edge,
+                        gesture = session.gesture,
+                        startX = session.startX,
+                        startY = session.startY,
+                        x = event.rawX,
+                        y = event.rawY,
+                        tapToSelect = true,
+                    )
+                } else if (confirmed && action != GestureConfig.ACTION_ONE_HAND_TAP) {
                     mainHandler.post {
                         GestureActionDispatcher.performAction(
                             context = context,
@@ -909,7 +932,9 @@ class MainHook : IXposedHookLoadPackage {
                 // A new physical stream must never inherit an old pointer/claimed gesture.
                 OneHandPointer.onPhysicalDown()
                 OneHandPointer.cancel()
-                pieMenuController.cancel(immediate = true)
+                if (!pieMenuController.isTapToSelectActive()) {
+                    pieMenuController.cancel(immediate = true)
+                }
                 cancelActiveSubGesture(immediate = true)
                 recycleHeldTouchEvents()
             }
@@ -933,7 +958,9 @@ class MainHook : IXposedHookLoadPackage {
         return try {
             if (pieActive) {
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_MOVE -> pieMenuController.updateTouch(context, event.rawX, event.rawY)
+                    MotionEvent.ACTION_DOWN,
+                    MotionEvent.ACTION_MOVE,
+                    -> pieMenuController.updateTouch(context, event.rawX, event.rawY)
                     MotionEvent.ACTION_UP -> {
                         pieMenuController.finish(context, event.rawX, event.rawY)
                         synchronized(inputLock) { detector.reset() }

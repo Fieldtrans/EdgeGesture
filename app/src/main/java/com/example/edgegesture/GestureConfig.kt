@@ -288,7 +288,6 @@ object GestureConfig {
             GESTURE_DOUBLE_CLICK ->
                 actionValues.filter {
                     it != ACTION_ONE_HAND_TAP &&
-                        it != ACTION_PIE_MENU &&
                         it != ACTION_SUB_GESTURE
                 }
             else -> listOf(ACTION_NONE)

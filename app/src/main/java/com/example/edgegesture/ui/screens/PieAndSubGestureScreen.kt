@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -535,10 +536,10 @@ fun PieMenuPage(
             }
         }
 
-        // 2. Appearance & Opacity Card
+        // 2. Appearance, Size & Opacity Card
         val isDarkTheme = isSystemInDarkTheme()
         SettingsSection(
-            title = t("液态玻璃与配色", "Liquid Glass & Colors"),
+            title = t("液态玻璃与尺寸", "Liquid Glass & Size"),
             icon = Icons.Rounded.Palette,
         ) {
             SettingSwitch(
@@ -552,10 +553,25 @@ fun PieMenuPage(
 
             SettingsDivider()
 
+            val defaultAlphaPercent = alphaToPercent(PieMenuConfig.DEFAULT_PANEL_ALPHA)
+            SettingSlider(
+                title = t("玻璃总不透明度", "Glass opacity"),
+                valueText = "$alphaPercent%",
+                description = t("低值更清透轻盈，高值更偏向浓磨砂玉质感（默认 30%）", "Lower for airy glass, higher for dense frosted jade (default 30%)"),
+                value = alphaPercent,
+                range = MIN_ALPHA_PERCENT..MAX_ALPHA_PERCENT,
+                defaultValue = defaultAlphaPercent,
+                onValueChange = { nextPercent ->
+                    updateConfig { it.copy(panelAlpha = percentToAlpha(nextPercent)) }
+                },
+            )
+
+            SettingsDivider()
+
             SettingSlider(
                 title = t("图标底座大小", "Glass base size"),
                 valueText = "${config.pinSizeDp} dp",
-                description = t("调整液态玻璃圆形底座与透镜直径", "Adjust diameter of circular glass bases"),
+                description = t("自定义液态玻璃圆形底座直径（默认 64dp）", "Customize circular glass base diameter (default 64dp)"),
                 value = config.pinSizeDp,
                 range = PieMenuConfig.MIN_PIN_SIZE_DP..PieMenuConfig.MAX_PIN_SIZE_DP,
                 defaultValue = PieMenuConfig.DEFAULT_PIN_SIZE_DP,
@@ -566,16 +582,15 @@ fun PieMenuPage(
 
             SettingsDivider()
 
-            val defaultAlphaPercent = alphaToPercent(PieMenuConfig.DEFAULT_PANEL_ALPHA)
             SettingSlider(
-                title = t("玻璃不透明度", "Glass opacity"),
-                valueText = "$alphaPercent%",
-                description = t("轻盈通透与清晰辨识之间自由权衡", "Balance airy glass translucency and clarity"),
-                value = alphaPercent,
-                range = MIN_ALPHA_PERCENT..MAX_ALPHA_PERCENT,
-                defaultValue = defaultAlphaPercent,
-                onValueChange = { nextPercent ->
-                    updateConfig { it.copy(panelAlpha = percentToAlpha(nextPercent)) }
+                title = t("扇形展开大小", "Pie spread radius"),
+                valueText = "${config.outerRadiusDp} dp",
+                description = t("自定义扇形展开半径与各底座间距（默认 190dp）", "Customize overall Pie fan spread radius (default 190dp)"),
+                value = config.outerRadiusDp,
+                range = PieMenuConfig.MIN_OUTER_RADIUS_DP..PieMenuConfig.MAX_OUTER_RADIUS_DP,
+                defaultValue = PieMenuConfig.DEFAULT_OUTER_RADIUS_DP,
+                onValueChange = { nextOuter ->
+                    updateConfig { it.copy(outerRadiusDp = nextOuter) }
                 },
             )
 
@@ -612,7 +627,7 @@ fun PieMenuPage(
             )
         }
 
-        // 3. Single Progressive Disclosure for Custom RGB & Fan Geometry
+        // 3. Single Progressive Disclosure for Custom RGB & Center Cancel Zone
         val maxInnerRadius =
             minOf(
                 PieMenuConfig.MAX_INNER_RADIUS_DP,
@@ -620,11 +635,11 @@ fun PieMenuPage(
             ).coerceAtLeast(PieMenuConfig.MIN_INNER_RADIUS_DP)
 
         ExpandableSettingsSection(
-            title = t("高级外观与尺寸", "Advanced Colors & Size"),
+            title = t("高级配色与取消区", "Advanced RGB & Cancel Zone"),
             subtitle =
                 t(
-                    "外径 ${config.outerRadiusDp}dp · 中心 ${config.innerRadiusDp}dp · 自定义 RGB",
-                    "Outer ${config.outerRadiusDp}dp · Center ${config.innerRadiusDp}dp · Custom RGB",
+                    "中心取消区 ${config.innerRadiusDp}dp · 自定义 RGB",
+                    "Cancel zone ${config.innerRadiusDp}dp · Custom RGB",
                 ),
         ) {
             val activeColor =
@@ -699,18 +714,6 @@ fun PieMenuPage(
 
                 SettingsDivider()
 
-                SettingSlider(
-                    title = t("扇形外径", "Outer radius"),
-                    valueText = "${config.outerRadiusDp} dp",
-                    description = t("控制扇形展开覆盖范围", "Overall reach of the Pie fan"),
-                    value = config.outerRadiusDp,
-                    range = PieMenuConfig.MIN_OUTER_RADIUS_DP..PieMenuConfig.MAX_OUTER_RADIUS_DP,
-                    defaultValue = PieMenuConfig.DEFAULT_OUTER_RADIUS_DP,
-                    onValueChange = { nextOuter ->
-                        updateConfig { it.copy(outerRadiusDp = nextOuter) }
-                    },
-                )
-                SettingsDivider()
                 SettingSlider(
                     title = t("中心取消区", "Center cancel zone"),
                     valueText = "${config.innerRadiusDp} dp",
@@ -844,8 +847,8 @@ fun SubGestureEditorSection(
 
     val subtitle =
         t(
-            "已配 $activeDirectionCount/4 个转向 · 距离 ${subConfig.stepDistanceDp}dp",
-            "$activeDirectionCount/4 directions · ${subConfig.stepDistanceDp}dp step",
+            "已配 $activeDirectionCount/4 · 大小 ${subConfig.hudScalePercent}% · 距离 ${subConfig.stepDistanceDp}dp",
+            "$activeDirectionCount/4 turns · ${subConfig.hudScalePercent}% size · ${subConfig.stepDistanceDp}dp",
         )
 
     ExpandableSettingsSection(
@@ -926,9 +929,23 @@ fun SubGestureEditorSection(
             SettingsDivider()
 
             SettingSlider(
+                title = t("子手势界面大小", "Sub-gesture HUD size"),
+                valueText = "${subConfig.hudScalePercent}%",
+                description = t("调节四向胶囊尺寸与展开间距，减少误触", "Scale pill size and directional spread to prevent mistouches"),
+                value = subConfig.hudScalePercent,
+                range = SubGestureConfig.MIN_HUD_SCALE_PERCENT..SubGestureConfig.MAX_HUD_SCALE_PERCENT,
+                defaultValue = SubGestureConfig.DEFAULT_HUD_SCALE_PERCENT,
+                onValueChange = { nextScale ->
+                    updateSubConfig { it.copy(hudScalePercent = nextScale) }
+                },
+            )
+
+            SettingsDivider()
+
+            SettingSlider(
                 title = t("转向触发距离", "Turn distance"),
                 valueText = "${subConfig.stepDistanceDp} dp",
-                description = t("进入子手势后，继续滑出该距离即可锁定方向", "Distance to lock a turn direction"),
+                description = t("进入子手势后，继续滑出该距离即可锁定方向（含斜向防误触死区）", "Distance to lock a turn (includes diagonal dead-zone)"),
                 value = subConfig.stepDistanceDp,
                 range = SubGestureConfig.MIN_STEP_DISTANCE_DP..SubGestureConfig.MAX_STEP_DISTANCE_DP,
                 defaultValue = SubGestureConfig.DEFAULT_STEP_DISTANCE_DP,
@@ -1088,23 +1105,40 @@ private fun PieInteractiveFanStage(
                 targetValue = if (idx == selectedIndex) 1f else 0f,
                 animationSpec =
                     spring(
-                        dampingRatio = 0.68f,
+                        dampingRatio = 0.72f,
                         stiffness = Spring.StiffnessMedium,
                     ),
                 label = "pinHighlight_$idx",
             ).value
         }
 
+    val pinGlassBounces =
+        remember {
+            List(PieMenuConfig.MAX_SLOTS) { Animatable(0f) }
+        }
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex in pinGlassBounces.indices) {
+            val anim = pinGlassBounces[selectedIndex]
+            anim.snapTo(0.18f)
+            anim.animateTo(
+                targetValue = 0f,
+                animationSpec =
+                    spring(
+                        dampingRatio = 0.34f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+            )
+        }
+    }
+
     val stageBg = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
     val mistPrimary = MaterialTheme.colorScheme.primaryContainer.toArgb()
     val mistSecondary = MaterialTheme.colorScheme.tertiaryContainer.toArgb()
-    val m3Surface = if (isDark) 0xFF1B211D.toInt() else 0xFFF0F5F0.toInt()
-    val m3OnSurface = if (isDark) 0xFFDFE4DF.toInt() else 0xFF146C43.toInt()
+    val m3Surface = if (isDark) 0xFF1F2722.toInt() else 0xFFF2F7F3.toInt()
+    val m3OnSurface = if (isDark) 0xFFDCE4DE.toInt() else 0xFF2B352F.toInt()
     val m3TitleInk = if (isDark) 0xFFEDF2EC.toInt() else 0xFF171D19.toInt()
-    val m3Outline = if (isDark) 0xFF56635A.toInt() else 0xFFC0C9C1.toInt()
+    val m3Outline = if (isDark) 0xFF7B8C80.toInt() else 0xFF8A998E.toInt()
     val m3Primary = if (isDark) 0xFF7DD8A4.toInt() else 0xFF146C43.toInt()
-    val m3OnPrimary = if (isDark) 0xFF003921.toInt() else 0xFFFFFFFF.toInt()
-    val m3PrimaryRing = if (isDark) 0xFF99F5BF.toInt() else 0xFFB5F0CE.toInt()
 
     val clipSquircle = remember { Path() }
     val iconRect = remember { RectF() }
@@ -1115,13 +1149,6 @@ private fun PieInteractiveFanStage(
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.2f * density
-            }
-        }
-    val pinHaloPaint =
-        remember(density) {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1.8f * density
             }
         }
     val vectorStrokePaint =
@@ -1235,7 +1262,7 @@ private fun PieInteractiveFanStage(
             val orbitR = innerR + (outerR - innerR) * 0.62f
             val chord = (2f * orbitR * sin(Math.toRadians((slotSweepDeg * 0.5f).toDouble()))).toFloat()
             val desiredR = (config.pinSizeDp * 0.44f) * density
-            val basePinR = minOf(desiredR, chord * 0.45f).coerceIn(14f * density, 29f * density)
+            val basePinR = minOf(desiredR, chord * 0.46f).coerceIn(14f * density, 34f * density)
 
             val drawOrder =
                 slots.indices.sortedBy { idx ->
@@ -1259,26 +1286,14 @@ private fun PieInteractiveFanStage(
                 if (config.useDynamicM3) {
                     m3Outline
                 } else if (isLightRgb(config.backgroundColor)) {
-                    shiftRgb(config.backgroundColor, -0.14f)
+                    shiftRgb(config.backgroundColor, -0.24f)
                 } else {
-                    shiftRgb(config.backgroundColor, 0.22f)
+                    shiftRgb(config.backgroundColor, 0.26f)
                 }
-            val selSurfaceRgb = if (config.useDynamicM3) m3Primary else config.highlightColor
-            val selOnSurfaceRgb =
-                if (config.useDynamicM3) {
-                    m3OnPrimary
-                } else {
-                    resolvePreviewInk(config.highlightColor)
-                }
-            val selRingRgb =
-                if (config.useDynamicM3) {
-                    m3PrimaryRing
-                } else {
-                    shiftRgb(config.highlightColor, 0.42f)
-                }
+            val selAccentRgb = if (config.useDynamicM3) m3Primary else config.highlightColor
             val baseAlphaFraction = (config.panelAlpha / 255f).coerceIn(0.25f, 1f)
 
-            // Draw matching GlassSurface floating title capsule at top of stage
+            // Draw matching liquid-glass floating title capsule at top of stage
             val titleText = selectedTitle.trim().take(12)
             if (titleText.isNotEmpty()) {
                 val dotR = 3.8f * density
@@ -1295,7 +1310,8 @@ private fun PieInteractiveFanStage(
                     canvas = nc,
                     rect = pillRect,
                     tintRgb = baseSurfaceRgb,
-                    rimAccentRgb = selRingRgb,
+                    accentRgb = selAccentRgb,
+                    rimNeutralRgb = baseOutlineRgb,
                     highlightFraction = 0.25f,
                     alphaFraction = baseAlphaFraction,
                     density = density,
@@ -1304,7 +1320,7 @@ private fun PieInteractiveFanStage(
                 )
 
                 val dotCx = pillRect.left + padH + dotR
-                vectorFillPaint.color = selSurfaceRgb
+                vectorFillPaint.color = selAccentRgb
                 nc.drawCircle(dotCx, pillCy, dotR, vectorFillPaint)
 
                 val textX = dotCx + dotR + dotGap
@@ -1319,35 +1335,42 @@ private fun PieInteractiveFanStage(
                 val morph = rawH.coerceIn(0f, 1f)
                 val centerDeg = startDeg + slotSweepDeg * (idx + 0.5f)
                 val rad = Math.toRadians(centerDeg.toDouble())
-                val lift = 8.5f * density * rawH
-                val cx = anchorX + (cos(rad) * (orbitR + lift)).toFloat()
-                val cy = anchorY + (sin(rad) * (orbitR + lift)).toFloat()
-                val yieldScale = 1f - 0.05f * (1f - morph)
-                val pinR = basePinR * yieldScale * (1f + 0.20f * rawH)
+                val cx = anchorX + (cos(rad) * orbitR).toFloat()
+                val cy = anchorY + (sin(rad) * orbitR).toFloat()
+                val pinR = basePinR
+                val bounce = pinGlassBounces.getOrNull(idx)?.value ?: 0f
+                val glassScaleX = (1f + bounce * 1.06f).coerceIn(0.84f, 1.26f)
+                val glassScaleY = (1f + bounce * 0.94f).coerceIn(0.84f, 1.24f)
+                val bounceGlow = (kotlin.math.abs(bounce) * 3.8f).coerceIn(0f, 1f)
 
-                val surfaceRgb = blendPreviewRgb(baseSurfaceRgb, selSurfaceRgb, morph)
+                nc.save()
+                nc.translate(cx, cy)
+                nc.scale(glassScaleX, glassScaleY)
+                nc.translate(-cx, -cy)
                 drawLiquidGlassOrb(
                     canvas = nc,
                     cx = cx,
                     cy = cy,
                     radius = pinR,
-                    tintRgb = surfaceRgb,
-                    rimAccentRgb = blendPreviewRgb(baseOutlineRgb, selRingRgb, morph),
-                    lensMorph = morph,
+                    tintRgb = baseSurfaceRgb,
+                    accentRgb = selAccentRgb,
+                    rimNeutralRgb = baseOutlineRgb,
+                    focusMorph = morph,
+                    bounceShimmer = bounceGlow,
                     alphaFraction = baseAlphaFraction,
                     density = density,
                     fillPaint = pinFillPaint,
                     rimPaint = pinRimPaint,
-                    haloPaint = pinHaloPaint,
                 )
+                nc.restore()
 
-                val ink = blendPreviewRgb(baseOnSurfaceRgb, selOnSurfaceRgb, morph)
+                val ink = blendPreviewRgb(baseOnSurfaceRgb, selAccentRgb, morph)
                 val isEmpty = slot.action == GestureConfig.ACTION_NONE
                 val iconAlpha = if (isEmpty) 108 else 255
 
                 val pkg = extractAppPackage(slot.action)
                 if (pkg != null) {
-                    val appR = pinR * 0.60f
+                    val appR = pinR * 0.56f
                     val previewBmp = resolvedApps[pkg]?.icon
                     iconRect.set(cx - appR, cy - appR, cx + appR, cy + appR)
                     val corner = appR * 0.54f
@@ -1359,12 +1382,12 @@ private fun PieInteractiveFanStage(
                         nc.drawBitmap(previewBmp, null, iconRect, bitmapPaint)
                         nc.restore()
                     } else {
-                        vectorFillPaint.color = applyColorAlpha(selSurfaceRgb, 235)
+                        vectorFillPaint.color = applyColorAlpha(selAccentRgb, 235)
                         nc.drawRoundRect(iconRect, corner, corner, vectorFillPaint)
                         val labelText = resolvedApps[pkg]?.label ?: pkg.substringAfterLast('.')
                         val initial = labelText.firstOrNull()?.uppercaseChar()?.toString() ?: "A"
                         badgeTextPaint.textSize = appR * 0.96f
-                        badgeTextPaint.color = selOnSurfaceRgb
+                        badgeTextPaint.color = 0xFFFFFFFF.toInt()
                         val base = cy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
                         nc.drawText(initial, cx, base, badgeTextPaint)
                     }
@@ -1374,7 +1397,7 @@ private fun PieInteractiveFanStage(
                         action = slot.action,
                         cx = cx,
                         cy = cy,
-                        radius = pinR * (0.50f + 0.04f * morph),
+                        radius = pinR * 0.50f,
                         color = applyColorAlpha(ink, iconAlpha),
                         strokePaint = vectorStrokePaint,
                         fillPaint = vectorFillPaint,

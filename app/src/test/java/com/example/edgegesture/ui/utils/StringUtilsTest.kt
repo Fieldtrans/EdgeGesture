@@ -113,7 +113,6 @@ class StringUtilsTest {
         assertEquals(
             GestureConfig.actionValues.filter {
                 it != GestureConfig.ACTION_ONE_HAND_TAP &&
-                    it != GestureConfig.ACTION_PIE_MENU &&
                     it != GestureConfig.ACTION_SUB_GESTURE
             },
             actionValuesForGesture("double_click"),

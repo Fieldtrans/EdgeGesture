@@ -21,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
@@ -42,7 +43,6 @@ private const val LABEL_CACHE_MAX_ENTRIES = 48
 private const val PIE_ICON_SIZE_DP = 32f
 private const val PIE_EDGE_INSET_DP = 10f
 private const val PIE_EXTRA_HIT_RADIUS_DP = 112f
-private const val PIE_PIN_SELECT_LIFT_DP = 10f
 private const val PIE_PIN_STAGGER_MS = 24L
 private const val PIE_PIN_APPEAR_MS = 220L
 private const val DAMPING_RATE = 20f
@@ -50,6 +50,10 @@ private const val PRESENCE_ENTER_RATE = 22f
 private const val PRESENCE_EXIT_RATE = 18f
 private const val MAX_FRAME_DT_SECONDS = 0.05f
 private const val ANIMATION_SETTLE_EPSILON = 0.002f
+private const val PIE_TAP_AUTO_DISMISS_MS = 10_000L
+private const val GLASS_SPRING_STIFFNESS = 460f
+private const val GLASS_SPRING_DAMPING = 15f
+private const val GLASS_SPRING_IMPULSE = 4.6f
 
 private val PIE_PIN_SPRING_INTERPOLATOR = OvershootInterpolator(1.35f)
 
@@ -73,7 +77,11 @@ class PieMenuController(
     @Volatile
     private var active = false
 
+    @Volatile
+    private var tapToSelectMode = false
+
     private var generation = 0L
+    private var autoDismissRunnable: Runnable? = null
     private var sessionSide = PieGeometry.PieAnchorSide.LEFT
     private var sessionAnchorX = 0f
     private var sessionAnchorY = 0f
@@ -91,12 +99,15 @@ class PieMenuController(
 
     fun isActive(): Boolean = active
 
+    fun isTapToSelectActive(): Boolean = active && tapToSelectMode
+
     fun show(
         context: Context,
         edge: EdgeGestureDetector.Edge,
         anchorX: Float,
         anchorY: Float,
         config: PieMenuConfig,
+        tapToSelect: Boolean = false,
         onActionSelected: (PieSlot) -> Unit,
     ) {
         val cleanConfig = config.sanitized()
@@ -124,6 +135,7 @@ class PieMenuController(
             generation += 1L
             currentGeneration = generation
             active = true
+            tapToSelectMode = tapToSelect
             sessionSide = side
             sessionAnchorX = clampedX
             sessionAnchorY = clampedY
@@ -142,13 +154,18 @@ class PieMenuController(
         prefetchAppResources(context, cleanConfig.slots, iconSizePx, currentGeneration)
 
         runOnMainThread {
+            cancelAutoDismissOnMain()
             attachOverlayOnMain(
                 context = context,
                 windowManager = windowManager,
                 screenWidth = screenWidth.toInt(),
                 screenHeight = screenHeight.toInt(),
                 targetGeneration = currentGeneration,
+                tapToSelect = tapToSelect,
             )
+            if (tapToSelect) {
+                scheduleAutoDismissOnMain(currentGeneration)
+            }
         }
     }
 
@@ -230,12 +247,14 @@ class PieMenuController(
             selectedSlot = candidate?.takeIf { it.action != GestureConfig.ACTION_NONE }
             callback = sessionCallback
             active = false
+            tapToSelectMode = false
             sessionCallback = null
             closingGeneration = generation
         }
 
         val confirmed = selectedSlot != null
         runOnMainThread {
+            cancelAutoDismissOnMain()
             dismissOverlayOnMain(
                 targetGeneration = closingGeneration,
                 confirmed = confirmed,
@@ -260,6 +279,7 @@ class PieMenuController(
         synchronized(stateLock) {
             wasActive = active
             active = false
+            tapToSelectMode = false
             sessionCallback = null
             generation += 1L
             cancelGeneration = generation
@@ -267,6 +287,7 @@ class PieMenuController(
         pendingTouchSync.set(false)
 
         runOnMainThread {
+            cancelAutoDismissOnMain()
             val view = activeView ?: return@runOnMainThread
             val wm = activeWindowManager
             if (immediate || !wasActive) {
@@ -295,6 +316,7 @@ class PieMenuController(
         screenWidth: Int,
         screenHeight: Int,
         targetGeneration: Long,
+        tapToSelect: Boolean,
     ) {
         val side: PieGeometry.PieAnchorSide
         val anchorX: Float
@@ -316,6 +338,7 @@ class PieMenuController(
 
         removeCurrentOverlayImmediateOnMain()
 
+        val touchableOverlay = useAccessibilityLayer && tapToSelect
         val view =
             PieOverlayView(context).apply {
                 bindState(
@@ -327,8 +350,14 @@ class PieMenuController(
                     fingerY = fingerY,
                     selectedIndex = selectedIndex,
                 )
+                if (touchableOverlay) {
+                    setOnTouchListener { _, motionEvent ->
+                        handleOverlayTouch(context, motionEvent)
+                        true
+                    }
+                }
             }
-        val params = createOverlayLayoutParams(useAccessibilityLayer, screenWidth, screenHeight)
+        val params = createOverlayLayoutParams(useAccessibilityLayer, screenWidth, screenHeight, touchable = touchableOverlay)
         val added =
             runCatching {
                 windowManager.addView(view, params)
@@ -339,6 +368,7 @@ class PieMenuController(
             synchronized(stateLock) {
                 if (targetGeneration == generation) {
                     active = false
+                    tapToSelectMode = false
                     sessionCallback = null
                 }
             }
@@ -348,6 +378,38 @@ class PieMenuController(
         activeView = view
         activeWindowManager = windowManager
         view.animateAppear()
+    }
+
+    private fun handleOverlayTouch(
+        context: Context,
+        event: MotionEvent,
+    ) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            -> updateTouch(context, event.rawX, event.rawY)
+            MotionEvent.ACTION_UP -> finish(context, event.rawX, event.rawY)
+            MotionEvent.ACTION_CANCEL -> cancel(immediate = false)
+        }
+    }
+
+    private fun scheduleAutoDismissOnMain(targetGeneration: Long) {
+        val handler = ensureMainHandler() ?: return
+        val runnable =
+            Runnable {
+                synchronized(stateLock) {
+                    if (!active || targetGeneration != generation) return@Runnable
+                }
+                cancel(immediate = false)
+            }
+        autoDismissRunnable = runnable
+        handler.postDelayed(runnable, PIE_TAP_AUTO_DISMISS_MS)
+    }
+
+    private fun cancelAutoDismissOnMain() {
+        val runnable = autoDismissRunnable ?: return
+        autoDismissRunnable = null
+        ensureMainHandler()?.removeCallbacks(runnable)
     }
 
     private fun syncPointerOnMain() {
@@ -503,12 +565,12 @@ internal fun resolveM3OverlayPalette(
         val surfaceLight = isLightColor(surface)
         return M3OverlayPalette(
             surface = surface,
-            onSurface = if (surfaceLight) 0xFF171D19.toInt() else 0xFFE6ECE7.toInt(),
+            onSurface = if (surfaceLight) 0xFF2B352F.toInt() else 0xFFE6ECE7.toInt(),
             titleInk = if (surfaceLight) 0xFF171D19.toInt() else 0xFFF5F9F5.toInt(),
-            outline = if (surfaceLight) darkenColor(surface, 0.14f) else lightenColor(surface, 0.22f),
+            outline = if (surfaceLight) darkenColor(surface, 0.24f) else lightenColor(surface, 0.26f),
             selectedSurface = selected,
-            onSelectedSurface = resolveInkColor(selected),
-            selectedRing = blendRgb(selected, 0xFFFFFFFF.toInt(), 0.42f),
+            onSelectedSurface = selected,
+            selectedRing = blendRgb(selected, 0xFFFFFFFF.toInt(), 0.28f),
         )
     }
 
@@ -520,23 +582,23 @@ internal fun resolveM3OverlayPalette(
     // so overlays inside system_server never drift to default ROM purple).
     return if (isDark) {
         M3OverlayPalette(
-            surface = 0xFF1B211D.toInt(),
-            onSurface = 0xFFDFE4DF.toInt(),
+            surface = 0xFF1F2722.toInt(),
+            onSurface = 0xFFDCE4DE.toInt(),
             titleInk = 0xFFEDF2EC.toInt(),
-            outline = 0xFF56635A.toInt(),
+            outline = 0xFF7B8C80.toInt(),
             selectedSurface = 0xFF7DD8A4.toInt(),
-            onSelectedSurface = 0xFF003921.toInt(),
+            onSelectedSurface = 0xFF7DD8A4.toInt(),
             selectedRing = 0xFF99F5BF.toInt(),
         )
     } else {
         M3OverlayPalette(
-            surface = 0xFFF0F5F0.toInt(),
-            onSurface = 0xFF146C43.toInt(),
+            surface = 0xFFF2F7F3.toInt(),
+            onSurface = 0xFF2B352F.toInt(),
             titleInk = 0xFF171D19.toInt(),
-            outline = 0xFFC0C9C1.toInt(),
+            outline = 0xFF8A998E.toInt(),
             selectedSurface = 0xFF146C43.toInt(),
-            onSelectedSurface = 0xFFFFFFFF.toInt(),
-            selectedRing = 0xFFB5F0CE.toInt(),
+            onSelectedSurface = 0xFF146C43.toInt(),
+            selectedRing = 0xFF2E9E68.toInt(),
         )
     }
 }
@@ -574,6 +636,8 @@ internal class PieOverlayView(
     private var lifecycleAnimator: ValueAnimator? = null
 
     private var slotHighlightProgress = FloatArray(0)
+    private var slotGlassBouncePos = FloatArray(0)
+    private var slotGlassBounceVel = FloatArray(0)
     private var highlightPresence = 0f
     private var lastFrameMs = 0L
 
@@ -589,11 +653,6 @@ internal class PieOverlayView(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1f * density
-        }
-    private val pinHaloPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2f * density
         }
     private val vectorIconPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -660,6 +719,8 @@ internal class PieOverlayView(
             FloatArray(config.slots.size) { idx ->
                 if (idx == selectedIndex) 1f else 0f
             }
+        this.slotGlassBouncePos = FloatArray(config.slots.size)
+        this.slotGlassBounceVel = FloatArray(config.slots.size)
         this.highlightPresence = if (selectedIndex >= 0) 1f else 0f
         this.appearStartMs = SystemClock.uptimeMillis()
         this.isAppearing = false
@@ -676,6 +737,9 @@ internal class PieOverlayView(
         fingerY = rawY
         if (newSelectedIndex != selectedIndex && newSelectedIndex >= 0) {
             lastNonEmptySlot = config.slots.getOrNull(newSelectedIndex)
+            if (newSelectedIndex in slotGlassBounceVel.indices) {
+                slotGlassBounceVel[newSelectedIndex] = GLASS_SPRING_IMPULSE
+            }
         }
         selectedIndex = newSelectedIndex
         postInvalidateOnAnimation()
@@ -774,7 +838,7 @@ internal class PieOverlayView(
         val chordPx = (2f * orbitRadiusPx * sin(Math.toRadians((slotSweepDeg * 0.5f).toDouble()))).toFloat()
         val desiredPinRadiusPx = (config.pinSizeDp * 0.5f) * density
         val maxSafePinRadiusPx = (chordPx * 0.46f).coerceAtLeast(16f * density)
-        val basePinRadiusPx = minOf(desiredPinRadiusPx, maxSafePinRadiusPx).coerceIn(16f * density, 34f * density)
+        val basePinRadiusPx = minOf(desiredPinRadiusPx, maxSafePinRadiusPx).coerceIn(16f * density, 38f * density)
         val iconSizePx = (PIE_ICON_SIZE_DP * density).toInt().coerceAtLeast(24)
 
         val drawOrder =
@@ -815,14 +879,13 @@ internal class PieOverlayView(
 
             val centerDeg = startDeg + slotSweepDeg * (index + 0.5f)
             val rad = Math.toRadians(centerDeg.toDouble())
-            val liftPx = PIE_PIN_SELECT_LIFT_DP * density * highlight
-            val currentOrbit = (orbitRadiusPx + liftPx) * pinProgress * retractFactor
+            val currentOrbit = orbitRadiusPx * pinProgress * retractFactor
             val cx = anchorX + (cos(rad) * currentOrbit).toFloat()
             val cy = anchorY + (sin(rad) * currentOrbit).toFloat()
 
-            val yieldScale = 1f - 0.06f * highlightPresence * (1f - highlight)
-            val pinScale = (0.72f + 0.28f * pinProgress.coerceIn(0f, 1.15f)) * yieldScale * (1f + 0.22f * highlight)
+            val pinScale = 0.72f + 0.28f * pinProgress.coerceIn(0f, 1.15f)
             val pinRadius = basePinRadiusPx * pinScale
+            val glassBounce = slotGlassBouncePos.getOrElse(index) { 0f }
 
             drawPinNode(
                 canvas = canvas,
@@ -830,6 +893,7 @@ internal class PieOverlayView(
                 cx = cx,
                 cy = cy,
                 pinRadius = pinRadius,
+                glassBounce = glassBounce,
                 highlight = highlight,
                 pinAlpha = pinAlpha,
                 iconSizePx = iconSizePx,
@@ -842,7 +906,7 @@ internal class PieOverlayView(
                 drawFloatingTitleCapsule(
                     canvas = canvas,
                     slot = activeSlot,
-                    outerRadiusPx = orbitRadiusPx + basePinRadiusPx + PIE_PIN_SELECT_LIFT_DP * density,
+                    outerRadiusPx = orbitRadiusPx + basePinRadiusPx,
                     presence = highlightPresence,
                     masterAlpha = dismissAlpha,
                 )
@@ -877,6 +941,29 @@ internal class PieOverlayView(
             }
         }
 
+        // 2nd-order underdamped spring physics for the elastic glass base bounce
+        val subSteps = 2
+        val subDt = dt / subSteps
+        for (i in slotGlassBouncePos.indices) {
+            var pos = slotGlassBouncePos[i]
+            var vel = slotGlassBounceVel[i]
+            if (abs(pos) > 0.0005f || abs(vel) > 0.002f) {
+                repeat(subSteps) {
+                    val accel = -GLASS_SPRING_STIFFNESS * pos - GLASS_SPRING_DAMPING * vel
+                    vel += accel * subDt
+                    pos += vel * subDt
+                }
+                if (abs(pos) <= 0.0008f && abs(vel) <= 0.004f) {
+                    slotGlassBouncePos[i] = 0f
+                    slotGlassBounceVel[i] = 0f
+                } else {
+                    slotGlassBouncePos[i] = pos.coerceIn(-0.16f, 0.28f)
+                    slotGlassBounceVel[i] = vel
+                    animating = true
+                }
+            }
+        }
+
         val presenceTarget = if (selectedIndex >= 0) 1f else 0f
         val presenceRate = if (presenceTarget > highlightPresence) PRESENCE_ENTER_RATE else PRESENCE_EXIT_RATE
         val presenceFactor = 1f - exp(-dt * presenceRate)
@@ -896,6 +983,7 @@ internal class PieOverlayView(
         cx: Float,
         cy: Float,
         pinRadius: Float,
+        glassBounce: Float,
         highlight: Float,
         pinAlpha: Float,
         iconSizePx: Int,
@@ -904,22 +992,31 @@ internal class PieOverlayView(
         val morph = (highlight * highlight * (3f - 2f * highlight)).coerceIn(0f, 1f)
         val effectiveAlpha = pinAlpha.coerceIn(0f, 1f)
 
-        val surfaceRgb = blendRgb(palette.surface, palette.selectedSurface, morph)
         val baseAlphaFraction = (config.panelAlpha / 255f).coerceIn(0.25f, 1f)
+        val glassScaleX = (1f + glassBounce * 1.06f).coerceIn(0.84f, 1.26f)
+        val glassScaleY = (1f + glassBounce * 0.94f).coerceIn(0.84f, 1.24f)
+        val bounceGlow = (abs(glassBounce) * 3.8f).coerceIn(0f, 1f)
+
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.scale(glassScaleX, glassScaleY)
+        canvas.translate(-cx, -cy)
         drawLiquidGlassOrb(
             canvas = canvas,
             cx = cx,
             cy = cy,
             radius = pinRadius,
-            tintRgb = surfaceRgb,
-            rimAccentRgb = blendRgb(palette.outline, palette.selectedRing, morph),
-            lensMorph = morph,
+            tintRgb = palette.surface,
+            accentRgb = palette.selectedSurface,
+            rimNeutralRgb = palette.outline,
+            focusMorph = morph,
+            bounceShimmer = bounceGlow,
             alphaFraction = baseAlphaFraction * effectiveAlpha,
             density = density,
             fillPaint = pinFillPaint,
             rimPaint = pinRimPaint,
-            haloPaint = pinHaloPaint,
         )
+        canvas.restore()
 
         val inkColor = blendRgb(palette.onSurface, palette.onSelectedSurface, morph)
         val iconAlphaMultiplier = if (isEmpty) 0.42f else 1f
@@ -927,7 +1024,7 @@ internal class PieOverlayView(
 
         val pkg = extractAppPackage(slot.action)
         if (pkg != null) {
-            val appRadius = pinRadius * 0.60f
+            val appRadius = pinRadius * 0.56f
             val cachedBitmap = sharedIconCache.get(iconCacheKey(pkg, iconSizePx))
             iconRect.set(cx - appRadius, cy - appRadius, cx + appRadius, cy + appRadius)
             val corner = appRadius * 0.54f
@@ -945,7 +1042,7 @@ internal class PieOverlayView(
                 badgeFillPaint.color = withAlpha(palette.selectedSurface, (235 * effectiveAlpha).toInt())
                 canvas.drawRoundRect(iconRect, corner, corner, badgeFillPaint)
                 badgeTextPaint.textSize = appRadius * 0.98f
-                badgeTextPaint.color = withAlpha(palette.onSelectedSurface, (250 * effectiveAlpha).toInt())
+                badgeTextPaint.color = withAlpha(0xFFFFFFFF.toInt(), (250 * effectiveAlpha).toInt())
                 val baseline = cy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
                 canvas.drawText(initial, cx, baseline, badgeTextPaint)
             }
@@ -957,7 +1054,7 @@ internal class PieOverlayView(
             action = slot.action,
             cx = cx,
             cy = cy,
-            radius = pinRadius * (0.50f + 0.04f * morph),
+            radius = pinRadius * 0.50f,
             color = withAlpha(inkColor, iconAlpha),
             strokePaint = vectorIconPaint,
             fillPaint = vectorFillPaint,
@@ -1011,7 +1108,8 @@ internal class PieOverlayView(
             canvas = canvas,
             rect = pillRect,
             tintRgb = palette.surface,
-            rimAccentRgb = palette.selectedRing,
+            accentRgb = palette.selectedSurface,
+            rimNeutralRgb = palette.outline,
             highlightFraction = 0.25f,
             alphaFraction = baseAlphaFraction * effAlpha,
             density = density,
@@ -1107,10 +1205,11 @@ class SubGestureHudOverlay(
         val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
         val (screenWidth, screenHeight) = resolveScreenSize(context, windowManager)
+        val hudScale = cleanConfig.hudScalePercent / 100f
         val safeX = if (anchorX.isFinite()) anchorX else screenWidth * 0.5f
         val safeY = if (anchorY.isFinite()) anchorY else screenHeight * 0.5f
-        val marginX = 114f * density
-        val marginY = 92f * density
+        val marginX = (114f * hudScale).coerceIn(88f, 176f) * density
+        val marginY = (92f * hudScale).coerceIn(72f, 146f) * density
         val clampedX = clampWithin(safeX, marginX, screenWidth - marginX, screenWidth * 0.5f)
         val clampedY = clampWithin(safeY, marginY, screenHeight - marginY, screenHeight * 0.5f)
 
@@ -1537,8 +1636,11 @@ internal class SubGestureHudView(
                 0.80f + 0.20f * appearProgress
             }
 
-        val offsetY = 56f * density
-        val offsetX = 68f * density
+        val hudScale = (config.hudScalePercent / 100f).coerceIn(0.75f, 1.45f)
+        val stepSpreadBoost = (config.stepDistanceDp.toFloat() / SubGestureConfig.DEFAULT_STEP_DISTANCE_DP.toFloat()).coerceIn(0.85f, 1.45f)
+        val combinedSpread = hudScale * (0.72f + 0.28f * stepSpreadBoost)
+        val offsetY = 56f * density * combinedSpread
+        val offsetX = 68f * density * combinedSpread
         val inwardSign = if (side == PieGeometry.PieAnchorSide.RIGHT) -1f else 1f
 
         canvas.save()
@@ -1547,7 +1649,7 @@ internal class SubGestureHudView(
         canvas.translate(-anchorX, -anchorY)
 
         drawPointerConnector(offsetX, offsetY, masterAlpha, canvas)
-        drawCenterHub(canvas, masterAlpha)
+        drawCenterHub(canvas, hudScale, masterAlpha)
 
         SubGestureDirection.entries.forEachIndexed { idx, dir ->
             val action = config.actionFor(dir)
@@ -1563,7 +1665,7 @@ internal class SubGestureHudView(
             val cy = anchorY + dy
             if (action == GestureConfig.ACTION_NONE) {
                 fillPaint.color = withAlpha(resolveInkColor(backgroundColor), (42 * masterAlpha).toInt())
-                canvas.drawCircle(cx, cy, 3f * density, fillPaint)
+                canvas.drawCircle(cx, cy, 3f * density * hudScale, fillPaint)
             } else {
                 drawDirectionCapsule(
                     canvas = canvas,
@@ -1572,6 +1674,7 @@ internal class SubGestureHudView(
                     action = action,
                     cx = cx,
                     cy = cy,
+                    hudScale = hudScale,
                     highlight = progress,
                     masterAlpha = masterAlpha,
                 )
@@ -1640,9 +1743,10 @@ internal class SubGestureHudView(
 
     private fun drawCenterHub(
         canvas: Canvas,
+        hudScale: Float,
         masterAlpha: Float,
     ) {
-        val r = 9f * density
+        val r = 9f * density * hudScale
         fillPaint.color = withAlpha(palette.surface, (panelAlpha * masterAlpha).toInt())
         canvas.drawCircle(anchorX, anchorY, r, fillPaint)
 
@@ -1652,7 +1756,7 @@ internal class SubGestureHudView(
         canvas.drawCircle(anchorX, anchorY, r, strokePaint)
 
         fillPaint.color = withAlpha(palette.onSurface, (220 * masterAlpha).toInt())
-        canvas.drawCircle(anchorX, anchorY, 2.5f * density, fillPaint)
+        canvas.drawCircle(anchorX, anchorY, 2.5f * density * hudScale, fillPaint)
     }
 
     private fun drawDirectionCapsule(
@@ -1662,20 +1766,21 @@ internal class SubGestureHudView(
         action: String,
         cx: Float,
         cy: Float,
+        hudScale: Float,
         highlight: Float,
         masterAlpha: Float,
     ) {
+        labelPaint.textSize = 12f * density * hudScale
         val rawLabel = resolveActionLabel(action, "")
-        val label = ellipsizeText(rawLabel, labelPaint, 78f * density, maxChars = 6)
+        val label = ellipsizeText(rawLabel, labelPaint, 78f * density * hudScale, maxChars = 6)
         val textWidth = labelPaint.measureText(label)
-        val padH = 11f * density
-        val arrowSpace = 11f * density
-        val pillWidth = (padH * 2f + arrowSpace + 4f * density + textWidth).coerceAtLeast(56f * density)
-        val pillHeight = 32f * density
+        val padH = 11f * density * hudScale
+        val arrowSpace = 11f * density * hudScale
+        val pillWidth = (padH * 2f + arrowSpace + 4f * density * hudScale + textWidth).coerceAtLeast(56f * density * hudScale)
+        val pillHeight = 32f * density * hudScale
 
-        val fillRgb = blendRgb(palette.surface, palette.selectedSurface, highlight)
         val inkColor = blendRgb(palette.titleInk, palette.onSelectedSurface, highlight)
-        val pillScale = 1f + 0.08f * highlight
+        val pillScale = 1f + 0.04f * highlight
         val baseAlphaFraction = (panelAlpha / 255f).coerceIn(0.25f, 1f)
 
         canvas.save()
@@ -1687,8 +1792,9 @@ internal class SubGestureHudView(
         drawLiquidGlassPill(
             canvas = canvas,
             rect = pillRect,
-            tintRgb = fillRgb,
-            rimAccentRgb = blendRgb(palette.outline, palette.selectedRing, highlight),
+            tintRgb = palette.surface,
+            accentRgb = palette.selectedSurface,
+            rimNeutralRgb = palette.outline,
             highlightFraction = highlight,
             alphaFraction = baseAlphaFraction * masterAlpha,
             density = density,
@@ -1709,12 +1815,12 @@ internal class SubGestureHudView(
             canvas = canvas,
             cx = arrowCx,
             cy = 0f,
-            size = 4.2f * density,
+            size = 4.2f * density * hudScale,
             angleDeg = arrowAngleDeg,
             color = withAlpha(inkColor, (238 * masterAlpha).toInt()),
         )
 
-        val textX = contentStart + arrowSpace + 3f * density
+        val textX = contentStart + arrowSpace + 3f * density * hudScale
         val baselineY = -(labelPaint.descent() + labelPaint.ascent()) * 0.5f
         labelPaint.color = withAlpha(inkColor, (245 * masterAlpha).toInt())
         canvas.drawText(label, textX, baselineY, labelPaint)
@@ -1745,6 +1851,7 @@ private fun createOverlayLayoutParams(
     useAccessibilityLayer: Boolean,
     widthPx: Int,
     heightPx: Int,
+    touchable: Boolean = false,
 ): WindowManager.LayoutParams {
     val windowType =
         if (useAccessibilityLayer) {
@@ -1754,14 +1861,16 @@ private fun createOverlayLayoutParams(
         }
     val resolvedWidth = if (widthPx > 0) widthPx else WindowManager.LayoutParams.MATCH_PARENT
     val resolvedHeight = if (heightPx > 0) heightPx else WindowManager.LayoutParams.MATCH_PARENT
+    val baseFlags =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+    val flags = if (touchable) baseFlags else baseFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     return WindowManager.LayoutParams(
         resolvedWidth,
         resolvedHeight,
         windowType,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        flags,
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
@@ -2044,8 +2153,8 @@ internal fun drawSystemActionVectorIcon(
 }
 
 /**
- * GlassSurface + GlassLens liquid-glass circular orb (flat optical depth, zero drop shadow).
- * Shared 1:1 between [PieOverlayView] and Compose preview [PieInteractiveFanStage].
+ * Frosted thick Liquid Glass circular orb (`GlassSurface` frost + curved refractive wall +
+ * icy specular dome + caustic exit glow + crisp double bevel inside single circle; zero shadow).
  */
 internal fun drawLiquidGlassOrb(
     canvas: Canvas,
@@ -2053,70 +2162,148 @@ internal fun drawLiquidGlassOrb(
     cy: Float,
     radius: Float,
     tintRgb: Int,
-    rimAccentRgb: Int,
-    lensMorph: Float,
+    accentRgb: Int,
+    rimNeutralRgb: Int,
+    focusMorph: Float,
+    bounceShimmer: Float = 0f,
     alphaFraction: Float,
     density: Float,
     fillPaint: Paint,
     rimPaint: Paint,
-    haloPaint: Paint,
 ) {
     val alpha = alphaFraction.coerceIn(0f, 1f)
     if (alpha <= 0.004f || radius <= 1f) return
-    val morph = lensMorph.coerceIn(0f, 1f)
+    val morph = focusMorph.coerceIn(0f, 1f)
+    val shimmer = bounceShimmer.coerceIn(0f, 1f)
     val lightSurface = isLightColor(tintRgb)
+    val frostBase =
+        if (lightSurface) {
+            blendRgb(blendRgb(tintRgb, 0xFFF7FBF8.toInt(), 0.58f), accentRgb, 0.10f * morph)
+        } else {
+            blendRgb(blendRgb(tintRgb, 0xFF2B342F.toInt(), 0.45f), accentRgb, 0.14f * morph)
+        }
 
-    // 1. Translucent optical glass body (clearer center, richer refracted edge)
-    val centerAlpha = ((175f + 56f * morph) * alpha).toInt().coerceIn(0, 255)
-    val edgeAlpha = ((222f + 28f * morph) * alpha).toInt().coerceIn(0, 255)
-    val centerRgb = lightenColor(tintRgb, if (lightSurface) 0.22f else 0.14f)
-    val edgeRgb = if (lightSurface) darkenColor(tintRgb, 0.04f) else lightenColor(tintRgb, 0.03f)
+    // 1. Milky frosted glass core (veils clutter underneath like frosted glass, scales smoothly 30%..100%)
+    val topFrost = if (lightSurface) lightenColor(frostBase, 0.46f) else lightenColor(frostBase, 0.22f)
+    val bottomFrost = if (lightSurface) darkenColor(frostBase, 0.07f) else darkenColor(frostBase, 0.10f)
+    val frostAlphaTop = ((238f + 22f * shimmer) * alpha).toInt().coerceIn(24, 238)
+    val frostAlphaMid = ((225f + 16f * morph) * alpha).toInt().coerceIn(18, 224)
+    val frostAlphaBot = ((230f + 18f * morph) * alpha).toInt().coerceIn(22, 232)
     fillPaint.shader =
-        RadialGradient(
-            cx - radius * 0.22f,
-            cy - radius * 0.28f,
-            radius * 1.18f,
-            intArrayOf(withAlpha(centerRgb, centerAlpha), withAlpha(tintRgb, edgeAlpha), withAlpha(edgeRgb, edgeAlpha)),
-            floatArrayOf(0f, 0.72f, 1f),
+        LinearGradient(
+            cx - radius * 0.4f,
+            cy - radius,
+            cx + radius * 0.4f,
+            cy + radius,
+            intArrayOf(
+                withAlpha(topFrost, frostAlphaTop),
+                withAlpha(frostBase, frostAlphaMid),
+                withAlpha(bottomFrost, frostAlphaBot),
+            ),
+            floatArrayOf(0f, 0.54f, 1f),
             Shader.TileMode.CLAMP,
         )
     canvas.drawCircle(cx, cy, radius, fillPaint)
 
-    // 2. Curved top-left specular dome sheen (GlassSurface shine)
-    val shineAlpha = ((if (lightSurface) 172f else 92f) + 38f * morph) * alpha
-    fillPaint.shader =
-        LinearGradient(
-            cx - radius * 0.55f,
-            cy - radius,
-            cx + radius * 0.35f,
-            cy + radius * 0.15f,
-            intArrayOf(
-                withAlpha(0xFFFFFFFF.toInt(), shineAlpha.toInt().coerceIn(0, 255)),
-                withAlpha(0xFFFFFFFF.toInt(), (shineAlpha * 0.24f).toInt().coerceIn(0, 255)),
-                0x00FFFFFF,
-            ),
-            floatArrayOf(0f, 0.42f, 0.78f),
-            Shader.TileMode.CLAMP,
-        )
-    canvas.drawCircle(cx, cy, radius - 0.8f * density, fillPaint)
-
-    // 3. Bottom-right internal caustic bounce glow (refraction exit)
-    val bounceAlpha = ((38f + 54f * morph) * alpha).toInt().coerceIn(0, 255)
-    val bounceRgb = blendRgb(0xFFFFFFFF.toInt(), rimAccentRgb, 0.45f + 0.35f * morph)
+    // 2. Thick curved glass edge refraction wall (depth ring inside perimeter)
+    val wallEdgeColor =
+        if (lightSurface) {
+            blendRgb(0xFF8EA397.toInt(), accentRgb, 0.24f * morph)
+        } else {
+            blendRgb(0xFF9EB5A8.toInt(), accentRgb, 0.30f * morph)
+        }
+    val wallAlpha = ((if (lightSurface) 195f else 166f) + 26f * morph) * alpha
     fillPaint.shader =
         RadialGradient(
-            cx + radius * 0.32f,
-            cy + radius * 0.48f,
-            radius * 0.78f,
-            intArrayOf(withAlpha(bounceRgb, bounceAlpha), 0x00FFFFFF),
+            cx,
+            cy,
+            radius,
+            intArrayOf(
+                0x00FFFFFF,
+                0x00FFFFFF,
+                withAlpha(wallEdgeColor, (wallAlpha * 0.48f).toInt().coerceIn(0, 255)),
+                withAlpha(wallEdgeColor, wallAlpha.toInt().coerceIn(0, 255)),
+            ),
+            floatArrayOf(0f, 0.68f, 0.88f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+
+    // 3. Clipped glass dome specular sheen + internal caustic refraction arc
+    val clipPath = Path().apply { addCircle(cx, cy, (radius - 1.0f * density).coerceAtLeast(1f), Path.Direction.CW) }
+    canvas.save()
+    canvas.clipPath(clipPath)
+
+    // Diagonal curved lens top sheen
+    val sheenTopAlpha = ((if (lightSurface) 255f else 153f) + 22f * shimmer) * alpha
+    fillPaint.shader =
+        LinearGradient(
+            cx - radius * 0.45f,
+            cy - radius,
+            cx + radius * 0.25f,
+            cy + radius * 0.08f,
+            intArrayOf(
+                withAlpha(0xFFFFFFFF.toInt(), sheenTopAlpha.toInt().coerceIn(0, 255)),
+                withAlpha(0xFFFFFFFF.toInt(), (sheenTopAlpha * 0.42f).toInt().coerceIn(0, 255)),
+                0x00FFFFFF,
+            ),
+            floatArrayOf(0f, 0.38f, 0.72f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.drawCircle(cx, cy, radius, fillPaint)
+
+    // Crisp upper-left glass specular crescent
+    val domeCx = cx - radius * 0.24f
+    val domeCy = cy - radius * 0.50f
+    val domeRx = radius * 0.68f
+    val domeRy = radius * 0.26f
+    val domeRect = RectF(domeCx - domeRx, domeCy - domeRy, domeCx + domeRx, domeCy + domeRy)
+    fillPaint.shader =
+        LinearGradient(
+            domeRect.left,
+            domeRect.top,
+            domeRect.left,
+            domeRect.bottom,
+            intArrayOf(
+                withAlpha(0xFFFFFFFF.toInt(), (255f * alpha).toInt().coerceIn(0, 255)),
+                0x00FFFFFF,
+            ),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
-    canvas.drawCircle(cx, cy, radius - 0.8f * density, fillPaint)
+    canvas.save()
+    canvas.rotate(-24f, domeCx, domeCy)
+    canvas.drawOval(domeRect, fillPaint)
+    canvas.restore()
+
+    // Bottom-right caustic refraction bounce (tinted subtly with accent on focus/bounce)
+    val causticCx = cx + radius * 0.28f
+    val causticCy = cy + radius * 0.54f
+    val causticRx = radius * 0.64f
+    val causticRy = radius * 0.24f
+    val causticRect = RectF(causticCx - causticRx, causticCy - causticRy, causticCx + causticRx, causticCy + causticRy)
+    val causticRgb = blendRgb(0xFFE3F6EE.toInt(), accentRgb, 0.25f + 0.45f * morph)
+    val causticAlpha = ((220f + 60f * morph + 55f * shimmer) * alpha).toInt().coerceIn(0, 255)
+    fillPaint.shader =
+        RadialGradient(
+            causticCx,
+            causticCy,
+            causticRx,
+            intArrayOf(withAlpha(causticRgb, causticAlpha), 0x00FFFFFF),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.save()
+    canvas.rotate(-24f, causticCx, causticCy)
+    canvas.drawOval(causticRect, fillPaint)
+    canvas.restore()
+
+    canvas.restore()
     fillPaint.shader = null
 
-    // 4. Directional liquid-glass refractive rim (bright top-left specular -> subtle rim -> bottom reflection)
-    rimPaint.strokeWidth = (1.25f + 0.45f * morph) * density
+    // 4. Refined silky inner refractive glass lip (0.60dp delicate bevel)
+    val innerBevelW = 0.60f * density
+    rimPaint.strokeWidth = innerBevelW
     rimPaint.shader =
         LinearGradient(
             cx - radius,
@@ -2124,50 +2311,45 @@ internal fun drawLiquidGlassOrb(
             cx + radius,
             cy + radius,
             intArrayOf(
-                withAlpha(0xFFFFFFFF.toInt(), ((215f + 35f * morph) * alpha).toInt().coerceIn(0, 255)),
-                withAlpha(rimAccentRgb, ((145f + 70f * morph) * alpha).toInt().coerceIn(0, 255)),
-                withAlpha(
-                    blendRgb(0xFFFFFFFF.toInt(), rimAccentRgb, 0.55f),
-                    ((165f + 65f * morph) * alpha).toInt().coerceIn(0, 255),
-                ),
+                withAlpha(0xFFFFFFFF.toInt(), (74f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(0xFFFFFFFF.toInt(), (54f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(blendRgb(0xFFFFFFFF.toInt(), accentRgb, 0.35f * morph), (62f * alpha).toInt().coerceIn(0, 255)),
             ),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.48f, 1f),
             Shader.TileMode.CLAMP,
         )
-    canvas.drawCircle(cx, cy, radius - rimPaint.strokeWidth * 0.5f, rimPaint)
-    rimPaint.shader = null
+    canvas.drawCircle(cx, cy, (radius - innerBevelW * 0.78f).coerceAtLeast(1f), rimPaint)
 
-    // 5. GlassLens outer refractive bubble aura when focused
-    if (morph > 0.02f) {
-        val haloRadius = radius + 2.8f * density * morph
-        haloPaint.strokeWidth = (1.8f * density)
-        haloPaint.shader =
-            LinearGradient(
-                cx - haloRadius,
-                cy - haloRadius,
-                cx + haloRadius,
-                cy + haloRadius,
-                intArrayOf(
-                    withAlpha(0xFFFFFFFF.toInt(), (195 * morph * alpha).toInt().coerceIn(0, 255)),
-                    withAlpha(rimAccentRgb, (220 * morph * alpha).toInt().coerceIn(0, 255)),
-                    withAlpha(0xFFFFFFFF.toInt(), (140 * morph * alpha).toInt().coerceIn(0, 255)),
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        canvas.drawCircle(cx, cy, haloRadius, haloPaint)
-        haloPaint.shader = null
-    }
+    // 5. Single outer crisp glass edge hairline (soft bevelScale 0.30x)
+    val outerRimRgb = blendRgb(rimNeutralRgb, accentRgb, 0.38f * morph)
+    rimPaint.strokeWidth = 1.0f * density
+    rimPaint.shader =
+        LinearGradient(
+            cx - radius,
+            cy - radius,
+            cx + radius,
+            cy + radius,
+            intArrayOf(
+                withAlpha(0xFFFFFFFF.toInt(), (210f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(outerRimRgb, ((if (lightSurface) 44f else 40f) * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(outerRimRgb, ((if (lightSurface) 52f else 47f) * alpha).toInt().coerceIn(0, 255)),
+            ),
+            floatArrayOf(0f, 0.46f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.drawCircle(cx, cy, (radius - 0.5f * density).coerceAtLeast(1f), rimPaint)
+    rimPaint.shader = null
 }
 
 /**
- * GlassSurface liquid-glass capsule pill (used for floating Pie title & Sub-Gesture HUD, zero drop shadow).
+ * Frosted thick Liquid Glass capsule pill (matches [drawLiquidGlassOrb], zero drop shadow).
  */
 internal fun drawLiquidGlassPill(
     canvas: Canvas,
     rect: RectF,
     tintRgb: Int,
-    rimAccentRgb: Int,
+    accentRgb: Int,
+    rimNeutralRgb: Int,
     highlightFraction: Float,
     alphaFraction: Float,
     density: Float,
@@ -2179,43 +2361,90 @@ internal fun drawLiquidGlassPill(
     val corner = rect.height() * 0.5f
     val morph = highlightFraction.coerceIn(0f, 1f)
     val lightSurface = isLightColor(tintRgb)
+    val frostBase =
+        if (lightSurface) {
+            blendRgb(blendRgb(tintRgb, 0xFFF7FBF8.toInt(), 0.58f), accentRgb, 0.10f * morph)
+        } else {
+            blendRgb(blendRgb(tintRgb, 0xFF2B342F.toInt(), 0.45f), accentRgb, 0.14f * morph)
+        }
 
-    // 1. Frosted liquid-glass gradient body
-    val topRgb = lightenColor(tintRgb, if (lightSurface) 0.24f else 0.14f)
-    val bottomRgb = if (lightSurface) darkenColor(tintRgb, 0.04f) else tintRgb
-    val bodyAlpha = ((196f + 44f * morph) * alpha).toInt().coerceIn(0, 255)
+    // 1. Milky frosted glass capsule body
+    val topFrost = if (lightSurface) lightenColor(frostBase, 0.42f) else lightenColor(frostBase, 0.20f)
+    val bottomFrost = if (lightSurface) darkenColor(frostBase, 0.08f) else darkenColor(frostBase, 0.10f)
+    val topAlpha = (240f * alpha).toInt().coerceIn(26, 240)
+    val midAlpha = ((220f + 18f * morph) * alpha).toInt().coerceIn(20, 228)
+    val botAlpha = ((232f + 16f * morph) * alpha).toInt().coerceIn(24, 236)
     fillPaint.shader =
         LinearGradient(
             rect.left,
             rect.top,
             rect.left,
             rect.bottom,
-            intArrayOf(withAlpha(topRgb, bodyAlpha), withAlpha(tintRgb, bodyAlpha), withAlpha(bottomRgb, bodyAlpha)),
+            intArrayOf(
+                withAlpha(topFrost, topAlpha),
+                withAlpha(frostBase, midAlpha),
+                withAlpha(bottomFrost, botAlpha),
+            ),
+            floatArrayOf(0f, 0.54f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.drawRoundRect(rect, corner, corner, fillPaint)
+
+    // 2. Clipped upper specular glass ribbon + lower caustic exit reflection
+    val clipPath = Path().apply { addRoundRect(rect, corner, corner, Path.Direction.CW) }
+    canvas.save()
+    canvas.clipPath(clipPath)
+
+    val topRibbon =
+        RectF(
+            rect.left + corner * 0.22f,
+            rect.top + 1.2f * density,
+            rect.right - corner * 0.22f,
+            rect.top + rect.height() * 0.44f,
+        )
+    val shineAlpha = ((if (lightSurface) 255f else 158f) * alpha).toInt().coerceIn(0, 255)
+    fillPaint.shader =
+        LinearGradient(
+            topRibbon.left,
+            topRibbon.top,
+            topRibbon.left,
+            topRibbon.bottom,
+            intArrayOf(
+                withAlpha(0xFFFFFFFF.toInt(), shineAlpha),
+                withAlpha(0xFFFFFFFF.toInt(), (shineAlpha * 0.26f).toInt()),
+                0x00FFFFFF,
+            ),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP,
         )
-    canvas.drawRoundRect(rect, corner, corner, fillPaint)
+    canvas.drawRoundRect(topRibbon, topRibbon.height() * 0.5f, topRibbon.height() * 0.5f, fillPaint)
 
-    // 2. Top-edge specular liquid-glass shine
-    val shineAlpha = ((if (lightSurface) 168f else 84f) + 32f * morph) * alpha
+    val bottomCaustic =
+        RectF(
+            rect.left + corner * 0.32f,
+            rect.bottom - rect.height() * 0.28f,
+            rect.right - corner * 0.32f,
+            rect.bottom - 1f * density,
+        )
+    val causticRgb = blendRgb(0xFFE3F6EE.toInt(), accentRgb, 0.35f * morph)
     fillPaint.shader =
         LinearGradient(
-            rect.left,
-            rect.top,
-            rect.left,
-            rect.top + rect.height() * 0.56f,
-            intArrayOf(
-                withAlpha(0xFFFFFFFF.toInt(), shineAlpha.toInt().coerceIn(0, 255)),
-                0x00FFFFFF,
-            ),
+            bottomCaustic.left,
+            bottomCaustic.bottom,
+            bottomCaustic.left,
+            bottomCaustic.top,
+            intArrayOf(withAlpha(causticRgb, ((220f + 42f * morph) * alpha).toInt().coerceIn(0, 255)), 0x00FFFFFF),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP,
         )
-    canvas.drawRoundRect(rect, corner, corner, fillPaint)
+    canvas.drawRoundRect(bottomCaustic, bottomCaustic.height() * 0.5f, bottomCaustic.height() * 0.5f, fillPaint)
+
+    canvas.restore()
     fillPaint.shader = null
 
-    // 3. Directional refractive glass border
-    rimPaint.strokeWidth = (1.15f + 0.35f * morph) * density
+    // 3. Delicate inner glass bevel + single crisp outer hairline (matches 0.30x bevelScale)
+    val inset = 1.25f * density
+    rimPaint.strokeWidth = 0.50f * density
     rimPaint.shader =
         LinearGradient(
             rect.left,
@@ -2223,14 +2452,37 @@ internal fun drawLiquidGlassPill(
             rect.right,
             rect.bottom,
             intArrayOf(
-                withAlpha(0xFFFFFFFF.toInt(), ((210f + 35f * morph) * alpha).toInt().coerceIn(0, 255)),
-                withAlpha(rimAccentRgb, ((148f + 72f * morph) * alpha).toInt().coerceIn(0, 255)),
-                withAlpha(
-                    blendRgb(0xFFFFFFFF.toInt(), rimAccentRgb, 0.5f),
-                    ((168f + 56f * morph) * alpha).toInt().coerceIn(0, 255),
-                ),
+                withAlpha(0xFFFFFFFF.toInt(), (74f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(0xFFFFFFFF.toInt(), (48f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(blendRgb(0xFFFFFFFF.toInt(), accentRgb, 0.35f * morph), (59f * alpha).toInt().coerceIn(0, 255)),
             ),
-            floatArrayOf(0f, 0.5f, 1f),
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    canvas.drawRoundRect(
+        rect.left + inset,
+        rect.top + inset,
+        rect.right - inset,
+        rect.bottom - inset,
+        (corner - inset).coerceAtLeast(1f),
+        (corner - inset).coerceAtLeast(1f),
+        rimPaint,
+    )
+
+    val outerRimRgb = blendRgb(rimNeutralRgb, accentRgb, 0.42f * morph)
+    rimPaint.strokeWidth = 1.0f * density
+    rimPaint.shader =
+        LinearGradient(
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            intArrayOf(
+                withAlpha(0xFFFFFFFF.toInt(), (205f * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(outerRimRgb, ((if (lightSurface) 44f else 39f) * alpha).toInt().coerceIn(0, 255)),
+                withAlpha(outerRimRgb, ((if (lightSurface) 50f else 46f) * alpha).toInt().coerceIn(0, 255)),
+            ),
+            floatArrayOf(0f, 0.46f, 1f),
             Shader.TileMode.CLAMP,
         )
     canvas.drawRoundRect(rect, corner, corner, rimPaint)
