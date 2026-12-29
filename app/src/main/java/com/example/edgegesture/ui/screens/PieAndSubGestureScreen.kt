@@ -67,6 +67,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -771,24 +772,52 @@ fun SubGestureEditorSection(
     automationTasks: List<AutomationTask>,
 ) {
     val context = LocalContext.current
+    val haptics = LocalAppHaptics.current
     val subConfig = remember(settings.subGestureConfig) { settings.subGestureConfig.sanitized() }
     var pickingDirection by remember { mutableStateOf<SubGestureDirection?>(null) }
+    var selectedEdgeScope by remember { mutableStateOf(SubGestureConfig.SCOPE_GLOBAL) }
+    var selectedSideZone by remember { mutableStateOf("all") }
+    var selectedBottomZone by remember { mutableStateOf("left") }
+
+    val effectiveEdgeScope =
+        if (selectedEdgeScope == GestureConfig.EDGE_BOTTOM && !settings.bottomEdgeEnabled) {
+            SubGestureConfig.SCOPE_GLOBAL
+        } else {
+            selectedEdgeScope
+        }
+    val activeScopeKey =
+        when (effectiveEdgeScope) {
+            SubGestureConfig.SCOPE_GLOBAL -> SubGestureConfig.SCOPE_GLOBAL
+            GestureConfig.EDGE_BOTTOM -> SubGestureConfig.zoneScopeKey(GestureConfig.EDGE_BOTTOM, selectedBottomZone)
+            else ->
+                if (selectedSideZone == "all") {
+                    effectiveEdgeScope
+                } else {
+                    SubGestureConfig.zoneScopeKey(effectiveEdgeScope, selectedSideZone)
+                }
+        }
+    val activeDirections = remember(subConfig, activeScopeKey) { subConfig.directionsForScope(activeScopeKey) }
+    val isCustomScope = activeScopeKey != SubGestureConfig.SCOPE_GLOBAL
+    val hasActiveOverride = isCustomScope && subConfig.hasOverride(activeScopeKey)
 
     val isSubGestureBoundAnywhere =
         remember(settings.actionByKey) {
             settings.actionByKey.values.any { it == ACTION_SUB_GESTURE }
         }
     val activeDirectionCount =
-        remember(subConfig) {
-            SubGestureDirection.entries.count { subConfig.actionFor(it) != GestureConfig.ACTION_NONE }
+        remember(activeDirections) {
+            SubGestureDirection.entries.count { activeDirections.actionFor(it) != GestureConfig.ACTION_NONE }
         }
+    val customScopeCount = subConfig.overrides.size
 
     val boundPackages =
         remember(subConfig) {
-            SubGestureDirection.entries
-                .mapNotNull { extractAppPackage(subConfig.actionFor(it)) }
-                .distinct()
-                .sorted()
+            buildList {
+                SubGestureDirection.entries.forEach { add(subConfig.actionFor(it)) }
+                subConfig.overrides.values.forEach { dirs ->
+                    SubGestureDirection.entries.forEach { add(dirs.actionFor(it)) }
+                }
+            }.mapNotNull { extractAppPackage(it) }.distinct().sorted()
         }
     var resolvedAppLabels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(context, boundPackages) {
@@ -806,10 +835,45 @@ fun SubGestureEditorSection(
         onSettingsChange(settings.copy(subGestureConfig = transform(subConfig).sanitized()))
     }
 
-    val upLabel = resolveDisplayLabel(subConfig.upAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
-    val downLabel = resolveDisplayLabel(subConfig.downAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
-    val inwardLabel = resolveDisplayLabel(subConfig.inwardAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
-    val outwardLabel = resolveDisplayLabel(subConfig.outwardAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
+    fun updateDirectionAction(
+        direction: SubGestureDirection,
+        action: String,
+    ) {
+        updateSubConfig { it.withScopeAction(activeScopeKey, direction, action) }
+    }
+
+    val upLabel =
+        resolveDisplayLabel(
+            activeDirections.upAction,
+            "",
+            automationTasks,
+            settings.shellCommands,
+            resolvedAppLabels,
+        )
+    val downLabel =
+        resolveDisplayLabel(
+            activeDirections.downAction,
+            "",
+            automationTasks,
+            settings.shellCommands,
+            resolvedAppLabels,
+        )
+    val inwardLabel =
+        resolveDisplayLabel(
+            activeDirections.inwardAction,
+            "",
+            automationTasks,
+            settings.shellCommands,
+            resolvedAppLabels,
+        )
+    val outwardLabel =
+        resolveDisplayLabel(
+            activeDirections.outwardAction,
+            "",
+            automationTasks,
+            settings.shellCommands,
+            resolvedAppLabels,
+        )
 
     val baseSystemOptions =
         SUB_GESTURE_SYSTEM_ACTIONS.map { action ->
@@ -873,11 +937,31 @@ fun SubGestureEditorSection(
         }
     }
 
+    val overrideSummaryZh = if (customScopeCount > 0) " · $customScopeCount 个独立分区" else ""
+    val overrideSummaryEn = if (customScopeCount > 0) " · $customScopeCount custom" else ""
     val subtitle =
         t(
-            "已配 $activeDirectionCount/4 · 大小 ${subConfig.hudScalePercent}% · 距离 ${subConfig.stepDistanceDp}dp",
-            "$activeDirectionCount/4 turns · ${subConfig.hudScalePercent}% size · ${subConfig.stepDistanceDp}dp",
+            "已配 $activeDirectionCount/4$overrideSummaryZh · 大小 ${subConfig.hudScalePercent}% · 距离 ${subConfig.stepDistanceDp}dp",
+            "$activeDirectionCount/4 turns$overrideSummaryEn · ${subConfig.hudScalePercent}% · ${subConfig.stepDistanceDp}dp",
         )
+
+    val edgeScopeOptions =
+        buildList {
+            add(SegmentedOption(SubGestureConfig.SCOPE_GLOBAL, t("默认", "Default")))
+            add(SegmentedOption(SubGestureConfig.SCOPE_LEFT, t("左侧", "Left")))
+            add(SegmentedOption(SubGestureConfig.SCOPE_RIGHT, t("右侧", "Right")))
+            if (settings.bottomEdgeEnabled) {
+                add(SegmentedOption(GestureConfig.EDGE_BOTTOM, t("底部", "Bottom")))
+            }
+        }
+    val parentKey = SubGestureConfig.parentScopeKey(activeScopeKey)
+    val inheritsFromParentEdge = parentKey != null && subConfig.hasOverride(parentKey)
+    val inheritedFromLabel =
+        when {
+            inheritsFromParentEdge && parentKey == SubGestureConfig.SCOPE_LEFT -> t("左侧整边", "Left edge")
+            inheritsFromParentEdge && parentKey == SubGestureConfig.SCOPE_RIGHT -> t("右侧整边", "Right edge")
+            else -> t("通用默认", "Default")
+        }
 
     ExpandableSettingsSection(
         title = t("子手势（二段转向）", "Sub-Gestures (2-Stage)"),
@@ -885,15 +969,101 @@ fun SubGestureEditorSection(
         initiallyExpanded = isSubGestureBoundAnywhere,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SlidingSegmentedControl(
+                    options = edgeScopeOptions,
+                    selectedValue = effectiveEdgeScope,
+                    onSelect = { selectedEdgeScope = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (effectiveEdgeScope == SubGestureConfig.SCOPE_LEFT || effectiveEdgeScope == SubGestureConfig.SCOPE_RIGHT) {
+                    SlidingSegmentedControl(
+                        options =
+                            listOf(
+                                SegmentedOption("all", t("整边", "Full")),
+                                SegmentedOption("top", t("上段", "Top")),
+                                SegmentedOption("mid", t("中段", "Mid")),
+                                SegmentedOption("bottom", t("下段", "Bottom")),
+                            ),
+                        selectedValue = selectedSideZone,
+                        onSelect = { selectedSideZone = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (effectiveEdgeScope == GestureConfig.EDGE_BOTTOM) {
+                    SlidingSegmentedControl(
+                        options =
+                            listOf(
+                                SegmentedOption("left", t("下左", "B-Left")),
+                                SegmentedOption("mid", t("下中", "B-Mid")),
+                                SegmentedOption("right", t("下右", "B-Right")),
+                            ),
+                        selectedValue = selectedBottomZone,
+                        onSelect = { selectedBottomZone = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (isCustomScope) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text =
+                                if (hasActiveOverride) {
+                                    t("当前分区已启用独立转向配置", "Custom turns active for this zone")
+                                } else {
+                                    t(
+                                        "当前继承自「$inheritedFromLabel」，修改任意方向即独立生效",
+                                        "Inherits $inheritedFromLabel · edit any turn to customize",
+                                    )
+                                },
+                            style = MaterialTheme.typography.bodySmall,
+                            color =
+                                if (hasActiveOverride) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (hasActiveOverride) {
+                            TextButton(
+                                onClick = {
+                                    haptics?.click()
+                                    updateSubConfig { it.clearOverride(activeScopeKey) }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = t("恢复继承", "Reset"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SettingsDivider()
+
             SubGestureCompassPreview(
                 upLabel = upLabel,
                 downLabel = downLabel,
                 inwardLabel = inwardLabel,
                 outwardLabel = outwardLabel,
-                upActive = subConfig.upAction != GestureConfig.ACTION_NONE,
-                downActive = subConfig.downAction != GestureConfig.ACTION_NONE,
-                inwardActive = subConfig.inwardAction != GestureConfig.ACTION_NONE,
-                outwardActive = subConfig.outwardAction != GestureConfig.ACTION_NONE,
+                upActive = activeDirections.upAction != GestureConfig.ACTION_NONE,
+                downActive = activeDirections.downAction != GestureConfig.ACTION_NONE,
+                inwardActive = activeDirections.inwardAction != GestureConfig.ACTION_NONE,
+                outwardActive = activeDirections.outwardAction != GestureConfig.ACTION_NONE,
             )
 
             SettingsDivider()
@@ -901,13 +1071,13 @@ fun SubGestureEditorSection(
             SubGestureDirectionRow(
                 title = t("上滑", "Swipe Up"),
                 icon = Icons.Rounded.ArrowUpward,
-                selectedAction = subConfig.upAction,
-                options = buildDirectionOptions(subConfig.upAction),
+                selectedAction = activeDirections.upAction,
+                options = buildDirectionOptions(activeDirections.upAction),
                 onSelect = { value ->
                     if (value == PICK_APP_SENTINEL) {
                         pickingDirection = SubGestureDirection.UP
                     } else {
-                        updateSubConfig { it.copy(upAction = value) }
+                        updateDirectionAction(SubGestureDirection.UP, value)
                     }
                 },
             )
@@ -915,13 +1085,13 @@ fun SubGestureEditorSection(
             SubGestureDirectionRow(
                 title = t("下滑", "Swipe Down"),
                 icon = Icons.Rounded.ArrowDownward,
-                selectedAction = subConfig.downAction,
-                options = buildDirectionOptions(subConfig.downAction),
+                selectedAction = activeDirections.downAction,
+                options = buildDirectionOptions(activeDirections.downAction),
                 onSelect = { value ->
                     if (value == PICK_APP_SENTINEL) {
                         pickingDirection = SubGestureDirection.DOWN
                     } else {
-                        updateSubConfig { it.copy(downAction = value) }
+                        updateDirectionAction(SubGestureDirection.DOWN, value)
                     }
                 },
             )
@@ -929,13 +1099,13 @@ fun SubGestureEditorSection(
             SubGestureDirectionRow(
                 title = t("内滑（向屏幕内）", "Swipe Inward"),
                 icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                selectedAction = subConfig.inwardAction,
-                options = buildDirectionOptions(subConfig.inwardAction),
+                selectedAction = activeDirections.inwardAction,
+                options = buildDirectionOptions(activeDirections.inwardAction),
                 onSelect = { value ->
                     if (value == PICK_APP_SENTINEL) {
                         pickingDirection = SubGestureDirection.INWARD
                     } else {
-                        updateSubConfig { it.copy(inwardAction = value) }
+                        updateDirectionAction(SubGestureDirection.INWARD, value)
                     }
                 },
             )
@@ -943,13 +1113,13 @@ fun SubGestureEditorSection(
             SubGestureDirectionRow(
                 title = t("外滑（回边缘方向）", "Swipe Outward"),
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                selectedAction = subConfig.outwardAction,
-                options = buildDirectionOptions(subConfig.outwardAction),
+                selectedAction = activeDirections.outwardAction,
+                options = buildDirectionOptions(activeDirections.outwardAction),
                 onSelect = { value ->
                     if (value == PICK_APP_SENTINEL) {
                         pickingDirection = SubGestureDirection.OUTWARD
                     } else {
-                        updateSubConfig { it.copy(outwardAction = value) }
+                        updateDirectionAction(SubGestureDirection.OUTWARD, value)
                     }
                 },
             )
@@ -987,17 +1157,9 @@ fun SubGestureEditorSection(
     val activeDir = pickingDirection
     if (activeDir != null) {
         AppPickerSheet(
-            selectedPackage = extractAppPackage(subConfig.actionFor(activeDir)),
+            selectedPackage = extractAppPackage(activeDirections.actionFor(activeDir)),
             onSelectApp = { pkg, _ ->
-                val action = appAction(pkg)
-                updateSubConfig { cfg ->
-                    when (activeDir) {
-                        SubGestureDirection.UP -> cfg.copy(upAction = action)
-                        SubGestureDirection.DOWN -> cfg.copy(downAction = action)
-                        SubGestureDirection.INWARD -> cfg.copy(inwardAction = action)
-                        SubGestureDirection.OUTWARD -> cfg.copy(outwardAction = action)
-                    }
-                }
+                updateDirectionAction(activeDir, appAction(pkg))
                 pickingDirection = null
             },
             onDismiss = { pickingDirection = null },

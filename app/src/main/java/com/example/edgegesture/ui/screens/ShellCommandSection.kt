@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -866,10 +867,14 @@ private fun ShellCommandEditorDialog(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    haptics?.click()
-                                    useRoot = !useRoot
-                                }
+                                .toggleable(
+                                    value = useRoot,
+                                    role = Role.Switch,
+                                    onValueChange = { next ->
+                                        haptics?.toggle(next)
+                                        useRoot = next
+                                    },
+                                )
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -897,7 +902,7 @@ private fun ShellCommandEditorDialog(
                         }
                         SquishSwitch(
                             checked = useRoot,
-                            onCheckedChange = { useRoot = it },
+                            onCheckedChange = null,
                         )
                     }
                 }

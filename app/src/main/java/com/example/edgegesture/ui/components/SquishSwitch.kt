@@ -186,6 +186,7 @@ fun SquishSwitch(
                                     change.consume()
                                 }
                                 if (!change.pressed) {
+                                    change.consume()
                                     val next =
                                         if (dragged) {
                                             (dragFraction ?: initialProgress) >= 0.5f

@@ -187,6 +187,10 @@ object SavedConfigBroadcaster {
                 PieMenuConfig.fromJsonString(prefs.getString(GestureConfig.KEY_PIE_MENU_JSON, null)).toJsonString(),
             subGestureJson =
                 SubGestureConfig.fromJsonString(prefs.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null)).toJsonString(),
+            shellCommandNamesJson =
+                ShellCommandPreset.toNameMapJson(
+                    ShellCommandPreset.fromJsonString(prefs.getString(GestureConfig.KEY_SHELL_COMMANDS_JSON, null)),
+                ),
         )
     }
 

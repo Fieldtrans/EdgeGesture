@@ -598,6 +598,7 @@ class MainActivity : ComponentActivity() {
             bottomEdgeEnabled = state.bottomEdgeEnabled,
             pieMenuJson = state.pieMenuConfig.toJsonString(),
             subGestureJson = state.subGestureConfig.toJsonString(),
+            shellCommandNamesJson = ShellCommandPreset.toNameMapJson(state.shellCommands),
         )
     }
 

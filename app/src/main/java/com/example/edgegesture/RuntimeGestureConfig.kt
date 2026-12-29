@@ -128,6 +128,10 @@ object RuntimeGestureConfig {
 
     @Volatile var subGestureConfig: SubGestureConfig = SubGestureConfig()
 
+    @Volatile var shellCommandNames: Map<String, String> = emptyMap()
+
+    fun shellCommandNameFor(commandId: String): String? = shellCommandNames[commandId]
+
     @Volatile var hapticFeedbackEnabled: Boolean = GestureConfig.DEFAULT_HAPTIC_FEEDBACK_ENABLED
     private val actionByKey =
         mutableMapOf<String, String>().apply {
@@ -392,6 +396,10 @@ object RuntimeGestureConfig {
         if (intent.hasExtra(GestureConfig.KEY_SUB_GESTURE_JSON)) {
             subGestureConfig = SubGestureConfig.fromJsonString(intent.getStringExtra(GestureConfig.KEY_SUB_GESTURE_JSON))
         }
+        if (intent.hasExtra(GestureConfig.KEY_SHELL_COMMAND_NAMES_JSON)) {
+            shellCommandNames =
+                ShellCommandPreset.parseNameMapJson(intent.getStringExtra(GestureConfig.KEY_SHELL_COMMAND_NAMES_JSON))
+        }
         hapticFeedbackEnabled = intent.getBooleanExtra(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 
         GestureConfig.edges.forEach { edge ->
@@ -550,6 +558,12 @@ object RuntimeGestureConfig {
         }
         if (prefs.contains(GestureConfig.KEY_SUB_GESTURE_JSON)) {
             subGestureConfig = SubGestureConfig.fromJsonString(prefs.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null))
+        }
+        if (prefs.contains(GestureConfig.KEY_SHELL_COMMANDS_JSON)) {
+            shellCommandNames =
+                ShellCommandPreset
+                    .fromJsonString(prefs.getString(GestureConfig.KEY_SHELL_COMMANDS_JSON, null))
+                    .associate { it.id to it.name }
         }
         hapticFeedbackEnabled = prefs.getBoolean(GestureConfig.KEY_HAPTIC_FEEDBACK_ENABLED, hapticFeedbackEnabled)
 

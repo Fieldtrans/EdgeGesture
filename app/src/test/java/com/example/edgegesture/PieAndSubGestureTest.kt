@@ -95,6 +95,47 @@ class PieAndSubGestureTest {
     }
 
     @Test
+    fun subGestureConfigSupportsPerEdgeAndPerZoneOverridesWithFallback() {
+        val base =
+            SubGestureConfig(
+                upAction = GestureConfig.ACTION_RECENTS,
+                downAction = GestureConfig.ACTION_NOTIFICATIONS,
+                inwardAction = GestureConfig.ACTION_HOME,
+                outwardAction = GestureConfig.ACTION_BACK,
+            )
+                .withScopeAction("left", SubGestureDirection.UP, GestureConfig.ACTION_SCREENSHOT)
+                .withScopeAction("left_top", SubGestureDirection.INWARD, ACTION_PIE_MENU)
+                .withScopeAction("right_bottom", SubGestureDirection.DOWN, GestureConfig.shellCommandAction("cmd_wifi"))
+                .withScopeAction("invalid_scope", SubGestureDirection.UP, GestureConfig.ACTION_LOCK_SCREEN)
+
+        val restored = SubGestureConfig.fromJsonString(base.toJsonString())
+        assertEquals(3, restored.overrides.size)
+        assertFalse(restored.hasOverride("invalid_scope"))
+
+        // left_top inherits left's UP (screenshot) and overrides INWARD (pie_menu)
+        val leftTop = restored.resolvedFor(EdgeGestureDetector.Edge.LEFT, "top")
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, leftTop.upAction)
+        assertEquals(ACTION_PIE_MENU, leftTop.inwardAction)
+        assertEquals(GestureConfig.ACTION_BACK, leftTop.outwardAction)
+
+        // left_mid has no zone override => falls back to left edge override
+        val leftMid = restored.resolvedFor(EdgeGestureDetector.Edge.LEFT, "mid")
+        assertEquals(GestureConfig.ACTION_SCREENSHOT, leftMid.upAction)
+        assertEquals(GestureConfig.ACTION_HOME, leftMid.inwardAction)
+
+        // right_bottom uses its zone override; right_top falls back to global default
+        val rightBottom = restored.resolvedFor(EdgeGestureDetector.Edge.RIGHT, "bottom")
+        assertEquals(GestureConfig.shellCommandAction("cmd_wifi"), rightBottom.downAction)
+        val rightTop = restored.resolvedFor(EdgeGestureDetector.Edge.RIGHT, "top")
+        assertEquals(GestureConfig.ACTION_NOTIFICATIONS, rightTop.downAction)
+
+        // Clearing left_top reverts cleanly to left edge override
+        val cleared = restored.clearOverride("left_top")
+        assertFalse(cleared.hasOverride("left_top"))
+        assertEquals(GestureConfig.ACTION_HOME, cleared.resolvedFor(EdgeGestureDetector.Edge.LEFT, "top").inwardAction)
+    }
+
+    @Test
     fun pieGeometryHitTestsLeftRightAndBottomCorrectly() {
         val inner = 40f
         val maxR = 260f

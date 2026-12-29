@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.3 - 2026-12-29
+
+- Fixed the **Run with `su` (Root)** toggle in the New/Edit Shell Command dialog failing to flip when tapped (#3): converted the row to a single `toggleable` switch owner (`SquishSwitch(onCheckedChange = null)`) and consumed pointer-up events in `SquishSwitch` to prevent double-toggling.
+- Synced live **Shell command custom names** (`id → name` only via `shell_command_names_json`, never exposing command scripts or root flags) to `RuntimeGestureConfig` across both LSPosed and No-Root Accessibility engines so **Pie Radial Menu** title capsules and **Sub-Gesture** directional pills display the user's custom command name instead of a generic `"Shell"` label (#3).
+- Added **per-edge and per-zone Sub-Gesture customization** (`Default` / `Left` / `Right` × `Full` / `Top` / `Mid` / `Bottom`, plus Bottom 3-Zone when enabled) with automatic `zone → edge → default` fallback, one-tap Reset to inherited turns, and full JSON export/import compatibility across both engines (#3).
+
 ## 1.7.2 - 2026-12-29
 
 - Added **Custom Shell Command Library** (`shell:<id>`, up to 64 commands) with per-command **`sh` / `su` (Root) toggle**, **20 curated built-in templates** (Wi-Fi, Mobile Data, Bluetooth, Airplane Mode, NFC, Dark Mode, Auto-Rotate, DND, Battery Saver, Stay Awake, Media controls, Power Menu, Restart SystemUI, Soft Reboot, etc.), and in-app **Test Run** with live exit-code/output banner (#3):

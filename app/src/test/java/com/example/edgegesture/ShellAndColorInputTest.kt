@@ -81,4 +81,26 @@ class ShellAndColorInputTest {
         assertNull(parseHexRgb("#GGGGGG"))
         assertNull(parseHexRgb("#146C43999"))
     }
+
+    @Test
+    fun shellCommandNameMapRoundTripsAndResolvesLiveRuntimeLabel() {
+        val commands =
+            listOf(
+                ShellCommandPreset(id = "tpl_wifi", name = "切换 Wi-Fi", command = "svc wifi enable", useRoot = true),
+                ShellCommandPreset(id = "cmd_sysui", name = "重启桌面", command = "pkill -f com.android.systemui", useRoot = true),
+            )
+        val namesJson = ShellCommandPreset.toNameMapJson(commands)
+        // Name map only contains id -> name, never raw shell scripts
+        assertFalse(namesJson.contains("svc wifi"))
+        assertFalse(namesJson.contains("pkill"))
+
+        val parsed = ShellCommandPreset.parseNameMapJson(namesJson)
+        assertEquals(mapOf("tpl_wifi" to "切换 Wi-Fi", "cmd_sysui" to "重启桌面"), parsed)
+
+        RuntimeGestureConfig.shellCommandNames = parsed
+        assertEquals("切换 Wi-Fi", RuntimeGestureConfig.shellCommandNameFor("tpl_wifi"))
+        assertEquals("重启桌面", RuntimeGestureConfig.shellCommandNameFor("cmd_sysui"))
+        assertNull(RuntimeGestureConfig.shellCommandNameFor("missing"))
+        RuntimeGestureConfig.shellCommandNames = emptyMap()
+    }
 }

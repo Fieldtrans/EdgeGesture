@@ -297,13 +297,19 @@ enum class SubGestureDirection(
     }
 }
 
-data class SubGestureConfig(
+private fun sanitizeSubGestureSlotAction(action: String): String {
+    return sanitizeSlotAction(
+        action = action,
+        allowPie = true,
+        allowSubGesture = false,
+    )
+}
+
+data class SubGestureDirections(
     val upAction: String = GestureConfig.ACTION_RECENTS,
     val downAction: String = GestureConfig.ACTION_NOTIFICATIONS,
     val inwardAction: String = GestureConfig.ACTION_HOME,
     val outwardAction: String = GestureConfig.ACTION_BACK,
-    val stepDistanceDp: Int = DEFAULT_STEP_DISTANCE_DP,
-    val hudScalePercent: Int = DEFAULT_HUD_SCALE_PERCENT,
 ) {
     fun actionFor(direction: SubGestureDirection): String {
         return when (direction) {
@@ -317,8 +323,8 @@ data class SubGestureConfig(
     fun withAction(
         direction: SubGestureDirection,
         action: String,
-    ): SubGestureConfig {
-        val cleanAction = sanitizeSubGestureAction(action)
+    ): SubGestureDirections {
+        val cleanAction = sanitizeSubGestureSlotAction(action)
         return when (direction) {
             SubGestureDirection.UP -> copy(upAction = cleanAction)
             SubGestureDirection.DOWN -> copy(downAction = cleanAction)
@@ -332,14 +338,12 @@ data class SubGestureConfig(
         return SubGestureDirection.entries.any { clean.actionFor(it) != GestureConfig.ACTION_NONE }
     }
 
-    fun sanitized(): SubGestureConfig {
-        return SubGestureConfig(
-            upAction = sanitizeSubGestureAction(upAction),
-            downAction = sanitizeSubGestureAction(downAction),
-            inwardAction = sanitizeSubGestureAction(inwardAction),
-            outwardAction = sanitizeSubGestureAction(outwardAction),
-            stepDistanceDp = stepDistanceDp.coerceIn(MIN_STEP_DISTANCE_DP, MAX_STEP_DISTANCE_DP),
-            hudScalePercent = hudScalePercent.coerceIn(MIN_HUD_SCALE_PERCENT, MAX_HUD_SCALE_PERCENT),
+    fun sanitized(): SubGestureDirections {
+        return SubGestureDirections(
+            upAction = sanitizeSubGestureSlotAction(upAction),
+            downAction = sanitizeSubGestureSlotAction(downAction),
+            inwardAction = sanitizeSubGestureSlotAction(inwardAction),
+            outwardAction = sanitizeSubGestureSlotAction(outwardAction),
         )
     }
 
@@ -350,8 +354,167 @@ data class SubGestureConfig(
             .put(KEY_DOWN_ACTION, clean.downAction)
             .put(KEY_INWARD_ACTION, clean.inwardAction)
             .put(KEY_OUTWARD_ACTION, clean.outwardAction)
-            .put(KEY_STEP_DISTANCE_DP, clean.stepDistanceDp)
-            .put(KEY_HUD_SCALE_PERCENT, clean.hudScalePercent)
+    }
+
+    companion object {
+        private const val KEY_UP_ACTION = "upAction"
+        private const val KEY_DOWN_ACTION = "downAction"
+        private const val KEY_INWARD_ACTION = "inwardAction"
+        private const val KEY_OUTWARD_ACTION = "outwardAction"
+
+        fun fromJson(json: JSONObject?): SubGestureDirections {
+            if (json == null) return SubGestureDirections()
+            return SubGestureDirections(
+                upAction = json.optSafeString(KEY_UP_ACTION, GestureConfig.ACTION_RECENTS),
+                downAction = json.optSafeString(KEY_DOWN_ACTION, GestureConfig.ACTION_NOTIFICATIONS),
+                inwardAction = json.optSafeString(KEY_INWARD_ACTION, GestureConfig.ACTION_HOME),
+                outwardAction = json.optSafeString(KEY_OUTWARD_ACTION, GestureConfig.ACTION_BACK),
+            ).sanitized()
+        }
+    }
+}
+
+data class SubGestureConfig(
+    val upAction: String = GestureConfig.ACTION_RECENTS,
+    val downAction: String = GestureConfig.ACTION_NOTIFICATIONS,
+    val inwardAction: String = GestureConfig.ACTION_HOME,
+    val outwardAction: String = GestureConfig.ACTION_BACK,
+    val stepDistanceDp: Int = DEFAULT_STEP_DISTANCE_DP,
+    val hudScalePercent: Int = DEFAULT_HUD_SCALE_PERCENT,
+    val overrides: Map<String, SubGestureDirections> = emptyMap(),
+) {
+    fun actionFor(direction: SubGestureDirection): String {
+        return when (direction) {
+            SubGestureDirection.UP -> upAction
+            SubGestureDirection.DOWN -> downAction
+            SubGestureDirection.INWARD -> inwardAction
+            SubGestureDirection.OUTWARD -> outwardAction
+        }
+    }
+
+    fun defaultDirections(): SubGestureDirections {
+        return SubGestureDirections(
+            upAction = upAction,
+            downAction = downAction,
+            inwardAction = inwardAction,
+            outwardAction = outwardAction,
+        ).sanitized()
+    }
+
+    fun hasOverride(scopeKey: String): Boolean = overrides.containsKey(scopeKey)
+
+    fun directionsForScope(scopeKey: String?): SubGestureDirections {
+        if (scopeKey.isNullOrBlank() || scopeKey == SCOPE_GLOBAL) {
+            return defaultDirections()
+        }
+        overrides[scopeKey]?.let { return it.sanitized() }
+        val parentKey = parentScopeKey(scopeKey)
+        if (parentKey != null) {
+            overrides[parentKey]?.let { return it.sanitized() }
+        }
+        return defaultDirections()
+    }
+
+    fun withAction(
+        direction: SubGestureDirection,
+        action: String,
+    ): SubGestureConfig {
+        val cleanAction = sanitizeSubGestureSlotAction(action)
+        return when (direction) {
+            SubGestureDirection.UP -> copy(upAction = cleanAction)
+            SubGestureDirection.DOWN -> copy(downAction = cleanAction)
+            SubGestureDirection.INWARD -> copy(inwardAction = cleanAction)
+            SubGestureDirection.OUTWARD -> copy(outwardAction = cleanAction)
+        }
+    }
+
+    fun withScopeAction(
+        scopeKey: String?,
+        direction: SubGestureDirection,
+        action: String,
+    ): SubGestureConfig {
+        if (scopeKey.isNullOrBlank() || scopeKey == SCOPE_GLOBAL) {
+            return withAction(direction, action).sanitized()
+        }
+        if (scopeKey !in VALID_OVERRIDE_KEYS) return sanitized()
+        val updated = directionsForScope(scopeKey).withAction(direction, action)
+        return copy(overrides = overrides + (scopeKey to updated)).sanitized()
+    }
+
+    fun clearOverride(scopeKey: String): SubGestureConfig {
+        if (!overrides.containsKey(scopeKey)) return this
+        return copy(overrides = overrides - scopeKey).sanitized()
+    }
+
+    fun resolvedFor(
+        edge: EdgeGestureDetector.Edge,
+        zone: String,
+    ): SubGestureConfig {
+        val edgeName = edge.name.lowercase()
+        val zoneKey = "${edgeName}_${zone.lowercase()}"
+        val resolved =
+            overrides[zoneKey]
+                ?: if (edge == EdgeGestureDetector.Edge.LEFT || edge == EdgeGestureDetector.Edge.RIGHT) {
+                    overrides[edgeName]
+                } else {
+                    null
+                }
+                ?: defaultDirections()
+        val cleanDirs = resolved.sanitized()
+        return SubGestureConfig(
+            upAction = cleanDirs.upAction,
+            downAction = cleanDirs.downAction,
+            inwardAction = cleanDirs.inwardAction,
+            outwardAction = cleanDirs.outwardAction,
+            stepDistanceDp = stepDistanceDp,
+            hudScalePercent = hudScalePercent,
+            overrides = emptyMap(),
+        ).sanitized()
+    }
+
+    fun hasAnyAction(): Boolean {
+        val clean = sanitized()
+        return SubGestureDirection.entries.any { clean.actionFor(it) != GestureConfig.ACTION_NONE }
+    }
+
+    fun sanitized(): SubGestureConfig {
+        val cleanOverrides =
+            LinkedHashMap<String, SubGestureDirections>().apply {
+                overrides.forEach { (key, dirs) ->
+                    if (key in VALID_OVERRIDE_KEYS) {
+                        put(key, dirs.sanitized())
+                    }
+                }
+            }
+        return SubGestureConfig(
+            upAction = sanitizeSubGestureSlotAction(upAction),
+            downAction = sanitizeSubGestureSlotAction(downAction),
+            inwardAction = sanitizeSubGestureSlotAction(inwardAction),
+            outwardAction = sanitizeSubGestureSlotAction(outwardAction),
+            stepDistanceDp = stepDistanceDp.coerceIn(MIN_STEP_DISTANCE_DP, MAX_STEP_DISTANCE_DP),
+            hudScalePercent = hudScalePercent.coerceIn(MIN_HUD_SCALE_PERCENT, MAX_HUD_SCALE_PERCENT),
+            overrides = cleanOverrides,
+        )
+    }
+
+    fun toJson(): JSONObject {
+        val clean = sanitized()
+        val json =
+            JSONObject()
+                .put(KEY_UP_ACTION, clean.upAction)
+                .put(KEY_DOWN_ACTION, clean.downAction)
+                .put(KEY_INWARD_ACTION, clean.inwardAction)
+                .put(KEY_OUTWARD_ACTION, clean.outwardAction)
+                .put(KEY_STEP_DISTANCE_DP, clean.stepDistanceDp)
+                .put(KEY_HUD_SCALE_PERCENT, clean.hudScalePercent)
+        if (clean.overrides.isNotEmpty()) {
+            val overridesJson = JSONObject()
+            clean.overrides.forEach { (key, dirs) ->
+                overridesJson.put(key, dirs.toJson())
+            }
+            json.put(KEY_OVERRIDES, overridesJson)
+        }
+        return json
     }
 
     fun toJsonString(): String = toJson().toString()
@@ -365,16 +528,60 @@ data class SubGestureConfig(
         const val MAX_HUD_SCALE_PERCENT = 145
         const val DEFAULT_HUD_SCALE_PERCENT = 100
 
+        const val SCOPE_GLOBAL = "global"
+        const val SCOPE_LEFT = "left"
+        const val SCOPE_RIGHT = "right"
+
+        val VALID_OVERRIDE_KEYS: Set<String> =
+            setOf(
+                SCOPE_LEFT,
+                SCOPE_RIGHT,
+                "left_top",
+                "left_mid",
+                "left_bottom",
+                "right_top",
+                "right_mid",
+                "right_bottom",
+                "bottom_left",
+                "bottom_mid",
+                "bottom_right",
+            )
+
         private const val KEY_UP_ACTION = "upAction"
         private const val KEY_DOWN_ACTION = "downAction"
         private const val KEY_INWARD_ACTION = "inwardAction"
         private const val KEY_OUTWARD_ACTION = "outwardAction"
         private const val KEY_STEP_DISTANCE_DP = "stepDistanceDp"
         private const val KEY_HUD_SCALE_PERCENT = "hudScalePercent"
+        private const val KEY_OVERRIDES = "overrides"
+
+        fun zoneScopeKey(
+            edge: String,
+            zone: String,
+        ): String = "${edge.lowercase()}_${zone.lowercase()}"
+
+        fun parentScopeKey(scopeKey: String): String? {
+            return when {
+                scopeKey.startsWith("${SCOPE_LEFT}_") -> SCOPE_LEFT
+                scopeKey.startsWith("${SCOPE_RIGHT}_") -> SCOPE_RIGHT
+                else -> null
+            }
+        }
 
         fun fromJson(json: JSONObject?): SubGestureConfig {
             if (json == null) return SubGestureConfig()
             return try {
+                val parsedOverrides = LinkedHashMap<String, SubGestureDirections>()
+                val rawOverrides = json.optJSONObject(KEY_OVERRIDES)
+                if (rawOverrides != null) {
+                    val keys = rawOverrides.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (key !in VALID_OVERRIDE_KEYS) continue
+                        val item = rawOverrides.optJSONObject(key) ?: continue
+                        parsedOverrides[key] = SubGestureDirections.fromJson(item)
+                    }
+                }
                 SubGestureConfig(
                     upAction = json.optSafeString(KEY_UP_ACTION, GestureConfig.ACTION_RECENTS),
                     downAction =
@@ -383,6 +590,7 @@ data class SubGestureConfig(
                     outwardAction = json.optSafeString(KEY_OUTWARD_ACTION, GestureConfig.ACTION_BACK),
                     stepDistanceDp = json.optSafeInt(KEY_STEP_DISTANCE_DP, DEFAULT_STEP_DISTANCE_DP),
                     hudScalePercent = json.optSafeInt(KEY_HUD_SCALE_PERCENT, DEFAULT_HUD_SCALE_PERCENT),
+                    overrides = parsedOverrides,
                 ).sanitized()
             } catch (_: Throwable) {
                 SubGestureConfig()
@@ -396,14 +604,6 @@ data class SubGestureConfig(
             } catch (_: Throwable) {
                 SubGestureConfig()
             }
-        }
-
-        private fun sanitizeSubGestureAction(action: String): String {
-            return sanitizeSlotAction(
-                action = action,
-                allowPie = true,
-                allowSubGesture = false,
-            )
         }
     }
 }

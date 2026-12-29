@@ -724,7 +724,7 @@ class EdgeAccessibilityService : AccessibilityService() {
             x: Float,
             y: Float,
         ) {
-            val subConfig = RuntimeGestureConfig.subGestureConfig.sanitized()
+            val subConfig = RuntimeGestureConfig.subGestureConfig.resolvedFor(edge, target.zone)
             if (!subConfig.hasAnyAction()) return
             val density = service.resources.displayMetrics.density.coerceAtLeast(1f)
             target.subGestureTracker =

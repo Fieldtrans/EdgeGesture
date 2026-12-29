@@ -116,5 +116,31 @@ data class ShellCommandPreset(
                 fromJsonArray(JSONArray(raw), stripRoot = stripRoot)
             }.getOrDefault(emptyList())
         }
+
+        fun toNameMapJson(commands: List<ShellCommandPreset>): String {
+            val obj = JSONObject()
+            sanitizeList(commands).forEach { preset ->
+                obj.put(preset.id, preset.name)
+            }
+            return obj.toString()
+        }
+
+        fun parseNameMapJson(raw: String?): Map<String, String> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(raw)
+                val result = LinkedHashMap<String, String>(obj.length().coerceAtMost(MAX_COMMANDS))
+                val keys = obj.keys()
+                while (keys.hasNext() && result.size < MAX_COMMANDS) {
+                    val rawKey = keys.next()
+                    val cleanId = sanitizeId(rawKey) ?: continue
+                    val name = obj.optString(rawKey, "").trim().take(MAX_NAME_LENGTH)
+                    if (name.isNotEmpty()) {
+                        result[cleanId] = name
+                    }
+                }
+                result
+            }.getOrDefault(emptyMap())
+        }
     }
 }

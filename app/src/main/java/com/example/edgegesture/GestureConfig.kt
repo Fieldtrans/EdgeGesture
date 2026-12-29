@@ -70,6 +70,7 @@ object GestureConfig {
     const val KEY_PIE_MENU_JSON = "pie_menu_json"
     const val KEY_SUB_GESTURE_JSON = "sub_gesture_json"
     const val KEY_SHELL_COMMANDS_JSON = "shell_commands_json"
+    const val KEY_SHELL_COMMAND_NAMES_JSON = "shell_command_names_json"
     const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val STATUS_PREFS_NAME = "hook_status"
@@ -654,6 +655,7 @@ object GestureConfig {
         bottomEdgeEnabled: Boolean = DEFAULT_BOTTOM_EDGE_ENABLED,
         pieMenuJson: String = PieMenuConfig().toJsonString(),
         subGestureJson: String = SubGestureConfig().toJsonString(),
+        shellCommandNamesJson: String = "{}",
     ): Intent {
         val leftStart = leftTriggerStartPercent.coerceIn(0, 100)
         val leftEnd = leftTriggerEndPercent.coerceIn(0, 100)
@@ -681,6 +683,7 @@ object GestureConfig {
         intent.putExtra(KEY_BOTTOM_EDGE_ENABLED, bottomEdgeEnabled)
         intent.putExtra(KEY_PIE_MENU_JSON, pieMenuJson)
         intent.putExtra(KEY_SUB_GESTURE_JSON, subGestureJson)
+        intent.putExtra(KEY_SHELL_COMMAND_NAMES_JSON, shellCommandNamesJson)
         intent.putExtra(KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(blockedPackages))
         intent.putExtra(KEY_INDEPENDENT_EDGE_REGIONS, independentEdgeRegions)
         intent.putExtra(KEY_LEFT_TRIGGER_START_PERCENT, minOf(leftStart, leftEnd))

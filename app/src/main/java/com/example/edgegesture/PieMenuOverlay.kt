@@ -1772,7 +1772,7 @@ internal class SubGestureHudView(
     ) {
         labelPaint.textSize = 12f * density * hudScale
         val rawLabel = resolveActionLabel(action, "")
-        val label = ellipsizeText(rawLabel, labelPaint, 78f * density * hudScale, maxChars = 6)
+        val label = ellipsizeText(rawLabel, labelPaint, 96f * density * hudScale, maxChars = 8)
         val textWidth = labelPaint.measureText(label)
         val padH = 11f * density * hudScale
         val arrowSpace = 11f * density * hudScale
@@ -1928,6 +1928,13 @@ private fun resolveActionLabel(
     customLabel: String,
 ): String {
     val trimmed = customLabel.trim()
+    val shellId = GestureConfig.extractShellCommandId(action)
+    if (shellId != null) {
+        val liveName = RuntimeGestureConfig.shellCommandNameFor(shellId)?.trim()
+        if (!liveName.isNullOrEmpty()) return liveName
+        if (trimmed.isNotEmpty()) return trimmed
+        return if (isChineseLocale()) "Shell 指令" else "Shell"
+    }
     if (trimmed.isNotEmpty()) return trimmed
 
     val pkg = extractAppPackage(action)

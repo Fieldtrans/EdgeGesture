@@ -23,6 +23,8 @@
 -keep class com.example.edgegesture.PieMenuConfig { *; }
 -keep class com.example.edgegesture.PieMenuConfig$* { *; }
 -keep class com.example.edgegesture.SubGestureDirection { *; }
+-keep class com.example.edgegesture.SubGestureDirections { *; }
+-keep class com.example.edgegesture.SubGestureDirections$* { *; }
 -keep class com.example.edgegesture.SubGestureConfig { *; }
 -keep class com.example.edgegesture.SubGestureConfig$* { *; }
 -keep class com.example.edgegesture.PieGeometry { *; }

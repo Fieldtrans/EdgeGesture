@@ -170,7 +170,7 @@ class MainHook : IXposedHookLoadPackage {
         x: Float,
         y: Float,
     ) {
-        val subConfig = RuntimeGestureConfig.subGestureConfig.sanitized()
+        val subConfig = RuntimeGestureConfig.subGestureConfig.resolvedFor(edge, zone)
         if (!subConfig.hasAnyAction()) return
         val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
         val tracker =
