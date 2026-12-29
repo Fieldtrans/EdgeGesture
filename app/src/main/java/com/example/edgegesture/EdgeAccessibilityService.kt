@@ -53,6 +53,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                         refreshEdgeOverlays()
                     }
                     Intent.ACTION_SCREEN_OFF -> {
+                        AccessibilityActionDispatcher.cancelActiveScroll()
                         cancelActiveSessions()
                         if (SceneGuard.updateAccessibilityKeyboardVisible(false)) {
                             refreshEdgeOverlays()
@@ -97,7 +98,9 @@ class EdgeAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        AccessibilityActionDispatcher.cancelActiveScroll()
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -107,6 +110,7 @@ class EdgeAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        AccessibilityActionDispatcher.cancelActiveScroll()
         AutomationRecorderOverlay.cancel(t("无障碍服务已断开", "Accessibility service disconnected"))
         AccessibilityAutomationRunner.unregisterService(this)
         if (instance === this) {
@@ -773,6 +777,7 @@ class EdgeAccessibilityService : AccessibilityService() {
                         return false
                     }
                     cancelLongPress(session)
+                    AccessibilityActionDispatcher.cancelActiveScroll()
                     session?.pointerController?.cancel(immediate = true)
                     pieMenuController.cancel(immediate = true)
                     subGestureHud.dismiss(confirmed = false, immediate = true)

@@ -144,6 +144,14 @@ object GestureActionDispatcher {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 callStatusBarMethod("toggleSplitScreen", "splitScreen")
             }
+            action == GestureConfig.ACTION_SCROLL_TO_TOP -> {
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                ScrollActionEngine.scrollToTop(context)
+            }
+            action == GestureConfig.ACTION_SCROLL_TO_BOTTOM -> {
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                ScrollActionEngine.scrollToBottom(context)
+            }
             action == GestureConfig.ACTION_OPEN_AUTOMATION -> {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 openAutomation(context)

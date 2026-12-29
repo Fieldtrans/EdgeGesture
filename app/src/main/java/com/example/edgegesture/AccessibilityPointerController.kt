@@ -1165,26 +1165,22 @@ class AccessibilityPointerController(
                     val anticipation = if (visible > 0.85f) 1f - 0.07f * ((visible - 0.85f) / 0.15f) else 1f
                     val dismissScale = if (isConfirmDismiss) 1f + 0.12f * dismissT else 1f - 0.18f * dismissT
                     val arcRadius = baseArcRadius * enterScale * anticipation * dismissScale
-                    dwellArcRect.set(
-                        drawX - arcRadius,
-                        drawY - arcRadius,
-                        drawX + arcRadius,
-                        drawY + arcRadius,
+                    OverlayMotion.drawStatusMark(
+                        canvas = canvas,
+                        cx = drawX,
+                        cy = drawY,
+                        radius = arcRadius,
+                        strokeWidth = strokePx,
+                        baseColor = color,
+                        alphaFactor = chargeAlpha,
+                        progress = eased,
+                        nowMs = nowMs,
+                        done = false,
+                        doneProgress = 0f,
+                        arcRect = dwellArcRect,
+                        strokePaint = dwellArcPaint,
+                        fillPaint = fillPaint,
                     )
-                    dwellArcPaint.strokeWidth = strokePx
-                    dwellArcPaint.color = Color.argb((60 * chargeAlpha).toInt().coerceIn(0, 60), r, g, b)
-                    canvas.drawCircle(drawX, drawY, arcRadius, dwellArcPaint)
-                    dwellArcPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), r, g, b)
-                    val sweep = 360f * eased
-                    canvas.drawArc(dwellArcRect, -90f, sweep, false, dwellArcPaint)
-
-                    val tipAngle = Math.toRadians((-90f + sweep).toDouble())
-                    val tipX = drawX + (cos(tipAngle) * arcRadius).toFloat()
-                    val tipY = drawY + (sin(tipAngle) * arcRadius).toFloat()
-                    fillPaint.color = Color.argb((255 * chargeAlpha).toInt().coerceIn(0, 255), r, g, b)
-                    canvas.drawCircle(tipX, tipY, 3.1f * density, fillPaint)
-                    fillPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), 255, 255, 255)
-                    canvas.drawCircle(tipX, tipY, 1.4f * density, fillPaint)
                 }
 
                 is PointerDwellMachine.State.LongPressArmed -> {
@@ -1199,27 +1195,23 @@ class AccessibilityPointerController(
                         }
                     val breathe = (sin(nowMs * 0.0085) * 0.5 + 0.5).toFloat()
                     val dismissScale = if (isConfirmDismiss) 1f + 0.16f * dismissT else 1f - 0.22f * dismissT
-                    val arcRadius = baseArcRadius * overshoot * dismissScale
-
-                    if (pop < 1f) {
-                        val waveRadius = baseArcRadius * (1f + 0.75f * pop)
-                        dwellArcPaint.strokeWidth = 2.4f * density * (1f - pop * 0.5f)
-                        dwellArcPaint.color = Color.argb(((1f - pop) * 195 * alphaFactor).toInt().coerceIn(0, 195), r, g, b)
-                        canvas.drawCircle(drawX, drawY, waveRadius, dwellArcPaint)
-                    }
-
-                    dwellArcPaint.strokeWidth = (5.5f + 1.5f * breathe) * density
-                    val haloAlpha = ((72 + 24 * breathe) * alphaFactor).toInt().coerceIn(0, 110)
-                    dwellArcPaint.color = Color.argb(haloAlpha, r, g, b)
-                    canvas.drawCircle(drawX, drawY, arcRadius, dwellArcPaint)
-                    dwellArcPaint.strokeWidth = strokePx
-                    dwellArcPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                    canvas.drawCircle(drawX, drawY, arcRadius, dwellArcPaint)
-                    fillPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                    canvas.drawCircle(drawX, drawY, 3.8f * density, fillPaint)
-                    circlePaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
-                    circlePaint.strokeWidth = 1.3f * density
-                    canvas.drawCircle(drawX, drawY, 3.8f * density, circlePaint)
+                    val arcRadius = baseArcRadius * overshoot * (1f + 0.03f * breathe) * dismissScale
+                    OverlayMotion.drawStatusMark(
+                        canvas = canvas,
+                        cx = drawX,
+                        cy = drawY,
+                        radius = arcRadius,
+                        strokeWidth = strokePx,
+                        baseColor = color,
+                        alphaFactor = alphaFactor,
+                        progress = 1f,
+                        nowMs = nowMs,
+                        done = true,
+                        doneProgress = pop,
+                        arcRect = dwellArcRect,
+                        strokePaint = dwellArcPaint,
+                        fillPaint = fillPaint,
+                    )
                 }
 
                 is PointerDwellMachine.State.DragArmed -> {

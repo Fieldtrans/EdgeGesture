@@ -91,6 +91,8 @@ object GestureConfig {
     const val ACTION_SCREENSHOT = "screenshot"
     const val ACTION_LOCK_SCREEN = "lock_screen"
     const val ACTION_SPLIT_SCREEN = "split_screen"
+    const val ACTION_SCROLL_TO_TOP = "scroll_to_top"
+    const val ACTION_SCROLL_TO_BOTTOM = "scroll_to_bottom"
     const val ACTION_OPEN_AUTOMATION = "open_automation"
     const val ACTION_POWER_MENU = "power_menu"
     const val ACTION_PIE_MENU = "pie_menu"
@@ -257,6 +259,8 @@ object GestureConfig {
             ACTION_SCREENSHOT,
             ACTION_LOCK_SCREEN,
             ACTION_SPLIT_SCREEN,
+            ACTION_SCROLL_TO_TOP,
+            ACTION_SCROLL_TO_BOTTOM,
             ACTION_OPEN_AUTOMATION,
         )
     val actionLabels =
@@ -274,6 +278,8 @@ object GestureConfig {
             "截屏",
             "锁屏",
             "分屏",
+            "滚动到顶部",
+            "滚动到底部",
             "打开自动化",
         )
 

@@ -26,13 +26,13 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import com.example.edgegesture.compat.VersionCompat
 import com.example.edgegesture.logging.AppLogger
 import de.robv.android.xposed.XposedBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
@@ -2577,23 +2577,22 @@ object OneHandPointer {
                         val anticipation = if (visible > 0.85f) 1f - 0.07f * ((visible - 0.85f) / 0.15f) else 1f
                         val dismissScale = if (isConfirmDismiss) 1f + 0.12f * dismissT else 1f - 0.18f * dismissT
                         val arcRadius = baseArcRadius * enterScale * anticipation * dismissScale
-                        dwellArcRect.set(drawCx - arcRadius, drawCy - arcRadius, drawCx + arcRadius, drawCy + arcRadius)
-                        dwellArcPaint.strokeWidth = strokePx
-                        dwellArcPaint.color = Color.argb((60 * chargeAlpha).toInt().coerceIn(0, 60), r, g, b)
-                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
-                        dwellArcPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), r, g, b)
-                        val sweep = 360f * eased
-                        canvas.drawArc(dwellArcRect, -90f, sweep, false, dwellArcPaint)
-
-                        val tipAngle = Math.toRadians((-90f + sweep).toDouble())
-                        val tipX = drawCx + (cos(tipAngle) * arcRadius).toFloat()
-                        val tipY = drawCy + (sin(tipAngle) * arcRadius).toFloat()
-                        val savedCursorColor = cursorPaint.color
-                        cursorPaint.color = Color.argb((255 * chargeAlpha).toInt().coerceIn(0, 255), r, g, b)
-                        canvas.drawCircle(tipX, tipY, dp(3.1f), cursorPaint)
-                        cursorPaint.color = Color.argb((235 * chargeAlpha).toInt().coerceIn(0, 235), 255, 255, 255)
-                        canvas.drawCircle(tipX, tipY, dp(1.4f), cursorPaint)
-                        cursorPaint.color = savedCursorColor
+                        OverlayMotion.drawStatusMark(
+                            canvas = canvas,
+                            cx = drawCx,
+                            cy = drawCy,
+                            radius = arcRadius,
+                            strokeWidth = strokePx,
+                            baseColor = baseColor,
+                            alphaFactor = chargeAlpha,
+                            progress = eased,
+                            nowMs = nowMs,
+                            done = false,
+                            doneProgress = 0f,
+                            arcRect = dwellArcRect,
+                            strokePaint = dwellArcPaint,
+                            fillPaint = cursorPaint,
+                        )
                     }
 
                     is PointerDwellMachine.State.LongPressArmed -> {
@@ -2608,38 +2607,23 @@ object OneHandPointer {
                             }
                         val breathe = (sin(nowMs * 0.0085) * 0.5 + 0.5).toFloat()
                         val dismissScale = if (isConfirmDismiss) 1f + 0.16f * dismissT else 1f - 0.22f * dismissT
-                        val arcRadius = baseArcRadius * overshoot * dismissScale
-
-                        // Expanding shockwave ring on arm
-                        if (pop < 1f) {
-                            val waveRadius = baseArcRadius * (1f + 0.75f * pop)
-                            dwellArcPaint.strokeWidth = dp(2.4f) * (1f - pop * 0.5f)
-                            dwellArcPaint.color = Color.argb(((1f - pop) * 195 * alphaFactor).toInt().coerceIn(0, 195), r, g, b)
-                            canvas.drawCircle(drawCx, drawCy, waveRadius, dwellArcPaint)
-                        }
-
-                        // Breathing outer halo
-                        dwellArcPaint.strokeWidth = dp(5.5f + 1.5f * breathe)
-                        val haloAlpha = ((72 + 24 * breathe) * alphaFactor).toInt().coerceIn(0, 110)
-                        dwellArcPaint.color = Color.argb(haloAlpha, r, g, b)
-                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
-
-                        // Crisp solid lock ring
-                        dwellArcPaint.strokeWidth = strokePx
-                        dwellArcPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                        canvas.drawCircle(drawCx, drawCy, arcRadius, dwellArcPaint)
-
-                        val savedCursorColor = cursorPaint.color
-                        val savedStrokeColor = cursorStrokePaint.color
-                        val savedStrokeWidth = cursorStrokePaint.strokeWidth
-                        cursorPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                        canvas.drawCircle(drawCx, drawCy, dp(3.8f), cursorPaint)
-                        cursorStrokePaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
-                        cursorStrokePaint.strokeWidth = dp(1.3f)
-                        canvas.drawCircle(drawCx, drawCy, dp(3.8f), cursorStrokePaint)
-                        cursorPaint.color = savedCursorColor
-                        cursorStrokePaint.color = savedStrokeColor
-                        cursorStrokePaint.strokeWidth = savedStrokeWidth
+                        val arcRadius = baseArcRadius * overshoot * (1f + 0.03f * breathe) * dismissScale
+                        OverlayMotion.drawStatusMark(
+                            canvas = canvas,
+                            cx = drawCx,
+                            cy = drawCy,
+                            radius = arcRadius,
+                            strokeWidth = strokePx,
+                            baseColor = baseColor,
+                            alphaFactor = alphaFactor,
+                            progress = 1f,
+                            nowMs = nowMs,
+                            done = true,
+                            doneProgress = pop,
+                            arcRect = dwellArcRect,
+                            strokePaint = dwellArcPaint,
+                            fillPaint = cursorPaint,
+                        )
                     }
 
                     is PointerDwellMachine.State.DragArmed -> {
@@ -3065,6 +3049,12 @@ object OneHandPointer {
         private val color: Int,
         private val kind: FeedbackKind = FeedbackKind.TAP,
     ) {
+        private val overlayKind =
+            when (kind) {
+                FeedbackKind.TAP -> OverlayMotion.FeedbackKind.TAP
+                FeedbackKind.LONG_PRESS -> OverlayMotion.FeedbackKind.LONG_PRESS
+                FeedbackKind.DRAG -> OverlayMotion.FeedbackKind.DRAG
+            }
         private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         private val sizePx =
             max(
@@ -3074,16 +3064,10 @@ object OneHandPointer {
                         FeedbackKind.DRAG -> 3.4f
                         FeedbackKind.TAP -> 3.6f
                     },
-                dp(
-                    when (kind) {
-                        FeedbackKind.LONG_PRESS -> 88f
-                        FeedbackKind.DRAG -> 68f
-                        FeedbackKind.TAP -> 72f
-                    },
-                ),
+                dp(OverlayMotion.clickSparkOverlaySizeDp(overlayKind)),
             ).toInt()
         private val view =
-            ClickFeedbackView(context, color, kind).apply {
+            ClickFeedbackView(context, color, overlayKind).apply {
                 onDetached = {
                     val prev = animator
                     animator = null
@@ -3122,13 +3106,8 @@ object OneHandPointer {
 
             animator =
                 ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration =
-                        when (kind) {
-                            FeedbackKind.LONG_PRESS -> 240L
-                            FeedbackKind.DRAG -> 180L
-                            FeedbackKind.TAP -> CLICK_FEEDBACK_DURATION_MS
-                        }
-                    interpolator = DecelerateInterpolator()
+                    duration = OverlayMotion.clickSparkDurationMs(overlayKind)
+                    interpolator = LinearInterpolator()
                     addUpdateListener { animation ->
                         view.progress = animation.animatedValue as Float
                         view.postInvalidateOnAnimation()
@@ -3167,85 +3146,37 @@ object OneHandPointer {
         private class ClickFeedbackView(
             context: Context,
             private val baseColor: Int,
-            private val kind: FeedbackKind,
+            private val kind: OverlayMotion.FeedbackKind,
         ) : View(context) {
             var progress = 0f
             var onDetached: (() -> Unit)? = null
+            private val burst = OverlayMotion.ClickSparkBurst.create(kind)
 
             override fun onDetachedFromWindow() {
                 onDetached?.invoke()
                 super.onDetachedFromWindow()
             }
 
-            private val ringPaint =
+            private val sparkPaint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeCap = Paint.Cap.ROUND
                 }
-            private val dotPaint =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                }
 
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
-
-                val cx = width / 2f
-                val cy = height / 2f
-                val eased = progress.coerceIn(0f, 1f)
-                val maxR = minOf(width, height) / 2f
-                val r = Color.red(baseColor)
-                val g = Color.green(baseColor)
-                val b = Color.blue(baseColor)
-
-                when (kind) {
-                    FeedbackKind.TAP -> {
-                        val alpha = ((1f - eased) * 210).toInt().coerceIn(0, 210)
-                        val ringRadius = dp(8f) + (maxR - dp(8f)) * eased
-                        val dotRadius = dp(4f) * (1f - eased * 0.45f)
-                        ringPaint.color = Color.argb(alpha, r, g, b)
-                        ringPaint.strokeWidth = dp(2.2f)
-                        dotPaint.color = Color.argb((alpha * 0.55f).toInt(), r, g, b)
-                        canvas.drawCircle(cx, cy, ringRadius, ringPaint)
-                        canvas.drawCircle(cx, cy, dotRadius, dotPaint)
-                    }
-
-                    FeedbackKind.LONG_PRESS -> {
-                        val t1 = eased
-                        val r1 = dp(10f) + (maxR - dp(10f)) * t1
-                        ringPaint.strokeWidth = dp(2.6f) * (1f - t1 * 0.35f)
-                        ringPaint.color = Color.argb(((1f - t1) * 225).toInt().coerceIn(0, 225), r, g, b)
-                        canvas.drawCircle(cx, cy, r1, ringPaint)
-
-                        val t2 = ((eased - 0.24f) / 0.76f).coerceIn(0f, 1f)
-                        if (t2 > 0.01f) {
-                            val r2 = dp(8f) + (maxR * 0.84f - dp(8f)) * t2
-                            ringPaint.strokeWidth = dp(2.0f) * (1f - t2 * 0.4f)
-                            ringPaint.color = Color.argb(((1f - t2) * 210).toInt().coerceIn(0, 210), r, g, b)
-                            canvas.drawCircle(cx, cy, r2, ringPaint)
-                        }
-                        val dotAlpha = ((1f - eased) * 140).toInt().coerceIn(0, 140)
-                        dotPaint.color = Color.argb(dotAlpha, r, g, b)
-                        canvas.drawCircle(cx, cy, dp(5f) * (1f - eased * 0.3f), dotPaint)
-                    }
-
-                    FeedbackKind.DRAG -> {
-                        val snapAlpha = ((1f - eased) * 230).toInt().coerceIn(0, 230)
-                        val snapRadius = dp(14f) + (maxR - dp(14f)) * (1f - (1f - eased) * (1f - eased)) * 0.75f
-                        ringPaint.strokeWidth = dp(3f) * (1f - eased * 0.55f)
-                        ringPaint.color = Color.argb(snapAlpha, r, g, b)
-                        canvas.drawCircle(cx, cy, snapRadius, ringPaint)
-                        val flashAlpha = ((1f - eased * 1.4f).coerceIn(0f, 1f) * 150).toInt()
-                        if (flashAlpha > 0) {
-                            dotPaint.color = Color.argb(flashAlpha, r, g, b)
-                            canvas.drawCircle(cx, cy, dp(8f) * (1f - eased * 0.5f), dotPaint)
-                        }
-                    }
-                }
-            }
-
-            private fun dp(value: Float): Float {
-                return value * resources.displayMetrics.density
+                OverlayMotion.drawClickSpark(
+                    canvas = canvas,
+                    cx = width / 2f,
+                    cy = height / 2f,
+                    maxCanvasRadius = minOf(width, height) / 2f,
+                    density = resources.displayMetrics.density,
+                    progress = progress,
+                    baseColor = baseColor,
+                    kind = kind,
+                    burst = burst,
+                    sparkPaint = sparkPaint,
+                )
             }
         }
     }
@@ -3273,7 +3204,6 @@ object OneHandPointer {
     private val EMPHASIZED_ACCELERATE = OverlayMotion.EMPHASIZED_ACCELERATE
     private val STATUS_BAR_EXPAND_METHODS = arrayOf("expandNotificationsPanel", "expand")
     private const val TAP_AFTER_OVERLAY_DISMISS_MS = 70L
-    private const val CLICK_FEEDBACK_DURATION_MS = 190L
     private const val TAP_MOVE_DELAY_MS = 28L
     private const val TAP_DURATION_MS = 90L
     private const val LONG_PRESS_HEARTBEAT_MS = 120L

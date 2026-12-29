@@ -2,17 +2,62 @@ package com.example.edgegesture
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
+import com.example.edgegesture.compat.VersionCompat
 import com.example.edgegesture.ui.utils.t
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
 
 object AccessibilityActionDispatcher {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val scrollGeneration = AtomicLong(0L)
+    private val scrollLock = Any()
+    private val pendingScrollRunnables = mutableListOf<Runnable>()
+
+    fun cancelActiveScroll() {
+        scrollGeneration.incrementAndGet()
+        clearPendingScrollRunnables()
+    }
+
+    private fun clearPendingScrollRunnables() {
+        val toRemove =
+            synchronized(scrollLock) {
+                pendingScrollRunnables.toList().also { pendingScrollRunnables.clear() }
+            }
+        toRemove.forEach { mainHandler.removeCallbacks(it) }
+    }
+
+    private fun scheduleScroll(
+        delayMs: Long,
+        runGen: Long,
+        block: () -> Unit,
+    ) {
+        lateinit var runnable: Runnable
+        runnable =
+            Runnable {
+                synchronized(scrollLock) {
+                    pendingScrollRunnables.remove(runnable)
+                }
+                if (scrollGeneration.get() != runGen) return@Runnable
+                block()
+            }
+        synchronized(scrollLock) {
+            if (scrollGeneration.get() != runGen) return
+            pendingScrollRunnables.add(runnable)
+        }
+        mainHandler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+    }
 
     fun tap(
         service: AccessibilityService,
@@ -187,6 +232,16 @@ object AccessibilityActionDispatcher {
                 )
             }
 
+            action == GestureConfig.ACTION_SCROLL_TO_TOP -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                triggerScroll(service, ScrollActionEngine.Direction.TOP)
+            }
+
+            action == GestureConfig.ACTION_SCROLL_TO_BOTTOM -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                triggerScroll(service, ScrollActionEngine.Direction.BOTTOM)
+            }
+
             action == GestureConfig.ACTION_OPEN_AUTOMATION -> {
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 openAutomation(service)
@@ -333,6 +388,208 @@ object AccessibilityActionDispatcher {
         )
     }
 
+    private fun triggerScroll(
+        service: AccessibilityService,
+        direction: ScrollActionEngine.Direction,
+    ) {
+        val runGen = scrollGeneration.incrementAndGet()
+        clearPendingScrollRunnables()
+
+        val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val bounds = VersionCompat.getScreenBounds(windowManager)
+        val screenW = bounds.width().toFloat().coerceAtLeast(100f)
+        val screenH = bounds.height().toFloat().coerceAtLeast(100f)
+        val density = service.resources.displayMetrics.density.coerceAtLeast(1f)
+
+        scheduleScroll(ScrollActionEngine.INITIAL_SETTLE_DELAY_MS, runGen) {
+            if (!DeviceState.canRunGestures(service)) return@scheduleScroll
+            performAccessibilityScrollStep(
+                service = service,
+                direction = direction,
+                screenW = screenW,
+                screenH = screenH,
+                density = density,
+                runGen = runGen,
+                stepIndex = 0,
+            )
+        }
+    }
+
+    private fun performAccessibilityScrollStep(
+        service: AccessibilityService,
+        direction: ScrollActionEngine.Direction,
+        screenW: Float,
+        screenH: Float,
+        density: Float,
+        runGen: Long,
+        stepIndex: Int,
+    ) {
+        if (scrollGeneration.get() != runGen || !DeviceState.canRunGestures(service)) return
+
+        val root = resolveActiveAppRoot(service)
+        if (root == null) {
+            if (stepIndex == 0) {
+                dispatchAccessibilityFlings(service, direction, screenW, screenH, density, runGen)
+            }
+            return
+        }
+
+        val retainedNodes = mutableListOf<AccessibilityNodeInfo>()
+        val candidates = mutableListOf<ScrollActionEngine.ScrollNodeCandidate>()
+        val candidateNodes = HashMap<Int, AccessibilityNodeInfo>()
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        val rect = Rect()
+        var visited = 0
+        var nextId = 0
+
+        try {
+            queue.add(root to 0)
+            while (queue.isNotEmpty() && visited < MAX_SCROLL_SCAN_NODES) {
+                val (node, depth) = queue.removeFirst()
+                visited++
+
+                val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+                val scrollable = visible && runCatching { node.isScrollable }.getOrDefault(false)
+                if (scrollable && runCatching { node.getBoundsInScreen(rect) }.isSuccess && !rect.isEmpty) {
+                    val actions = runCatching { node.actionList }.getOrNull().orEmpty()
+                    val supportsBackward =
+                        actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD }
+                    val supportsForward =
+                        actions.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                    if (supportsBackward || supportsForward) {
+                        val id = nextId++
+                        candidates.add(
+                            ScrollActionEngine.ScrollNodeCandidate(
+                                id = id,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                                supportsForward = supportsForward,
+                                supportsBackward = supportsBackward,
+                            ),
+                        )
+                        candidateNodes[id] = node
+                    }
+                }
+
+                if (depth < MAX_SCROLL_SCAN_DEPTH) {
+                    val childCount = runCatching { node.childCount }.getOrDefault(0)
+                    for (i in 0 until childCount) {
+                        if (visited + queue.size >= MAX_SCROLL_SCAN_NODES) break
+                        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                        retainedNodes.add(child)
+                        queue.add(child to (depth + 1))
+                    }
+                }
+            }
+
+            when (val selection = ScrollActionEngine.selectScrollCandidate(candidates, direction, screenW, screenH)) {
+                ScrollActionEngine.ScrollNodeSelection.AlreadyAtBoundary -> {
+                    DebugLog.info("accessibility scroll already at boundary dir=$direction step=$stepIndex")
+                }
+
+                ScrollActionEngine.ScrollNodeSelection.NoneFound -> {
+                    if (stepIndex == 0) {
+                        dispatchAccessibilityFlings(service, direction, screenW, screenH, density, runGen)
+                    }
+                }
+
+                is ScrollActionEngine.ScrollNodeSelection.Scrollable -> {
+                    val target = candidateNodes[selection.candidateId]
+                    val actionId =
+                        if (direction == ScrollActionEngine.Direction.TOP) {
+                            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                        } else {
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        }
+                    val ok = target?.let { runCatching { it.performAction(actionId) }.getOrDefault(false) } == true
+                    if (ok) {
+                        if (stepIndex + 1 < ScrollActionEngine.ACCESSIBILITY_NODE_MAX_STEPS) {
+                            scheduleScroll(ScrollActionEngine.ACCESSIBILITY_NODE_STEP_INTERVAL_MS, runGen) {
+                                performAccessibilityScrollStep(
+                                    service = service,
+                                    direction = direction,
+                                    screenW = screenW,
+                                    screenH = screenH,
+                                    density = density,
+                                    runGen = runGen,
+                                    stepIndex = stepIndex + 1,
+                                )
+                            }
+                        }
+                    } else if (stepIndex == 0) {
+                        dispatchAccessibilityFlings(service, direction, screenW, screenH, density, runGen)
+                    }
+                }
+            }
+        } finally {
+            @Suppress("DEPRECATION")
+            retainedNodes.forEach { node -> runCatching { node.recycle() } }
+            @Suppress("DEPRECATION")
+            runCatching { root.recycle() }
+        }
+    }
+
+    private fun resolveActiveAppRoot(service: AccessibilityService): AccessibilityNodeInfo? {
+        val active = runCatching { service.rootInActiveWindow }.getOrNull()
+        if (active != null) {
+            return active
+        }
+
+        val windows = runCatching { service.windows }.getOrNull().orEmpty()
+        val appWindow =
+            windows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { it.layer }
+                .firstOrNull { window ->
+                    val root = runCatching { window.root }.getOrNull() ?: return@firstOrNull false
+                    @Suppress("DEPRECATION")
+                    runCatching { root.recycle() }
+                    true
+                }
+        return runCatching { appWindow?.root }.getOrNull()
+    }
+
+    private fun dispatchAccessibilityFlings(
+        service: AccessibilityService,
+        direction: ScrollActionEngine.Direction,
+        screenW: Float,
+        screenH: Float,
+        density: Float,
+        runGen: Long,
+    ) {
+        val spec =
+            ScrollActionEngine.computeFlingSpec(
+                direction = direction,
+                screenWidth = screenW,
+                screenHeight = screenH,
+                density = density,
+                forAccessibilityGesture = true,
+            )
+        DebugLog.info(
+            "accessibility scroll fling fallback dir=$direction y=${spec.startY.toInt()}->${spec.endY.toInt()}",
+        )
+        for (i in 0 until spec.repeatCount) {
+            val delay = i * spec.intervalMs
+            scheduleScroll(delay, runGen) {
+                if (!DeviceState.canRunGestures(service)) return@scheduleScroll
+                val path =
+                    Path().apply {
+                        moveTo(spec.x, spec.startY)
+                        lineTo(spec.x, spec.endY)
+                    }
+                val gesture =
+                    GestureDescription.Builder()
+                        .addStroke(GestureDescription.StrokeDescription(path, 0L, spec.durationMs))
+                        .build()
+                runCatching {
+                    service.dispatchGesture(gesture, null, null)
+                }
+            }
+        }
+    }
+
     private fun runGlobalAction(
         service: AccessibilityService,
         action: Int,
@@ -350,4 +607,6 @@ object AccessibilityActionDispatcher {
     private const val RECENTS_COOLDOWN_MS = 350L
     private const val TAP_DURATION_MS = 45L
     private const val TAP_MOVE_EPSILON_PX = 0.1f
+    private const val MAX_SCROLL_SCAN_NODES = 250
+    private const val MAX_SCROLL_SCAN_DEPTH = 28
 }

@@ -10,6 +10,8 @@
 -keep class com.example.edgegesture.OneHandPointer { *; }
 -keep class com.example.edgegesture.OneHandPointer$* { *; }
 -keep class com.example.edgegesture.GestureActionDispatcher { *; }
+-keep class com.example.edgegesture.ScrollActionEngine { *; }
+-keep class com.example.edgegesture.ScrollActionEngine$* { *; }
 -keep class com.example.edgegesture.EdgeGestureDetector { *; }
 -keep class com.example.edgegesture.EdgeGestureDetector$* { *; }
 -keep class com.example.edgegesture.EdgeFeedbackOverlay { *; }
@@ -38,6 +40,7 @@
 -keep class com.example.edgegesture.SubGestureHudOverlay { *; }
 -keep class com.example.edgegesture.SubGestureHudOverlay$* { *; }
 -keep class com.example.edgegesture.OverlayMotion { *; }
+-keep class com.example.edgegesture.OverlayMotion$* { *; }
 -keep class com.example.edgegesture.DeviceState { *; }
 -keep class com.example.edgegesture.HapticEngine { *; }
 -keep class com.example.edgegesture.HapticEngine$* { *; }

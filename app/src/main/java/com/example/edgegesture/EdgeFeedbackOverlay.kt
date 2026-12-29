@@ -13,13 +13,13 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import com.example.edgegesture.compat.VersionCompat
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Lightweight, localized visual feedback overlays for edge gestures:
@@ -29,11 +29,13 @@ import kotlin.math.sin
  */
 object EdgeFeedbackOverlay {
     private const val TYPE_MAGNIFICATION_OVERLAY = 2027
-    private const val DOUBLE_TAP_SIZE_DP = 120f
+    private const val DOUBLE_TAP_SIZE_DP = 104f
     private const val ACTION_PULSE_SIZE_DP = 112f
-    private const val LONG_PRESS_SIZE_DP = 96f
-    private const val LONG_PRESS_INSET_DP = 22f
-    private const val DOUBLE_TAP_DURATION_MS = 240L
+    private const val LONG_PRESS_SIZE_DP = 88f
+    private const val LONG_PRESS_INSET_DP = 30f
+    private const val LONG_PRESS_THUMB_OFFSET_Y_DP = 56f
+    private const val DOUBLE_TAP_INSET_DP = 4f
+    private const val DOUBLE_TAP_DURATION_MS = OverlayMotion.CLICK_RIPPLE_DURATION_MS
     private const val ACTION_PULSE_DURATION_MS = 200L
     private const val LONG_PRESS_MIN_GRACE_DELAY_MS = 160L
     private const val LONG_PRESS_MAX_GRACE_DELAY_MS = 240L
@@ -41,7 +43,7 @@ object EdgeFeedbackOverlay {
     private const val LONG_PRESS_GRACE_RATIO = 0.52f
     private const val LONG_PRESS_FADE_IN_FRACTION = 0.28f
     private const val LONG_PRESS_CANCEL_MIN_ALPHA = 0.04f
-    private const val LONG_PRESS_COMPLETE_DURATION_MS = 165L
+    private const val LONG_PRESS_COMPLETE_DURATION_MS = 310L
     private const val LONG_PRESS_CANCEL_DURATION_MS = 105L
 
     internal fun computeLongPressGraceDelayMs(delayMs: Long): Long {
@@ -62,6 +64,47 @@ object EdgeFeedbackOverlay {
     internal fun computeChargingScale(chargeProgress: Float): Float {
         val p = chargeProgress.coerceIn(0f, 1f)
         return 0.86f + 0.14f * p
+    }
+
+    internal fun computeLongPressCenter(
+        edge: EdgeGestureDetector.Edge,
+        x: Float,
+        y: Float,
+        screenW: Int,
+        screenH: Int,
+        density: Float,
+    ): Pair<Float, Float> {
+        val safeDensity = density.coerceAtLeast(1f)
+        val insetPx = LONG_PRESS_INSET_DP * safeDensity
+        val thumbOffsetPx = LONG_PRESS_THUMB_OFFSET_Y_DP * safeDensity
+        val edgePadY = 28f * safeDensity
+        val maxW = screenW.toFloat().coerceAtLeast(insetPx * 2f)
+        val maxH = screenH.toFloat().coerceAtLeast(edgePadY * 2f)
+
+        val centerX =
+            when (edge) {
+                EdgeGestureDetector.Edge.LEFT -> (x + insetPx).coerceIn(insetPx, maxW - insetPx)
+                EdgeGestureDetector.Edge.RIGHT -> (x - insetPx).coerceIn(insetPx, maxW - insetPx)
+                else -> x.coerceIn(insetPx, maxW - insetPx)
+            }
+        val centerY =
+            when (edge) {
+                EdgeGestureDetector.Edge.BOTTOM ->
+                    (y - thumbOffsetPx).coerceIn(edgePadY, maxH - edgePadY)
+                EdgeGestureDetector.Edge.TOP ->
+                    (y + thumbOffsetPx).coerceIn(edgePadY, maxH - edgePadY)
+                EdgeGestureDetector.Edge.LEFT,
+                EdgeGestureDetector.Edge.RIGHT,
+                -> {
+                    val above = y - thumbOffsetPx
+                    if (above >= edgePadY) {
+                        above.coerceIn(edgePadY, maxH - edgePadY)
+                    } else {
+                        (y + thumbOffsetPx).coerceIn(edgePadY, maxH - edgePadY)
+                    }
+                }
+            }
+        return centerX to centerY
     }
 
     private fun isMainLooperAvailable(): Boolean {
@@ -124,14 +167,11 @@ object EdgeFeedbackOverlay {
         runCatching {
             val handler = Handler(Looper.getMainLooper())
             val showTask = {
-                PulseOverlay(
+                DoubleTapSparkOverlay(
                     context = context,
                     edge = edge,
                     x = x,
                     y = y,
-                    sizeDp = DOUBLE_TAP_SIZE_DP,
-                    durationMs = DOUBLE_TAP_DURATION_MS,
-                    doubleRing = true,
                     useAccessibilityLayer = useAccessibilityLayer,
                 ).show()
             }
@@ -339,24 +379,20 @@ object EdgeFeedbackOverlay {
         ) {
             val density = context.resources.displayMetrics.density
             val sizePx = (LONG_PRESS_SIZE_DP * density).toInt()
-            val insetPx = LONG_PRESS_INSET_DP * density
             val (screenW, screenH) = screenBounds(context)
-            val centerX =
-                when (edge) {
-                    EdgeGestureDetector.Edge.LEFT -> (x + insetPx).coerceIn(insetPx, screenW - insetPx)
-                    EdgeGestureDetector.Edge.RIGHT -> (x - insetPx).coerceIn(insetPx, screenW - insetPx)
-                    else -> x.coerceIn(insetPx, screenW - insetPx)
-                }
-            val centerY =
-                when (edge) {
-                    EdgeGestureDetector.Edge.BOTTOM -> (y - insetPx).coerceIn(insetPx, screenH - insetPx)
-                    EdgeGestureDetector.Edge.TOP -> (y + insetPx).coerceIn(insetPx, screenH - insetPx)
-                    else -> y.coerceIn(sizePx * 0.2f, screenH - sizePx * 0.2f)
-                }
+            val (centerX, centerY) =
+                computeLongPressCenter(
+                    edge = edge,
+                    x = x,
+                    y = y,
+                    screenW = screenW,
+                    screenH = screenH,
+                    density = density,
+                )
             val color = configuredPointerColor()
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val overlayView =
-                ChargingView(context, edge, color).apply {
+                ChargingView(context, color).apply {
                     onDetached = {
                         cancelChargeAnimator()
                         cancelExitAnimator()
@@ -430,7 +466,6 @@ object EdgeFeedbackOverlay {
 
         private class ChargingView(
             context: Context,
-            private val edge: EdgeGestureDetector.Edge,
             private val baseColor: Int,
         ) : View(context) {
             enum class Mode {
@@ -455,13 +490,7 @@ object EdgeFeedbackOverlay {
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
                 }
-            private val glowPaint =
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.FILL
-                }
             private val arcRect = RectF()
-            private var cachedGlowShader: Shader? = null
-            private var cachedGlowSize = -1
 
             override fun onDetachedFromWindow() {
                 onDetached?.invoke()
@@ -471,95 +500,198 @@ object EdgeFeedbackOverlay {
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
                 val density = resources.displayMetrics.density
-                val r = Color.red(baseColor)
-                val g = Color.green(baseColor)
-                val b = Color.blue(baseColor)
                 val cx = width / 2f
                 val cy = height / 2f
-                val baseRadius = 19f * density
+                val baseRadius = 15.5f * density
+                val stroke = 2.3f * density
 
                 val scale: Float
                 val alphaFactor: Float
+                val isDone: Boolean
+                val doneProgress: Float
                 when (mode) {
                     Mode.CHARGING -> {
                         scale = computeChargingScale(chargeProgress)
                         alphaFactor = computeChargingAlpha(chargeProgress)
+                        isDone = false
+                        doneProgress = 0f
                     }
 
                     Mode.COMPLETE -> {
                         val t = exitProgress.coerceIn(0f, 1f)
-                        scale = 1f + 0.38f * t
-                        alphaFactor = 1f - t
+                        val drawFraction =
+                            (OverlayMotion.STATUS_MARK_DRAW_DURATION_MS.toFloat() / LONG_PRESS_COMPLETE_DURATION_MS)
+                                .coerceIn(0.45f, 0.85f)
+                        doneProgress = (t / drawFraction).coerceIn(0f, 1f)
+                        val fadeT = ((t - drawFraction) / (1f - drawFraction)).coerceIn(0f, 1f)
+                        scale = 1f + 0.08f * doneProgress + 0.10f * fadeT
+                        alphaFactor = 1f - fadeT * fadeT
+                        isDone = true
                     }
 
                     Mode.CANCEL -> {
                         val t = exitProgress.coerceIn(0f, 1f)
                         scale = cancelStartScale * (1f - 0.24f * t)
                         alphaFactor = cancelStartAlpha * (1f - t)
+                        isDone = false
+                        doneProgress = 0f
                     }
                 }
                 if (alphaFactor <= 0.004f) return
 
-                val radius = baseRadius * scale
-                val stroke = 3f * density
+                OverlayMotion.drawStatusMark(
+                    canvas = canvas,
+                    cx = cx,
+                    cy = cy,
+                    radius = baseRadius * scale,
+                    strokeWidth = stroke,
+                    baseColor = baseColor,
+                    alphaFactor = alphaFactor,
+                    progress = chargeProgress,
+                    nowMs = SystemClock.uptimeMillis(),
+                    done = isDone,
+                    doneProgress = doneProgress,
+                    arcRect = arcRect,
+                    strokePaint = arcPaint,
+                    fillPaint = fillPaint,
+                )
+            }
+        }
+    }
 
-                // Subtle feathered mist anchored at the center
-                if (cachedGlowShader == null || cachedGlowSize != width) {
-                    cachedGlowSize = width
-                    val edgeGlowX =
-                        when (edge) {
-                            EdgeGestureDetector.Edge.LEFT -> width * 0.28f
-                            EdgeGestureDetector.Edge.RIGHT -> width * 0.72f
-                            else -> cx
-                        }
-                    val edgeGlowY =
-                        when (edge) {
-                            EdgeGestureDetector.Edge.TOP -> height * 0.28f
-                            EdgeGestureDetector.Edge.BOTTOM -> height * 0.72f
-                            else -> cy
-                        }
-                    cachedGlowShader =
-                        RadialGradient(
-                            edgeGlowX,
-                            edgeGlowY,
-                            width * 0.45f,
-                            Color.argb(92, r, g, b),
-                            Color.argb(0, r, g, b),
-                            Shader.TileMode.CLAMP,
-                        )
+    private class DoubleTapSparkOverlay(
+        private val context: Context,
+        private val edge: EdgeGestureDetector.Edge,
+        private val x: Float,
+        private val y: Float,
+        private val useAccessibilityLayer: Boolean,
+    ) {
+        private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        private val color = configuredPointerColor()
+        private val density = context.resources.displayMetrics.density
+        private val sizePx = (DOUBLE_TAP_SIZE_DP * density).toInt()
+        private val directionDeg =
+            when (edge) {
+                EdgeGestureDetector.Edge.LEFT -> 0f
+                EdgeGestureDetector.Edge.RIGHT -> 180f
+                EdgeGestureDetector.Edge.TOP -> 90f
+                EdgeGestureDetector.Edge.BOTTOM -> -90f
+            }
+        private val view =
+            SparkView(context, color, directionDeg).apply {
+                onDetached = {
+                    cancelAnimator()
+                    shown = false
                 }
-                glowPaint.shader = cachedGlowShader
-                glowPaint.alpha = (255 * alphaFactor * 0.65f).toInt().coerceIn(0, 255)
-                canvas.drawCircle(cx, cy, width * 0.46f, glowPaint)
+            }
+        private var shown = false
+        private var animator: ValueAnimator? = null
 
-                // Track ring
-                arcPaint.strokeWidth = stroke
-                arcPaint.color = Color.argb((68 * alphaFactor).toInt().coerceIn(0, 68), r, g, b)
-                canvas.drawCircle(cx, cy, radius, arcPaint)
-
-                // Active charging arc
-                val sweep = 360f * chargeProgress.coerceIn(0f, 1f)
-                arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-                arcPaint.color = Color.argb((240 * alphaFactor).toInt().coerceIn(0, 240), r, g, b)
-                canvas.drawArc(arcRect, -90f, sweep, false, arcPaint)
-
-                if (mode == Mode.CHARGING) {
-                    // Bright leading dot on the tip of the charging arc
-                    val angleRad = Math.toRadians((-90f + sweep).toDouble())
-                    val dotX = cx + (cos(angleRad) * radius).toFloat()
-                    val dotY = cy + (sin(angleRad) * radius).toFloat()
-                    fillPaint.color = Color.argb((255 * alphaFactor).toInt().coerceIn(0, 255), r, g, b)
-                    canvas.drawCircle(dotX, dotY, 3.2f * density, fillPaint)
-                    fillPaint.color = Color.argb((235 * alphaFactor).toInt().coerceIn(0, 235), 255, 255, 255)
-                    canvas.drawCircle(dotX, dotY, 1.5f * density, fillPaint)
-                } else if (mode == Mode.COMPLETE) {
-                    // Expanding confirm halo
-                    val t = exitProgress.coerceIn(0f, 1f)
-                    val haloRadius = baseRadius * (1.05f + 0.92f * t)
-                    arcPaint.strokeWidth = 2.2f * density * (1f - t * 0.5f)
-                    arcPaint.color = Color.argb((190 * (1f - t)).toInt().coerceIn(0, 190), r, g, b)
-                    canvas.drawCircle(cx, cy, haloRadius, arcPaint)
+        fun show() {
+            val (screenW, screenH) = screenBounds(context)
+            val insetPx = DOUBLE_TAP_INSET_DP * density
+            val centerX =
+                when (edge) {
+                    EdgeGestureDetector.Edge.LEFT -> insetPx
+                    EdgeGestureDetector.Edge.RIGHT -> screenW - insetPx
+                    else -> x.coerceIn(insetPx, screenW - insetPx)
                 }
+            val centerY =
+                when (edge) {
+                    EdgeGestureDetector.Edge.TOP -> insetPx
+                    EdgeGestureDetector.Edge.BOTTOM -> screenH - insetPx
+                    else -> y.coerceIn(sizePx * 0.2f, screenH - sizePx * 0.2f)
+                }
+            val params =
+                buildLayoutParams(
+                    sizePx = sizePx,
+                    xPx = (centerX - sizePx / 2f).toInt(),
+                    yPx = (centerY - sizePx / 2f).toInt(),
+                    useAccessibilityLayer = useAccessibilityLayer,
+                )
+
+            runCatching {
+                windowManager.addView(view, params)
+                shown = true
+            }.onFailure {
+                DebugLog.info("edge double tap spark overlay failed: ${it.message}")
+                return
+            }
+
+            animator =
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = DOUBLE_TAP_DURATION_MS
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { anim ->
+                        view.progress = anim.animatedValue as Float
+                        view.postInvalidateOnAnimation()
+                    }
+                    addListener(
+                        object : AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animation: Animator) {
+                                dismiss()
+                            }
+
+                            override fun onAnimationCancel(animation: Animator) {
+                                dismiss()
+                            }
+                        },
+                    )
+                    start()
+                }
+        }
+
+        private fun cancelAnimator() {
+            val anim = animator ?: return
+            animator = null
+            anim.cancel()
+        }
+
+        private fun dismiss() {
+            cancelAnimator()
+            if (!shown) return
+            shown = false
+            runCatching { windowManager.removeView(view) }
+        }
+
+        private class SparkView(
+            context: Context,
+            private val baseColor: Int,
+            directionDeg: Float,
+        ) : View(context) {
+            var progress: Float = 0f
+            var onDetached: (() -> Unit)? = null
+            private val burst =
+                OverlayMotion.ClickSparkBurst.createFan(
+                    count = 7,
+                    directionDeg = directionDeg,
+                    spreadDeg = 152f,
+                )
+            private val sparkPaint =
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                }
+
+            override fun onDetachedFromWindow() {
+                onDetached?.invoke()
+                super.onDetachedFromWindow()
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                OverlayMotion.drawClickSpark(
+                    canvas = canvas,
+                    cx = width / 2f,
+                    cy = height / 2f,
+                    maxCanvasRadius = minOf(width, height) / 2f,
+                    density = resources.displayMetrics.density,
+                    progress = progress,
+                    baseColor = baseColor,
+                    kind = OverlayMotion.FeedbackKind.TAP,
+                    burst = burst,
+                    sparkPaint = sparkPaint,
+                )
             }
         }
     }

@@ -1059,6 +1059,7 @@ class MainHook : IXposedHookLoadPackage {
             MotionEvent.ACTION_DOWN -> {
                 physicalTouchActive.set(true)
                 // A new physical stream must never inherit an old pointer/claimed gesture.
+                ScrollActionEngine.cancel()
                 OneHandPointer.onPhysicalDown()
                 OneHandPointer.cancel()
                 if (!pieMenuController.isTapToSelectActive()) {
@@ -1258,6 +1259,7 @@ class MainHook : IXposedHookLoadPackage {
         pendingBridgeStart.set(null)
         BottomSwipeRecentsBridge.abort(activeForwarderRef.get())
         cancelScheduledLongPress()
+        ScrollActionEngine.cancel()
         OneHandPointer.cancel()
         pieMenuController.cancel(immediate = true)
         cancelActiveSubGesture(immediate = true)

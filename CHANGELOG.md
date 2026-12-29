@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.4 - 2026-12-29
+
+- Added **Scroll to Top / Scroll to Bottom** (`scroll_to_top` / `scroll_to_bottom`) across both LSPosed and No-Root Accessibility engines, bindable to all edge gestures (swipe, double-tap, long-press), **Pie Radial Menu** slots (with official Material 3 Rounded vector icons), and **4-way Sub-Gestures** (#3):
+  - **LSPosed**: Dispatches focused-window rotary-encoder `ACTION_SCROLL` bursts (`SOURCE_ROTARY_ENCODER`, zero mouse cursor / zero overscroll stretch) followed by a single clean high-velocity fling (`TOP` capped at `96dp` to stay safely below `SwipeRefreshLayout` pull-to-refresh thresholds) to avoid repeated elastic edge-bounce twitching when already at a boundary.
+  - **No-Root Accessibility**: Traverses the active app window's scrollable containers (`ACTION_SCROLL_BACKWARD`/`FORWARD`), stopping immediately on `AlreadyAtBoundary`, with a single-fling gesture fallback for non-standard containers (WebView / custom canvases).
+  - Automatically cancels in-flight scrolling on any new physical touch or screen-off.
+- Upgraded pointer click feedback and edge double-tap feedback to pure radial short-ray **Click Spark** bursts (no outer circle ring or center dot), matching the user's configured pointer RGB color across both engines (with an inward 7-ray fan for edge double-tap).
+- Upgraded edge long-press and dual-engine pointer dwell charging rings to **`StatusMark`** (rotating 8-dash track, subtle inner disc, clockwise progress arc, and animated rounded checkmark on completion), and offset the edge long-press indicator `56dp` above the trigger point (auto-flipping below near the top bezel) so the thumb no longer blocks it.
+
 ## 1.7.3 - 2026-12-29
 
 - Fixed the **Run with `su` (Root)** toggle in the New/Edit Shell Command dialog failing to flip when tapped (#3): converted the row to a single `toggleable` switch owner (`SquishSwitch(onCheckedChange = null)`) and consumed pointer-up events in `SquishSwitch` to prevent double-toggling.

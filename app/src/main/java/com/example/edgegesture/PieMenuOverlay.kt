@@ -1958,6 +1958,8 @@ private fun resolveActionLabel(
         action == GestureConfig.ACTION_SCREENSHOT -> if (zh) "截屏" else "Screenshot"
         action == GestureConfig.ACTION_LOCK_SCREEN -> if (zh) "锁屏" else "Lock Screen"
         action == GestureConfig.ACTION_SPLIT_SCREEN -> if (zh) "分屏" else "Split Screen"
+        action == GestureConfig.ACTION_SCROLL_TO_TOP -> if (zh) "滚动到顶部" else "Scroll Top"
+        action == GestureConfig.ACTION_SCROLL_TO_BOTTOM -> if (zh) "滚动到底部" else "Scroll Bottom"
         action == GestureConfig.ACTION_ONE_HAND_TAP -> if (zh) "单手指针" else "Pointer"
         action == GestureConfig.ACTION_OPEN_AUTOMATION -> if (zh) "自动化" else "Automation"
         action == ACTION_PIE_MENU -> if (zh) "Pie 菜单" else "Pie Menu"
@@ -2067,6 +2069,20 @@ internal object M3ActionIcons {
             "M18,13 H6 c-1.1,0,-2,0.9,-2,2 v5 c0,1.1,0.9,2,2,2 h12 c1.1,0,2,-0.9,2,-2 " +
             "v-5 C20,13.9,19.1,13,18,13 Z"
 
+    private const val PATH_VERTICAL_ALIGN_TOP =
+        "M5,4 h14 c0.55,0,1,0.45,1,1 s-0.45,1,-1,1 H5 c-0.55,0,-1,-0.45,-1,-1 s0.45,-1,1,-1 Z " +
+            "M11,11.83 l-2.88,2.88 c-0.39,0.39,-1.02,0.39,-1.41,0 " +
+            "c-0.39,-0.39,-0.39,-1.02,0,-1.41 l4.59,-4.59 c0.39,-0.39,1.02,-0.39,1.41,0 " +
+            "l4.59,4.59 c0.39,0.39,0.39,1.02,0,1.41 c-0.39,0.39,-1.02,0.39,-1.41,0 " +
+            "L13,11.83 V20 c0,0.55,-0.45,1,-1,1 s-1,-0.45,-1,-1 V11.83 Z"
+
+    private const val PATH_VERTICAL_ALIGN_BOTTOM =
+        "M5,18 h14 c0.55,0,1,0.45,1,1 s-0.45,1,-1,1 H5 c-0.55,0,-1,-0.45,-1,-1 s0.45,-1,1,-1 Z " +
+            "M13,12.17 l2.88,-2.88 c0.39,-0.39,1.02,-0.39,1.41,0 " +
+            "c0.39,0.39,0.39,1.02,0,1.41 l-4.59,4.59 c-0.39,0.39,-1.02,0.39,-1.41,0 " +
+            "L6.71,10.7 c-0.39,-0.39,-0.39,-1.02,0,-1.41 c0.39,-0.39,1.02,-0.39,1.41,0 " +
+            "L11,12.17 V4 c0,-0.55,0.45,-1,1,-1 s1,0.45,1,1 v8.17 Z"
+
     private const val PATH_TOUCH_APP =
         "M8.79,9.24 V5.5 c0,-1.38,1.12,-2.5,2.5,-2.5 s2.5,1.12,2.5,2.5 v3.74 " +
             "c1.21,-0.81,2,-2.18,2,-3.74 c0,-2.49,-2.01,-4.5,-4.5,-4.5 s-4.5,2.01,-4.5,4.5 " +
@@ -2134,6 +2150,8 @@ internal object M3ActionIcons {
             GestureConfig.ACTION_SCREENSHOT -> PATH_SCREENSHOT
             GestureConfig.ACTION_LOCK_SCREEN -> PATH_LOCK
             GestureConfig.ACTION_SPLIT_SCREEN -> PATH_SPLITSCREEN
+            GestureConfig.ACTION_SCROLL_TO_TOP -> PATH_VERTICAL_ALIGN_TOP
+            GestureConfig.ACTION_SCROLL_TO_BOTTOM -> PATH_VERTICAL_ALIGN_BOTTOM
             GestureConfig.ACTION_ONE_HAND_TAP -> PATH_TOUCH_APP
             GestureConfig.ACTION_OPEN_AUTOMATION -> PATH_AUTO_AWESOME
             GestureConfig.ACTION_SHELL_PREFIX -> PATH_TERMINAL

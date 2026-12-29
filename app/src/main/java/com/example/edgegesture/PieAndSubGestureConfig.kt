@@ -26,6 +26,8 @@ private val BASE_SLOT_ACTIONS =
         GestureConfig.ACTION_SCREENSHOT,
         GestureConfig.ACTION_LOCK_SCREEN,
         GestureConfig.ACTION_SPLIT_SCREEN,
+        GestureConfig.ACTION_SCROLL_TO_TOP,
+        GestureConfig.ACTION_SCROLL_TO_BOTTOM,
         GestureConfig.ACTION_OPEN_AUTOMATION,
         GestureConfig.ACTION_ONE_HAND_TAP,
     )
@@ -41,6 +43,8 @@ val PIE_SYSTEM_ACTIONS =
         GestureConfig.ACTION_SCREENSHOT,
         GestureConfig.ACTION_LOCK_SCREEN,
         GestureConfig.ACTION_SPLIT_SCREEN,
+        GestureConfig.ACTION_SCROLL_TO_TOP,
+        GestureConfig.ACTION_SCROLL_TO_BOTTOM,
         GestureConfig.ACTION_OPEN_AUTOMATION,
         GestureConfig.ACTION_NONE,
     )
@@ -57,6 +61,8 @@ val SUB_GESTURE_SYSTEM_ACTIONS =
         GestureConfig.ACTION_SCREENSHOT,
         GestureConfig.ACTION_LOCK_SCREEN,
         GestureConfig.ACTION_SPLIT_SCREEN,
+        GestureConfig.ACTION_SCROLL_TO_TOP,
+        GestureConfig.ACTION_SCROLL_TO_BOTTOM,
         GestureConfig.ACTION_ONE_HAND_TAP,
         ACTION_PIE_MENU,
         GestureConfig.ACTION_OPEN_AUTOMATION,

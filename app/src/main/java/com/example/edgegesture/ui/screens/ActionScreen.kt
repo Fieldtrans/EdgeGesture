@@ -1038,6 +1038,8 @@ private fun ActionDropdownRow(
                     GestureConfig.ACTION_HOME,
                     GestureConfig.ACTION_RECENTS,
                     GestureConfig.ACTION_LAST_APP,
+                    GestureConfig.ACTION_SCROLL_TO_TOP,
+                    GestureConfig.ACTION_SCROLL_TO_BOTTOM,
                     -> navTag
                     GestureConfig.ACTION_NOTIFICATIONS,
                     GestureConfig.ACTION_QUICK_SETTINGS,
