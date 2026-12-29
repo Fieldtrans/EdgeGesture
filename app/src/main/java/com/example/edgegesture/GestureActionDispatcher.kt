@@ -3,6 +3,8 @@ package com.example.edgegesture
 import android.content.Context
 import android.content.Intent
 import android.hardware.input.InputManager
+import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,6 +15,7 @@ import android.view.KeyEvent
 import com.example.edgegesture.logging.AppLogger
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.function.Consumer
 
 object GestureActionDispatcher {
@@ -24,6 +27,14 @@ object GestureActionDispatcher {
     private class CachedMethod(val method: Method?)
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private val shellIpcExecutor by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "EdgeGesture-ShellIpc").apply {
+                isDaemon = true
+            }
+        }
+    }
 
     private val serviceManagerGetService: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         runCatching {
@@ -146,6 +157,11 @@ object GestureActionDispatcher {
                 val taskId = action.removePrefix(GestureConfig.ACTION_AUTOMATION_PREFIX)
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
                 triggerAutomationTask(context, taskId)
+            }
+            GestureConfig.isShellCommandAction(action) -> {
+                val cmdId = GestureConfig.extractShellCommandId(action) ?: return
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                triggerShellCommand(context, cmdId)
             }
             else -> {
                 AppLogger.d("Action", "no action mapped")
@@ -285,6 +301,31 @@ object GestureActionDispatcher {
             context.sendBroadcast(intent)
         }.onFailure {
             AppLogger.w("Action", "triggerAutomationTask failed: ${it.message}", it)
+        }
+    }
+
+    private fun triggerShellCommand(
+        context: Context,
+        commandId: String,
+    ) {
+        val appContext = context.applicationContext ?: context
+        shellIpcExecutor.execute {
+            runCatching {
+                val uri = Uri.parse("content://${SavedConfigProvider.AUTHORITY}")
+                val extras =
+                    Bundle().apply {
+                        putString(SavedConfigProvider.EXTRA_SHELL_COMMAND_ID, commandId)
+                    }
+                appContext.contentResolver.call(
+                    uri,
+                    SavedConfigProvider.METHOD_RUN_SHELL_COMMAND,
+                    commandId,
+                    extras,
+                )
+                AppLogger.i("Action", "action -> shellCommand id=$commandId")
+            }.onFailure {
+                AppLogger.w("Action", "triggerShellCommand failed id=$commandId: ${it.message}", it)
+            }
         }
     }
 

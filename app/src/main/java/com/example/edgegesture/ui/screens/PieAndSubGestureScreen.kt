@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,6 +104,7 @@ import com.example.edgegesture.PieGeometry
 import com.example.edgegesture.PieMenuConfig
 import com.example.edgegesture.PieSlot
 import com.example.edgegesture.SUB_GESTURE_SYSTEM_ACTIONS
+import com.example.edgegesture.ShellCommandPreset
 import com.example.edgegesture.SubGestureConfig
 import com.example.edgegesture.SubGestureDirection
 import com.example.edgegesture.appAction
@@ -117,6 +119,7 @@ import com.example.edgegesture.isAppAction
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
 import com.example.edgegesture.ui.components.GlideOption
 import com.example.edgegesture.ui.components.GlideSelect
+import com.example.edgegesture.ui.components.HexColorInputRow
 import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SettingSwitch
@@ -139,6 +142,7 @@ import android.graphics.Color as AndroidColor
 
 private const val PICK_APP_SENTINEL = "__edge_gesture_pick_app__"
 private const val UNBOUND_TASK_SENTINEL = "__edge_gesture_unbound_task__"
+private const val UNBOUND_SHELL_SENTINEL = "__edge_gesture_unbound_shell__"
 private const val MIN_ALPHA_PERCENT = 25
 private const val MAX_ALPHA_PERCENT = 100
 private const val COLOR_RGB_MASK = 0x00FFFFFF
@@ -147,6 +151,7 @@ private enum class PieSlotCategory {
     SYSTEM,
     APP,
     AUTOMATION,
+    SHELL,
 }
 
 private enum class RgbTarget {
@@ -370,7 +375,11 @@ fun PieMenuPage(
     LaunchedEffect(selectedSlot.action) {
         val inferred = inferSlotCategory(selectedSlot.action)
         if (inferred != PieSlotCategory.SYSTEM ||
-            (activeCategory != PieSlotCategory.APP && activeCategory != PieSlotCategory.AUTOMATION)
+            (
+                activeCategory != PieSlotCategory.APP &&
+                    activeCategory != PieSlotCategory.AUTOMATION &&
+                    activeCategory != PieSlotCategory.SHELL
+            )
         ) {
             activeCategory = inferred
         }
@@ -388,6 +397,7 @@ fun PieMenuPage(
             action = selectedSlot.action,
             slotLabel = selectedSlot.label,
             automationTasks = automationTasks,
+            shellCommands = settings.shellCommands,
             resolvedAppLabels = resolvedAppLabels,
         )
     val alphaPercent = alphaToPercent(config.panelAlpha)
@@ -503,6 +513,7 @@ fun PieMenuPage(
                     activeCategory = activeCategory,
                     onCategoryChange = { activeCategory = it },
                     automationTasks = automationTasks,
+                    shellCommands = settings.shellCommands,
                     resolvedAppLabels = resolvedAppLabels,
                     onMoveLeft = {
                         if (safeSelectedIndex > 0) {
@@ -638,8 +649,8 @@ fun PieMenuPage(
             title = t("高级配色与取消区", "Advanced RGB & Cancel Zone"),
             subtitle =
                 t(
-                    "中心取消区 ${config.innerRadiusDp}dp · 自定义 RGB",
-                    "Cancel zone ${config.innerRadiusDp}dp · Custom RGB",
+                    "中心取消区 ${config.innerRadiusDp}dp · 色号 & RGB",
+                    "Cancel zone ${config.innerRadiusDp}dp · Hex & RGB",
                 ),
         ) {
             val activeColor =
@@ -683,6 +694,13 @@ fun PieMenuPage(
                         }
                     }
                 }
+
+                HexColorInputRow(
+                    red = currentR,
+                    green = currentG,
+                    blue = currentB,
+                    onColorChange = { r, g, b -> updateRgb(r = r, g = g, b = b) },
+                )
 
                 SettingSlider(
                     title = t("红 (R)", "Red (R)"),
@@ -788,10 +806,10 @@ fun SubGestureEditorSection(
         onSettingsChange(settings.copy(subGestureConfig = transform(subConfig).sanitized()))
     }
 
-    val upLabel = resolveDisplayLabel(subConfig.upAction, "", automationTasks, resolvedAppLabels)
-    val downLabel = resolveDisplayLabel(subConfig.downAction, "", automationTasks, resolvedAppLabels)
-    val inwardLabel = resolveDisplayLabel(subConfig.inwardAction, "", automationTasks, resolvedAppLabels)
-    val outwardLabel = resolveDisplayLabel(subConfig.outwardAction, "", automationTasks, resolvedAppLabels)
+    val upLabel = resolveDisplayLabel(subConfig.upAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
+    val downLabel = resolveDisplayLabel(subConfig.downAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
+    val inwardLabel = resolveDisplayLabel(subConfig.inwardAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
+    val outwardLabel = resolveDisplayLabel(subConfig.outwardAction, "", automationTasks, settings.shellCommands, resolvedAppLabels)
 
     val baseSystemOptions =
         SUB_GESTURE_SYSTEM_ACTIONS.map { action ->
@@ -812,6 +830,15 @@ fun SubGestureEditorSection(
                 value = GestureConfig.automationTaskAction(task.id),
                 label = task.name.ifBlank { t("自动化任务", "Automation task") },
                 tag = t("任务", "Task"),
+            )
+        }
+    val shellOptions =
+        settings.shellCommands.map { cmd ->
+            GlideOption(
+                value = GestureConfig.shellCommandAction(cmd.id),
+                label = cmd.name,
+                tag = if (cmd.useRoot) "SU" else "Shell",
+                icon = Icons.Rounded.Terminal,
             )
         }
     val pickAppOption =
@@ -841,6 +868,7 @@ fun SubGestureEditorSection(
             }
             addAll(baseSystemOptions)
             addAll(taskOptions)
+            addAll(shellOptions)
             add(pickAppOption)
         }
     }
@@ -1417,6 +1445,7 @@ private fun FocusedSlotEditorBar(
     activeCategory: PieSlotCategory,
     onCategoryChange: (PieSlotCategory) -> Unit,
     automationTasks: List<AutomationTask>,
+    shellCommands: List<ShellCommandPreset>,
     resolvedAppLabels: Map<String, String>,
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
@@ -1448,6 +1477,7 @@ private fun FocusedSlotEditorBar(
                         SegmentedOption(PieSlotCategory.SYSTEM, t("系统功能", "System")),
                         SegmentedOption(PieSlotCategory.APP, t("常用应用", "Apps")),
                         SegmentedOption(PieSlotCategory.AUTOMATION, t("自动化", "Auto")),
+                        SegmentedOption(PieSlotCategory.SHELL, "Shell"),
                     ),
                 selectedValue = activeCategory,
                 onSelect = onCategoryChange,
@@ -1635,6 +1665,81 @@ private fun FocusedSlotEditorBar(
                                         val taskId = value.removePrefix(GestureConfig.ACTION_AUTOMATION_PREFIX)
                                         val taskName = automationTasks.firstOrNull { it.id == taskId }?.name.orEmpty()
                                         onUpdateSlot(PieSlot(action = value, label = taskName))
+                                    }
+                                },
+                                modifier = Modifier.widthIn(min = 152.dp, max = 236.dp),
+                            )
+                        }
+                    }
+                }
+
+                PieSlotCategory.SHELL -> {
+                    if (shellCommands.isEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text =
+                                    t(
+                                        "暂无 Shell 指令，请先在「手势动作 → Shell 指令库」新建",
+                                        "No Shell commands yet; create one under Actions → Shell Commands",
+                                    ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        val shellOptions =
+                            buildList {
+                                add(
+                                    GlideOption(
+                                        value = UNBOUND_SHELL_SENTINEL,
+                                        label = t("选择 Shell 指令", "Select Shell command"),
+                                    ),
+                                )
+                                shellCommands.forEach { cmd ->
+                                    add(
+                                        GlideOption(
+                                            value = GestureConfig.shellCommandAction(cmd.id),
+                                            label = cmd.name,
+                                            tag = if (cmd.useRoot) "SU" else "sh",
+                                        ),
+                                    )
+                                }
+                            }
+                        val selectedShellAction =
+                            if (shellOptions.any { it.value == slot.action }) {
+                                slot.action
+                            } else {
+                                UNBOUND_SHELL_SENTINEL
+                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = slotDisplayLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            GlideSelect(
+                                options = shellOptions,
+                                selectedValue = selectedShellAction,
+                                onSelect = { value ->
+                                    if (value != UNBOUND_SHELL_SENTINEL) {
+                                        val cmdId = GestureConfig.extractShellCommandId(value)
+                                        val cmdName = shellCommands.firstOrNull { it.id == cmdId }?.name.orEmpty()
+                                        onUpdateSlot(PieSlot(action = value, label = cmdName))
                                     }
                                 },
                                 modifier = Modifier.widthIn(min = 152.dp, max = 236.dp),
@@ -2255,6 +2360,7 @@ private fun inferSlotCategory(action: String): PieSlotCategory {
     return when {
         isAppAction(action) -> PieSlotCategory.APP
         action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> PieSlotCategory.AUTOMATION
+        action.startsWith(GestureConfig.ACTION_SHELL_PREFIX) -> PieSlotCategory.SHELL
         else -> PieSlotCategory.SYSTEM
     }
 }
@@ -2264,6 +2370,7 @@ private fun resolveDisplayLabel(
     action: String,
     slotLabel: String,
     automationTasks: List<AutomationTask>,
+    shellCommands: List<ShellCommandPreset>,
     resolvedAppLabels: Map<String, String>,
 ): String {
     val pkg = extractAppPackage(action)
@@ -2276,6 +2383,12 @@ private fun resolveDisplayLabel(
         val taskName = automationTasks.firstOrNull { it.id == taskId }?.name?.trim()
         if (!taskName.isNullOrEmpty()) return taskName
         return slotLabel.trim().ifEmpty { t("自动化任务", "Automation task") }
+    }
+    if (action.startsWith(GestureConfig.ACTION_SHELL_PREFIX)) {
+        val cmdId = GestureConfig.extractShellCommandId(action)
+        val cmdName = shellCommands.firstOrNull { it.id == cmdId }?.name?.trim()
+        if (!cmdName.isNullOrEmpty()) return cmdName
+        return slotLabel.trim().ifEmpty { t("Shell 指令", "Shell") }
     }
     return actionLabel(action)
 }

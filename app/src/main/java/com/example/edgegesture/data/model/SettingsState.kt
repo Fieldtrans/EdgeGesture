@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.PieMenuConfig
 import com.example.edgegesture.SceneGuard
+import com.example.edgegesture.ShellCommandPreset
 import com.example.edgegesture.SubGestureConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -74,6 +75,7 @@ data class SettingsState(
     val excludeFromRecents: Boolean = GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS,
     val pieMenuConfig: PieMenuConfig = PieMenuConfig(),
     val subGestureConfig: SubGestureConfig = SubGestureConfig(),
+    val shellCommands: List<ShellCommandPreset> = emptyList(),
 ) {
     val swipeGesturesEnabled: Boolean
         get() = leftSwipeGesturesEnabled || rightSwipeGesturesEnabled
@@ -274,6 +276,7 @@ data class SettingsState(
             .put("excludeFromRecents", excludeFromRecents)
             .put("pieMenuConfig", pieMenuConfig.toJson())
             .put("subGestureConfig", subGestureConfig.toJson())
+            .put("shellCommands", ShellCommandPreset.toJsonArray(shellCommands))
             .put("actionByKey", actions)
             .toString(2)
     }
@@ -387,7 +390,11 @@ data class SettingsState(
                                 }
                             val baseAction =
                                 if (imported.isNotEmpty() &&
-                                    (imported in GestureConfig.actionValues || GestureConfig.isAutomationTaskAction(imported))
+                                    (
+                                        imported in GestureConfig.actionValues ||
+                                            GestureConfig.isAutomationTaskAction(imported) ||
+                                            GestureConfig.isShellCommandAction(imported)
+                                    )
                                 ) {
                                     GestureConfig.sanitizeAction(gesture, imported)
                                 } else {
@@ -412,7 +419,8 @@ data class SettingsState(
                                     if (importedZone.isNotEmpty() &&
                                         (
                                             importedZone in GestureConfig.actionValues ||
-                                                GestureConfig.isAutomationTaskAction(importedZone)
+                                                GestureConfig.isAutomationTaskAction(importedZone) ||
+                                                GestureConfig.isShellCommandAction(importedZone)
                                         )
                                     ) {
                                         GestureConfig.sanitizeAction(gesture, importedZone)
@@ -442,7 +450,8 @@ data class SettingsState(
                                 if (importedZone.isNotEmpty() &&
                                     (
                                         importedZone in GestureConfig.actionValues ||
-                                            GestureConfig.isAutomationTaskAction(importedZone)
+                                            GestureConfig.isAutomationTaskAction(importedZone) ||
+                                            GestureConfig.isShellCommandAction(importedZone)
                                     )
                                 ) {
                                     GestureConfig.sanitizeAction(gesture, importedZone)
@@ -738,6 +747,8 @@ data class SettingsState(
                 excludeFromRecents = json.optBoolean("excludeFromRecents", GestureConfig.DEFAULT_EXCLUDE_FROM_RECENTS),
                 pieMenuConfig = PieMenuConfig.fromJson(json.optJSONObject("pieMenuConfig")),
                 subGestureConfig = SubGestureConfig.fromJson(json.optJSONObject("subGestureConfig")),
+                // Security: strip useRoot on imported JSON so untrusted backups cannot silently enable su.
+                shellCommands = ShellCommandPreset.fromJsonArray(json.optJSONArray("shellCommands"), stripRoot = true),
             )
         }
     }

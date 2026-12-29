@@ -110,6 +110,7 @@ fun sanitizeSlotAction(
     if (action in BASE_SLOT_ACTIONS) return action
     if (isAppAction(action)) return action
     if (GestureConfig.isAutomationTaskAction(action)) return action
+    if (GestureConfig.isShellCommandAction(action)) return action
     return GestureConfig.ACTION_NONE
 }
 

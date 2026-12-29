@@ -69,6 +69,7 @@ object GestureConfig {
     const val KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents"
     const val KEY_PIE_MENU_JSON = "pie_menu_json"
     const val KEY_SUB_GESTURE_JSON = "sub_gesture_json"
+    const val KEY_SHELL_COMMANDS_JSON = "shell_commands_json"
     const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val STATUS_PREFS_NAME = "hook_status"
@@ -94,6 +95,7 @@ object GestureConfig {
     const val ACTION_PIE_MENU = "pie_menu"
     const val ACTION_SUB_GESTURE = "sub_gesture"
     const val ACTION_AUTOMATION_PREFIX = "automation:"
+    const val ACTION_SHELL_PREFIX = "shell:"
     const val ACTION_TRIGGER_AUTOMATION = "com.example.edgegesture.TRIGGER_AUTOMATION"
     const val EXTRA_AUTOMATION_TASK_ID = "automation_task_id"
 
@@ -366,11 +368,23 @@ object GestureConfig {
         return id.length in 1..80 && id.none { it.isWhitespace() || it.isISOControl() }
     }
 
+    fun shellCommandAction(commandId: String): String = "$ACTION_SHELL_PREFIX$commandId"
+
+    fun isShellCommandAction(action: String): Boolean {
+        if (!action.startsWith(ACTION_SHELL_PREFIX)) return false
+        val id = action.removePrefix(ACTION_SHELL_PREFIX)
+        return ShellCommandPreset.sanitizeId(id) != null
+    }
+
+    fun extractShellCommandId(action: String): String? {
+        return if (isShellCommandAction(action)) action.removePrefix(ACTION_SHELL_PREFIX) else null
+    }
+
     fun sanitizeAction(
         gesture: String,
         action: String,
     ): String {
-        if (gesture in gestures && isAutomationTaskAction(action)) {
+        if (gesture in gestures && (isAutomationTaskAction(action) || isShellCommandAction(action))) {
             return action
         }
         return action.takeIf { it in actionValuesForGesture(gesture) } ?: ACTION_NONE

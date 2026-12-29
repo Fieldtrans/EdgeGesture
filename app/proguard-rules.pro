@@ -15,6 +15,10 @@
 -keep class com.example.edgegesture.EdgeFeedbackOverlay { *; }
 -keep class com.example.edgegesture.EdgeFeedbackOverlay$* { *; }
 -keep class com.example.edgegesture.PieAndSubGestureConfigKt { *; }
+-keep class com.example.edgegesture.ShellCommandPreset { *; }
+-keep class com.example.edgegesture.ShellCommandPreset$* { *; }
+-keep class com.example.edgegesture.ShellCommandExecutor { *; }
+-keep class com.example.edgegesture.ShellExecutionResult { *; }
 -keep class com.example.edgegesture.PieSlot { *; }
 -keep class com.example.edgegesture.PieMenuConfig { *; }
 -keep class com.example.edgegesture.PieMenuConfig$* { *; }

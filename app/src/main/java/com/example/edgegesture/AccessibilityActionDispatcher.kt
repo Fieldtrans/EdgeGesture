@@ -204,6 +204,12 @@ object AccessibilityActionDispatcher {
                 triggerAutomationTask(service, taskId)
             }
 
+            GestureConfig.isShellCommandAction(action) -> {
+                val cmdId = GestureConfig.extractShellCommandId(action) ?: return
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                ShellCommandExecutor.executeByIdAsync(service, cmdId)
+            }
+
             action == GestureConfig.ACTION_ONE_HAND_TAP ->
                 DebugLog.info(
                     "accessibility one-hand tap deferred to pointer layer",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.2 - 2026-12-29
+
+- Added **Custom Shell Command Library** (`shell:<id>`, up to 64 commands) with per-command **`sh` / `su` (Root) toggle**, **20 curated built-in templates** (Wi-Fi, Mobile Data, Bluetooth, Airplane Mode, NFC, Dark Mode, Auto-Rotate, DND, Battery Saver, Stay Awake, Media controls, Power Menu, Restart SystemUI, Soft Reboot, etc.), and in-app **Test Run** with live exit-code/output banner (#3):
+  - Directly bindable across all **edge gestures** (including Double-Tap), **Pie Radial Menu** slots (new `Shell` tab), and **4-way Sub-Gestures** across both LSPosed and No-Root Accessibility engines.
+  - Safely runs inside the EdgeGesture app process on a dedicated daemon thread (`15s` timeout) via UID-guarded `SavedConfigProvider` IPC (never blocks `system_server` input threads) and strips `useRoot` automatically when importing external JSON backups.
+- Added **`-1 / +1` fine-adjustment stepper buttons** flanking every settings slider (`SettingSlider`, tap for exact ±1, press-and-hold auto-repeat with haptics) while preserving long-press reset to default (#3).
+- Added **direct `#RRGGBB` Hex color input** (`HexColorInputRow`) bidirectionally synced with R/G/B sliders in both **Pie Advanced RGB** and **Pointer Custom RGB** pickers (#3).
+- Fixed **LSPosed double-tap first-tap pass-through** leaking clicks to underlying apps (e.g. opening a chat in Telegram when double-tapping an edge for Pie) (#3):
+  - When double-tap is enabled on an edge zone, the first tap's `DOWN/UP` stream is held and deferred for `doubleTapTimeoutMs + 28ms` (holding up to `TAP_MAX_HOLD_MS` so slow first taps never leak early at `MAX_HOLD_MS`); a matching second tap discards both taps with zero pass-through, while timeouts or taps elsewhere immediately flush the first tap to the underlying app.
+
 ## 1.7.1 - 2026-12-28
 
 - Added **Double-Tap → Pie Radial Menu** support across both LSPosed and No-Root Accessibility engines with persistent tap-to-select / press-and-slide interaction and a 10-second idle auto-dismiss guard (#3).

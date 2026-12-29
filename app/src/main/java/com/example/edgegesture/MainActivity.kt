@@ -451,6 +451,7 @@ class MainActivity : ComponentActivity() {
                 ),
             pieMenuConfig = PieMenuConfig.fromJsonString(prefs.getString(GestureConfig.KEY_PIE_MENU_JSON, null)),
             subGestureConfig = SubGestureConfig.fromJsonString(prefs.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null)),
+            shellCommands = ShellCommandPreset.fromJsonString(prefs.getString(GestureConfig.KEY_SHELL_COMMANDS_JSON, null)),
         )
     }
 
@@ -766,6 +767,7 @@ class MainActivity : ComponentActivity() {
             .putBoolean(GestureConfig.KEY_EXCLUDE_FROM_RECENTS, state.excludeFromRecents)
             .putString(GestureConfig.KEY_PIE_MENU_JSON, state.pieMenuConfig.toJsonString())
             .putString(GestureConfig.KEY_SUB_GESTURE_JSON, state.subGestureConfig.toJsonString())
+            .putString(GestureConfig.KEY_SHELL_COMMANDS_JSON, ShellCommandPreset.toJsonString(state.shellCommands))
             .putString(GestureConfig.KEY_BLOCKED_PACKAGES, SceneGuard.serializeBlockedPackages(state.blockedPackages))
             .putBoolean(GestureConfig.KEY_INDEPENDENT_EDGE_REGIONS, state.independentEdgeRegions)
             .putInt(

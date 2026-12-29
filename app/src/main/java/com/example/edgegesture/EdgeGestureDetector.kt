@@ -63,6 +63,13 @@ class EdgeGestureDetector(
         CONSUME,
         REPLAY_HELD_THEN_FORWARD,
         DROP_HELD_AND_CONSUME,
+        DEFER_FIRST_TAP,
+    }
+
+    enum class PendingTapDisposition {
+        NONE,
+        DROP,
+        FLUSH,
     }
 
     private data class Session(
@@ -85,6 +92,7 @@ class EdgeGestureDetector(
     )
 
     private data class PendingDoubleTap(
+        val id: Long,
         val edge: Edge,
         val zone: String,
         val downX: Float,
@@ -96,6 +104,8 @@ class EdgeGestureDetector(
 
     private var session: Session? = null
     private var pendingDoubleTap: PendingDoubleTap? = null
+    private var nextPendingDoubleTapId: Long = 0L
+    private var lastPendingTapDisposition: PendingTapDisposition = PendingTapDisposition.NONE
     private var lastDoubleTapTriggeredAt: Long = -1L
     private var nextSessionId: Long = 0L
     private var lastDiagnosticDropLogMs: Long = 0L
@@ -112,6 +122,7 @@ class EdgeGestureDetector(
         context: Context,
         event: MotionEvent,
     ): Decision {
+        lastPendingTapDisposition = PendingTapDisposition.NONE
         return when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> handleDown(context, event)
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -120,6 +131,7 @@ class EdgeGestureDetector(
                     session?.canceled = true
                     Decision.CONSUME
                 } else {
+                    dropPendingDoubleTap()
                     reset()
                     Decision.REPLAY_HELD_THEN_FORWARD
                 }
@@ -132,6 +144,24 @@ class EdgeGestureDetector(
     }
 
     fun hasActiveSession(): Boolean = session != null
+
+    fun consumePendingTapDisposition(): PendingTapDisposition {
+        val result = lastPendingTapDisposition
+        lastPendingTapDisposition = PendingTapDisposition.NONE
+        return result
+    }
+
+    fun currentPendingDoubleTapId(): Long = pendingDoubleTap?.id ?: 0L
+
+    fun deferredTapFlushDelayMs(): Long = computeDeferredTapFlushDelayMs(doubleTapTimeoutMs())
+
+    fun expirePendingDoubleTap(tapId: Long): Boolean {
+        val pending = pendingDoubleTap ?: return false
+        if (pending.id != tapId || session != null) return false
+        pendingDoubleTap = null
+        AppLogger.d("Input", "pending first tap expired id=$tapId; flushing pass-through")
+        return true
+    }
 
     fun triggerLongPress(
         context: Context,
@@ -171,11 +201,13 @@ class EdgeGestureDetector(
         event: MotionEvent,
     ): Decision {
         if (!RuntimeGestureConfig.enabled) {
+            dropPendingDoubleTap()
             reset()
             return Decision.FORWARD
         }
 
         if (!DeviceState.canRunGestures(context)) {
+            dropPendingDoubleTap()
             reset()
             return Decision.FORWARD
         }
@@ -183,7 +215,7 @@ class EdgeGestureDetector(
         val bounds = screenBounds(context)
         if (bounds.first <= 0f || bounds.second <= 0f) {
             session = null
-            clearExpiredDoubleTap(event.eventTime)
+            flushPendingDoubleTap()
             return Decision.FORWARD
         }
         val density = density(context)
@@ -204,7 +236,7 @@ class EdgeGestureDetector(
         val zone = selection?.second
         if (edge == null || zone == null) {
             session = null
-            clearExpiredDoubleTap(event.eventTime)
+            flushPendingDoubleTap()
             return Decision.FORWARD
         }
 
@@ -217,7 +249,11 @@ class EdgeGestureDetector(
                         "keyboard=${RuntimeGestureConfig.pauseOnKeyboard}",
                 )
             }
+            val hadPending = pendingDoubleTap != null
             reset()
+            if (hadPending) {
+                lastPendingTapDisposition = PendingTapDisposition.FLUSH
+            }
             return Decision.FORWARD
         }
 
@@ -232,11 +268,16 @@ class EdgeGestureDetector(
             }
             callbacks.onCancelLongPress()
             session = null
-            clearExpiredDoubleTap(event.eventTime)
+            flushPendingDoubleTap()
             return Decision.FORWARD
         }
 
-        val hasPendingDouble = hasMatchingPendingDoubleTap(edge, zone, event.eventTime)
+        val hasPendingDouble = hasMatchingPendingDoubleTap(edge, zone, event.rawX, event.rawY, event.eventTime, density)
+        if (hasPendingDouble) {
+            lastPendingTapDisposition = PendingTapDisposition.DROP
+        } else {
+            flushPendingDoubleTap()
+        }
         val longPressEnabled = !hasPendingDouble && hasLongPressActionForZone(edge, zone)
         val newSession =
             Session(
@@ -290,6 +331,7 @@ class EdgeGestureDetector(
             callbacks.onCancelLongPress()
             current.yielded = true
             current.yieldedBySwipe = true
+            pendingDoubleTap = null
             AppLogger.d("Input", "yield horizontal from bottom edge dx=$dx dy=$dy")
             return Decision.REPLAY_HELD_THEN_FORWARD
         }
@@ -302,6 +344,7 @@ class EdgeGestureDetector(
                 callbacks.onCancelLongPress()
                 current.yielded = true
                 current.yieldedBySwipe = true
+                pendingDoubleTap = null
                 AppLogger.d("Input", "yield to system edge=${current.edge} dx=$dx dy=$dy")
                 return Decision.REPLAY_HELD_THEN_FORWARD
             }
@@ -312,6 +355,7 @@ class EdgeGestureDetector(
                 callbacks.onCancelLongPress()
                 current.yielded = true
                 current.yieldedBySwipe = true
+                pendingDoubleTap = null
                 AppLogger.d("Input", "yield outward edge=${current.edge} dx=$dx dy=$dy")
                 return Decision.REPLAY_HELD_THEN_FORWARD
             }
@@ -339,6 +383,7 @@ class EdgeGestureDetector(
             callbacks.onCancelLongPress()
             current.yielded = true
             current.yieldedBySwipe = true
+            pendingDoubleTap = null
             AppLogger.d("Input", "yield unmapped vertical edge=${current.edge} dx=$dx dy=$dy")
             return Decision.REPLAY_HELD_THEN_FORWARD
         }
@@ -347,6 +392,7 @@ class EdgeGestureDetector(
             current.longPressArmed = false
             callbacks.onCancelLongPress()
             current.yielded = true
+            pendingDoubleTap = null
             AppLogger.d("Input", "hold timeout yield edge=${current.edge}")
             return Decision.REPLAY_HELD_THEN_FORWARD
         }
@@ -410,24 +456,19 @@ class EdgeGestureDetector(
         }
         if (current.claimed) return Decision.CONSUME
         if (current.yielded) {
-            if (!current.yieldedBySwipe &&
-                hasDoubleTapActionForZone(current.edge, current.zone) &&
-                isTap(current, event, density(context))
-            ) {
-                recordPendingDoubleTap(current, event)
-            }
             return Decision.FORWARD
         }
 
-        return if (handleDoubleTap(context, current, event)) {
-            Decision.DROP_HELD_AND_CONSUME
-        } else {
-            Decision.REPLAY_HELD_THEN_FORWARD
+        return when (handleDoubleTap(context, current, event)) {
+            DoubleTapOutcome.MATCHED -> Decision.DROP_HELD_AND_CONSUME
+            DoubleTapOutcome.DEFERRED -> Decision.DEFER_FIRST_TAP
+            DoubleTapOutcome.NONE -> Decision.REPLAY_HELD_THEN_FORWARD
         }
     }
 
     private fun handleCancel(): Decision {
         callbacks.onCancelLongPress()
+        pendingDoubleTap = null
         val current = session ?: return Decision.FORWARD
         session = null
         current.longPressArmed = false
@@ -453,17 +494,15 @@ class EdgeGestureDetector(
             return false
         }
         val tapSlop = TAP_SLOP_DP * density
-        if (current.longPressArmed &&
-            abs(dx) <= tapSlop &&
-            abs(dy) <= tapSlop &&
-            holdTime < longPressTimeoutMs() + LONG_PRESS_HOLD_GRACE_MS
-        ) {
-            return false
-        }
-        if (hasMatchingPendingDoubleTap(current.edge, current.zone, current.createdAt) &&
-            abs(dx) <= tapSlop &&
-            abs(dy) <= tapSlop &&
-            holdTime < TAP_MAX_HOLD_MS
+        if (shouldKeepHoldingForTap(
+                longPressArmed = current.longPressArmed,
+                longPressTimeoutMs = longPressTimeoutMs(),
+                doubleTapEnabled = hasDoubleTapActionForZone(current.edge, current.zone),
+                dx = dx,
+                dy = dy,
+                tapSlopPx = tapSlop,
+                holdTimeMs = holdTime,
+            )
         ) {
             return false
         }
@@ -584,19 +623,39 @@ class EdgeGestureDetector(
         return isLiveSwipeAction(context, edge, zone, gesture)
     }
 
+    private enum class DoubleTapOutcome {
+        NONE,
+        DEFERRED,
+        MATCHED,
+    }
+
+    private fun flushPendingDoubleTap() {
+        if (pendingDoubleTap != null) {
+            pendingDoubleTap = null
+            lastPendingTapDisposition = PendingTapDisposition.FLUSH
+        }
+    }
+
+    private fun dropPendingDoubleTap() {
+        if (pendingDoubleTap != null) {
+            pendingDoubleTap = null
+            lastPendingTapDisposition = PendingTapDisposition.DROP
+        }
+    }
+
     private fun handleDoubleTap(
         context: Context,
         current: Session,
         event: MotionEvent,
-    ): Boolean {
+    ): DoubleTapOutcome {
         if (!hasDoubleTapActionForZone(current.edge, current.zone)) {
             clearExpiredDoubleTap(event.eventTime)
-            return false
+            return DoubleTapOutcome.NONE
         }
 
         if (!isTap(current, event, density(context))) {
             pendingDoubleTap = null
-            return false
+            return DoubleTapOutcome.NONE
         }
 
         val pending = pendingDoubleTap
@@ -615,10 +674,10 @@ class EdgeGestureDetector(
                 y = event.rawY,
             )
             AppLogger.i("Input", "double tap edge=${current.edge} zone=${current.zone} action=$action")
-            return true
+            return DoubleTapOutcome.MATCHED
         } else {
             recordPendingDoubleTap(current, event)
-            return false
+            return DoubleTapOutcome.DEFERRED
         }
     }
 
@@ -638,8 +697,10 @@ class EdgeGestureDetector(
         current: Session,
         event: MotionEvent,
     ) {
+        val tapId = ++nextPendingDoubleTapId
         pendingDoubleTap =
             PendingDoubleTap(
+                id = tapId,
                 edge = current.edge,
                 zone = current.zone,
                 downX = current.downX,
@@ -648,23 +709,29 @@ class EdgeGestureDetector(
                 y = event.rawY,
                 eventTime = event.eventTime,
             )
-        AppLogger.d("Input", "double tap pending edge=${current.edge}; first tap passed through")
+        AppLogger.d("Input", "double tap pending id=$tapId edge=${current.edge}; first tap deferred")
     }
 
     private fun hasMatchingPendingDoubleTap(
         edge: Edge,
         zone: String,
+        x: Float,
+        y: Float,
         eventTime: Long,
+        density: Float,
     ): Boolean {
         val pending = pendingDoubleTap ?: return false
         val pendingAction = RuntimeGestureConfig.actionFor(pending.edge, pending.zone, "double_click")
         val currentAction = RuntimeGestureConfig.actionFor(edge, zone, "double_click")
         if (!isDoubleTapActionMatch(pendingAction, currentAction)) return false
-        return isPendingDoubleTapValid(
+        return isPotentialSecondTapMatch(
             pendingEdge = pending.edge,
             currentEdge = edge,
             deltaTimeMs = eventTime - pending.eventTime,
             timeoutMs = doubleTapTimeoutMs(),
+            dx = x - pending.x,
+            dy = y - pending.y,
+            slopPx = DOUBLE_TAP_SLOP_DP * density,
         )
     }
 
@@ -866,6 +933,7 @@ class EdgeGestureDetector(
         const val MAX_UP_HOLD_MS = 260L
         const val TAP_MAX_HOLD_MS = 260L
         const val LONG_PRESS_HOLD_GRACE_MS = 120L
+        const val DOUBLE_TAP_FLUSH_GRACE_MS = 28L
         const val RECENTS_COOLDOWN_MS = 350L
         private const val DIAGNOSTIC_DROP_COOLDOWN_MS = 4_000L
         const val MIN_DOUBLE_TAP_TIMEOUT_MS = 120
@@ -1022,6 +1090,42 @@ class EdgeGestureDetector(
             timeoutMs: Long,
         ): Boolean {
             return pendingEdge == currentEdge && deltaTimeMs in 0L..timeoutMs
+        }
+
+        internal fun isPotentialSecondTapMatch(
+            pendingEdge: Edge,
+            currentEdge: Edge,
+            deltaTimeMs: Long,
+            timeoutMs: Long,
+            dx: Float,
+            dy: Float,
+            slopPx: Float,
+        ): Boolean {
+            return isPendingDoubleTapValid(pendingEdge, currentEdge, deltaTimeMs, timeoutMs) &&
+                dx * dx + dy * dy <= slopPx * slopPx
+        }
+
+        internal fun computeDeferredTapFlushDelayMs(timeoutMs: Long): Long {
+            return timeoutMs.coerceAtLeast(0L) + DOUBLE_TAP_FLUSH_GRACE_MS
+        }
+
+        internal fun shouldKeepHoldingForTap(
+            longPressArmed: Boolean,
+            longPressTimeoutMs: Long,
+            doubleTapEnabled: Boolean,
+            dx: Float,
+            dy: Float,
+            tapSlopPx: Float,
+            holdTimeMs: Long,
+        ): Boolean {
+            if (abs(dx) > tapSlopPx || abs(dy) > tapSlopPx) return false
+            if (longPressArmed && holdTimeMs < longPressTimeoutMs + LONG_PRESS_HOLD_GRACE_MS) {
+                return true
+            }
+            if (doubleTapEnabled && holdTimeMs < TAP_MAX_HOLD_MS) {
+                return true
+            }
+            return false
         }
 
         internal fun isDoubleTapMatch(

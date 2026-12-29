@@ -155,4 +155,75 @@ class EdgeGestureDetectorDoubleTapTest {
             ),
         )
     }
+
+    @Test
+    fun firstTapRemainsHeldPastMaxHoldMsWhenDoubleTapEnabled() {
+        // Without long-press armed, a 150ms first tap must NOT yield at MAX_HOLD_MS (110ms)
+        // when double-tap is enabled, otherwise Tap 1 leaks to the underlying app.
+        assertTrue(
+            EdgeGestureDetector.shouldKeepHoldingForTap(
+                longPressArmed = false,
+                longPressTimeoutMs = 380L,
+                doubleTapEnabled = true,
+                dx = 4f,
+                dy = 6f,
+                tapSlopPx = 42f,
+                holdTimeMs = 150L,
+            ),
+        )
+        assertFalse(
+            EdgeGestureDetector.shouldKeepHoldingForTap(
+                longPressArmed = false,
+                longPressTimeoutMs = 380L,
+                doubleTapEnabled = false,
+                dx = 4f,
+                dy = 6f,
+                tapSlopPx = 42f,
+                holdTimeMs = 150L,
+            ),
+        )
+        // Once past TAP_MAX_HOLD_MS (260ms), release hold so underlying app can receive long-press.
+        assertFalse(
+            EdgeGestureDetector.shouldKeepHoldingForTap(
+                longPressArmed = false,
+                longPressTimeoutMs = 380L,
+                doubleTapEnabled = true,
+                dx = 4f,
+                dy = 6f,
+                tapSlopPx = 42f,
+                holdTimeMs = EdgeGestureDetector.TAP_MAX_HOLD_MS,
+            ),
+        )
+    }
+
+    @Test
+    fun potentialSecondTapChecksBothTimeoutAndSlop() {
+        assertTrue(
+            EdgeGestureDetector.isPotentialSecondTapMatch(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = 180L,
+                timeoutMs = 220L,
+                dx = 20f,
+                dy = 30f,
+                slopPx = 192f,
+            ),
+        )
+        // Far away on the same edge should flush Tap 1 immediately instead of treating as Tap 2.
+        assertFalse(
+            EdgeGestureDetector.isPotentialSecondTapMatch(
+                pendingEdge = EdgeGestureDetector.Edge.RIGHT,
+                currentEdge = EdgeGestureDetector.Edge.RIGHT,
+                deltaTimeMs = 100L,
+                timeoutMs = 220L,
+                dx = 0f,
+                dy = 400f,
+                slopPx = 192f,
+            ),
+        )
+        assertTrue(
+            EdgeGestureDetector.computeDeferredTapFlushDelayMs(220L) ==
+                220L + EdgeGestureDetector.DOUBLE_TAP_FLUSH_GRACE_MS,
+        )
+    }
 }

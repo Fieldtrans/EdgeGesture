@@ -1956,6 +1956,7 @@ private fun resolveActionLabel(
         action == ACTION_PIE_MENU -> if (zh) "Pie 菜单" else "Pie Menu"
         action == ACTION_SUB_GESTURE -> if (zh) "子手势" else "Sub-Gesture"
         action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> if (zh) "自动化任务" else "Task"
+        action.startsWith(GestureConfig.ACTION_SHELL_PREFIX) -> if (zh) "Shell 指令" else "Shell"
         else -> if (zh) "空槽位" else "Empty"
     }
 }
@@ -2087,6 +2088,14 @@ internal object M3ActionIcons {
             "M13.03,14.01 v6.81 c0,0.64,0.59,1.12,1.22,0.98 c3.76,-0.85,6.71,-3.82,7.56,-7.58 " +
             "c0.14,-0.62,-0.35,-1.22,-0.98,-1.22 h-6.79 c-0.56,0.01,-1.01,0.46,-1.01,1.01 Z"
 
+    private const val PATH_TERMINAL =
+        "M20,4 H4 C2.89,4,2,4.9,2,6 v12 c0,1.1,0.89,2,2,2 h16 c1.1,0,2,-0.9,2,-2 " +
+            "V6 C22,4.9,21.1,4,20,4 Z M20,18 H4 V8 h16 V18 Z M18,16 c0,0.55,-0.45,1,-1,1 " +
+            "h-4 c-0.55,0,-1,-0.45,-1,-1 s0.45,-1,1,-1 h4 C17.55,15,18,15.45,18,16 Z " +
+            "M6.79,9.71 c0.39,-0.39,1.02,-0.39,1.41,0 l2.59,2.59 c0.39,0.39,0.39,1.02,0,1.41 " +
+            "l-2.59,2.59 c-0.39,0.39,-1.02,0.39,-1.41,0 c-0.39,-0.39,-0.39,-1.02,0,-1.41 " +
+            "L8.67,13 L6.79,11.12 C6.4,10.73,6.4,10.1,6.79,9.71 Z"
+
     private const val PATH_REMOVE =
         "M18,13 H6 c-0.55,0,-1,-0.45,-1,-1 s0.45,-1,1,-1 h12 c0.55,0,1,0.45,1,1 s-0.45,1,-1,1 Z"
 
@@ -2102,6 +2111,7 @@ internal object M3ActionIcons {
     private fun normalizeKey(action: String): String {
         return when {
             action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> GestureConfig.ACTION_OPEN_AUTOMATION
+            action.startsWith(GestureConfig.ACTION_SHELL_PREFIX) -> GestureConfig.ACTION_SHELL_PREFIX
             else -> action
         }
     }
@@ -2119,6 +2129,7 @@ internal object M3ActionIcons {
             GestureConfig.ACTION_SPLIT_SCREEN -> PATH_SPLITSCREEN
             GestureConfig.ACTION_ONE_HAND_TAP -> PATH_TOUCH_APP
             GestureConfig.ACTION_OPEN_AUTOMATION -> PATH_AUTO_AWESOME
+            GestureConfig.ACTION_SHELL_PREFIX -> PATH_TERMINAL
             ACTION_PIE_MENU -> PATH_PIE_CHART
             else -> PATH_REMOVE
         }

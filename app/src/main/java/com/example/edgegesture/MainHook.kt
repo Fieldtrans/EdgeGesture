@@ -57,8 +57,19 @@ class MainHook : IXposedHookLoadPackage {
     @Volatile private var imsClassLoader: ClassLoader? = null
 
     @Volatile private var systemContext: Context? = null
+    private val forwardLock = Any()
     private val inputLock = Any()
     private val heldTouchEvents = ArrayDeque<MotionEvent>()
+
+    private data class DeferredTap(
+        val id: Long,
+        val events: List<MotionEvent>,
+        val policyFlags: Int,
+        val forwarder: BottomSwipeRecentsBridge.EventForwarder,
+        val flushRunnable: Runnable,
+    )
+
+    private var deferredTap: DeferredTap? = null
     private val physicalTouchActive = AtomicBoolean(false)
     private val longPressIndicator = EdgeFeedbackOverlay.EdgeLongPressIndicator(useAccessibilityLayer = false)
     private val pieMenuController by lazy { PieMenuController(useAccessibilityLayer = false) }
@@ -385,6 +396,7 @@ class MainHook : IXposedHookLoadPackage {
                                     detector.triggerLongPress(ctx, sessionId)
                                 } ?: return@Runnable
                             recycleHeldTouchEvents()
+                            discardDeferredTap()
                             val action =
                                 RuntimeGestureConfig.actionFor(
                                     triggered.edge,
@@ -782,55 +794,67 @@ class MainHook : IXposedHookLoadPackage {
             }
         }
 
-        val decision = handleInputEvent(event)
-        when (decision) {
-            EdgeGestureDetector.Decision.FORWARD -> {
-                forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
+        synchronized(forwardLock) {
+            val (decision, tapDisposition) = handleInputEvent(event)
+            when (tapDisposition) {
+                EdgeGestureDetector.PendingTapDisposition.DROP -> discardDeferredTap()
+                EdgeGestureDetector.PendingTapDisposition.FLUSH -> flushDeferredTapLocked()
+                EdgeGestureDetector.PendingTapDisposition.NONE -> Unit
             }
+            when (decision) {
+                EdgeGestureDetector.Decision.FORWARD -> {
+                    forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
+                }
 
-            EdgeGestureDetector.Decision.HOLD -> {
-                holdTouchEvent(event)
-            }
+                EdgeGestureDetector.Decision.HOLD -> {
+                    holdTouchEvent(event)
+                }
 
-            EdgeGestureDetector.Decision.CONSUME -> Unit
+                EdgeGestureDetector.Decision.CONSUME -> Unit
 
-            EdgeGestureDetector.Decision.REPLAY_HELD_THEN_FORWARD -> {
-                replayHeldTouchEvents(host, sendInputEvent, delegate, filterInputEventMethod, policyFlags)
-                forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
-            }
+                EdgeGestureDetector.Decision.REPLAY_HELD_THEN_FORWARD -> {
+                    replayHeldTouchEvents(host, sendInputEvent, delegate, filterInputEventMethod, policyFlags)
+                    forwardInputEvent(host, sendInputEvent, delegate, filterInputEventMethod, event, policyFlags)
+                }
 
-            EdgeGestureDetector.Decision.DROP_HELD_AND_CONSUME -> {
-                recycleHeldTouchEvents()
-                pendingBridgeStart.getAndSet(null)?.let { req ->
-                    val started =
-                        event is MotionEvent &&
-                            BottomSwipeRecentsBridge.start(
-                                context = req.context,
-                                action = req.action,
-                                edge = req.edge,
-                                gesture = req.gesture,
-                                triggerEvent = event,
-                                policyFlags = policyFlags,
-                                forwarder = forwarder,
-                            )
-                    if (started) {
-                        mainHandler.post {
-                            HapticEngine.perform(req.context, HapticEngine.HapticCue.GESTURE_START)
-                        }
-                    } else {
-                        mainHandler.post {
-                            GestureActionDispatcher.perform(
-                                context = req.context,
-                                edge = req.edge,
-                                zone = req.zone,
-                                gesture = req.gesture,
-                                startX = req.startX,
-                                startY = req.startY,
-                                x = req.x,
-                                y = req.y,
-                            )
+                EdgeGestureDetector.Decision.DROP_HELD_AND_CONSUME -> {
+                    recycleHeldTouchEvents()
+                    discardDeferredTap()
+                    pendingBridgeStart.getAndSet(null)?.let { req ->
+                        val started =
+                            event is MotionEvent &&
+                                BottomSwipeRecentsBridge.start(
+                                    context = req.context,
+                                    action = req.action,
+                                    edge = req.edge,
+                                    gesture = req.gesture,
+                                    triggerEvent = event,
+                                    policyFlags = policyFlags,
+                                    forwarder = forwarder,
+                                )
+                        if (started) {
+                            mainHandler.post {
+                                HapticEngine.perform(req.context, HapticEngine.HapticCue.GESTURE_START)
+                            }
+                        } else {
+                            mainHandler.post {
+                                GestureActionDispatcher.perform(
+                                    context = req.context,
+                                    edge = req.edge,
+                                    zone = req.zone,
+                                    gesture = req.gesture,
+                                    startX = req.startX,
+                                    startY = req.startY,
+                                    x = req.x,
+                                    y = req.y,
+                                )
+                            }
                         }
                     }
+                }
+
+                EdgeGestureDetector.Decision.DEFER_FIRST_TAP -> {
+                    deferFirstTap(event, policyFlags, forwarder)
                 }
             }
         }
@@ -912,18 +936,123 @@ class MainHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun handleInputEvent(event: InputEvent): EdgeGestureDetector.Decision {
+    private fun deferFirstTap(
+        upEvent: InputEvent,
+        policyFlags: Int,
+        forwarder: BottomSwipeRecentsBridge.EventForwarder,
+    ) {
+        val upCopy = (upEvent as? MotionEvent)?.let { MotionEvent.obtain(it) }
+        var previous: DeferredTap? = null
+        var scheduled: DeferredTap? = null
+        var delayMs = 0L
+        synchronized(inputLock) {
+            val tapId = detector.currentPendingDoubleTapId()
+            val events = ArrayList<MotionEvent>(heldTouchEvents.size + 1)
+            events.addAll(heldTouchEvents)
+            heldTouchEvents.clear()
+            if (upCopy != null) {
+                events.add(upCopy)
+            }
+            if (tapId == 0L || events.isEmpty()) {
+                for (ev in events) {
+                    ev.recycle()
+                }
+                return
+            }
+            delayMs = detector.deferredTapFlushDelayMs()
+            val runnable = Runnable { flushExpiredDeferredTap(tapId) }
+            previous = deferredTap
+            scheduled =
+                DeferredTap(
+                    id = tapId,
+                    events = events,
+                    policyFlags = policyFlags,
+                    forwarder = forwarder,
+                    flushRunnable = runnable,
+                )
+            deferredTap = scheduled
+        }
+        previous?.let { old ->
+            mainHandler.removeCallbacks(old.flushRunnable)
+            for (ev in old.events) {
+                ev.recycle()
+            }
+        }
+        scheduled?.let { tap ->
+            mainHandler.postDelayed(tap.flushRunnable, delayMs)
+        }
+    }
+
+    private fun discardDeferredTap() {
+        val pending =
+            synchronized(inputLock) {
+                deferredTap.also { deferredTap = null }
+            } ?: return
+        mainHandler.removeCallbacks(pending.flushRunnable)
+        for (ev in pending.events) {
+            ev.recycle()
+        }
+    }
+
+    private fun flushDeferredTapLocked() {
+        val pending =
+            synchronized(inputLock) {
+                deferredTap.also { deferredTap = null }
+            } ?: return
+        mainHandler.removeCallbacks(pending.flushRunnable)
+        forwardBatchLocked(pending.forwarder, pending.events, pending.policyFlags)
+    }
+
+    private fun flushExpiredDeferredTap(tapId: Long) {
+        var staleToRecycle: List<MotionEvent>? = null
+        var toForward: DeferredTap? = null
+        synchronized(forwardLock) {
+            synchronized(inputLock) {
+                val current = deferredTap ?: return
+                if (current.id != tapId) return
+                if (!inputFilterRegistered) {
+                    deferredTap = null
+                    staleToRecycle = current.events
+                } else if (detector.expirePendingDoubleTap(tapId)) {
+                    deferredTap = null
+                    toForward = current
+                }
+            }
+            staleToRecycle?.forEach { it.recycle() }
+            toForward?.let { tap ->
+                forwardBatchLocked(tap.forwarder, tap.events, tap.policyFlags)
+            }
+        }
+    }
+
+    private fun forwardBatchLocked(
+        forwarder: BottomSwipeRecentsBridge.EventForwarder,
+        events: List<MotionEvent>,
+        policyFlags: Int,
+    ) {
+        for (ev in events) {
+            val delegated = forwarder.forward(ev, policyFlags)
+            if (!delegated) {
+                ev.recycle()
+            }
+        }
+    }
+
+    private fun handleInputEvent(event: InputEvent): Pair<EdgeGestureDetector.Decision, EdgeGestureDetector.PendingTapDisposition> {
+        val none = EdgeGestureDetector.PendingTapDisposition.NONE
         // Never let injected touches (e.g. OneHandPointer taps) reset active gesture/pointer state.
         if (event is MotionEvent && InputInjectionGuard.isInjected(event)) {
-            return EdgeGestureDetector.Decision.FORWARD
+            return EdgeGestureDetector.Decision.FORWARD to none
         }
         automation?.filter(event)?.let { consumed ->
             if (event is MotionEvent && event.actionMasked == MotionEvent.ACTION_DOWN) resetInputState()
-            return if (consumed) EdgeGestureDetector.Decision.CONSUME else EdgeGestureDetector.Decision.FORWARD
+            val decision =
+                if (consumed) EdgeGestureDetector.Decision.CONSUME else EdgeGestureDetector.Decision.FORWARD
+            return decision to none
         }
-        if (event !is MotionEvent) return EdgeGestureDetector.Decision.FORWARD
+        if (event !is MotionEvent) return EdgeGestureDetector.Decision.FORWARD to none
         if (event.source and InputDevice.SOURCE_TOUCHSCREEN != InputDevice.SOURCE_TOUCHSCREEN) {
-            return EdgeGestureDetector.Decision.FORWARD
+            return EdgeGestureDetector.Decision.FORWARD to none
         }
 
         when (event.actionMasked) {
@@ -942,7 +1071,7 @@ class MainHook : IXposedHookLoadPackage {
             MotionEvent.ACTION_CANCEL,
             -> physicalTouchActive.set(false)
         }
-        val context = systemContext ?: return EdgeGestureDetector.Decision.FORWARD
+        val context = systemContext ?: return EdgeGestureDetector.Decision.FORWARD to none
         val isDown = event.actionMasked == MotionEvent.ACTION_DOWN
         val pointerActive = OneHandPointer.isActive()
         val pieActive = pieMenuController.isActive()
@@ -951,9 +1080,12 @@ class MainHook : IXposedHookLoadPackage {
         if (isDown || pointerActive || pieActive || subGestureActive || hasDetectorSession) {
             if (!DeviceState.canRunGestures(context)) {
                 resetInputState()
-                return EdgeGestureDetector.Decision.FORWARD
+                return EdgeGestureDetector.Decision.FORWARD to none
             }
         }
+
+        val dropOnDown =
+            if (isDown) EdgeGestureDetector.PendingTapDisposition.DROP else none
 
         return try {
             if (pieActive) {
@@ -972,7 +1104,7 @@ class MainHook : IXposedHookLoadPackage {
                         synchronized(inputLock) { detector.reset() }
                     }
                 }
-                EdgeGestureDetector.Decision.CONSUME
+                EdgeGestureDetector.Decision.CONSUME to dropOnDown
             } else if (subGestureActive) {
                 handleSubGestureMotion(context, event)
                 if (
@@ -982,7 +1114,7 @@ class MainHook : IXposedHookLoadPackage {
                 ) {
                     synchronized(inputLock) { detector.reset() }
                 }
-                EdgeGestureDetector.Decision.CONSUME
+                EdgeGestureDetector.Decision.CONSUME to dropOnDown
             } else if (pointerActive && OneHandPointer.handleMotion(context, event)) {
                 if (
                     event.actionMasked == MotionEvent.ACTION_UP ||
@@ -992,17 +1124,20 @@ class MainHook : IXposedHookLoadPackage {
                 ) {
                     synchronized(inputLock) { detector.reset() }
                 }
-                EdgeGestureDetector.Decision.CONSUME
+                EdgeGestureDetector.Decision.CONSUME to dropOnDown
             } else if (RuntimeGestureConfig.enabled) {
-                synchronized(inputLock) { detector.handle(context, event) }
+                synchronized(inputLock) {
+                    val decision = detector.handle(context, event)
+                    decision to detector.consumePendingTapDisposition()
+                }
             } else {
                 resetInputState()
-                EdgeGestureDetector.Decision.FORWARD
+                EdgeGestureDetector.Decision.FORWARD to none
             }
         } catch (t: Throwable) {
             XposedBridge.log("$TAG: input handling failed: ${t.message}")
             resetInputState()
-            EdgeGestureDetector.Decision.FORWARD
+            EdgeGestureDetector.Decision.FORWARD to none
         }
     }
 
@@ -1128,6 +1263,7 @@ class MainHook : IXposedHookLoadPackage {
         cancelActiveSubGesture(immediate = true)
         synchronized(inputLock) { detector.reset() }
         recycleHeldTouchEvents()
+        discardDeferredTap()
     }
 
     private fun reloadSavedConfigAndApply(

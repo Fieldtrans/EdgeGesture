@@ -74,6 +74,16 @@ class SavedConfigProvider : ContentProvider() {
             }
             return Bundle()
         }
+        if (method == METHOD_RUN_SHELL_COMMAND) {
+            val uid = Binder.getCallingUid()
+            check(uid == Process.SYSTEM_UID || uid == Process.myUid()) { "Shell caller denied" }
+            val ctx = requireNotNull(context)
+            val commandId = extras?.getString(EXTRA_SHELL_COMMAND_ID) ?: arg
+            if (!commandId.isNullOrBlank()) {
+                ShellCommandExecutor.executeByIdAsync(ctx, commandId)
+            }
+            return Bundle()
+        }
         if (method != METHOD_READ) return null
         // ContentProvider.call does not enforce readPermission automatically.
         val ctx = requireNotNull(context)
@@ -122,11 +132,13 @@ class SavedConfigProvider : ContentProvider() {
         const val METHOD_READ = "read"
         const val METHOD_REPORT_STATUS = "report_status"
         const val METHOD_APPEND_LOGS = "append_logs"
+        const val METHOD_RUN_SHELL_COMMAND = "run_shell_command"
         const val EXTRA_STATUS_KEY = "status_key"
         const val EXTRA_STATUS_VALUE = "status_value"
         const val EXTRA_STATUS_BOOT_COUNT = "status_boot_count"
         const val EXTRA_STATUS_MESSAGE = "status_message"
         const val EXTRA_LOG_LINES = "log_lines"
+        const val EXTRA_SHELL_COMMAND_ID = "shell_command_id"
 
         @Volatile private var statusSnapshot =
             StatusSnapshot(

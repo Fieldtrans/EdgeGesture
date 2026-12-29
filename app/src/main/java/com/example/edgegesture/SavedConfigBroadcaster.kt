@@ -452,6 +452,12 @@ object SavedConfigBroadcaster {
                 SubGestureConfig.fromJsonString(source.getString(GestureConfig.KEY_SUB_GESTURE_JSON, null)).toJsonString(),
             )
             .putString(
+                GestureConfig.KEY_SHELL_COMMANDS_JSON,
+                ShellCommandPreset.toJsonString(
+                    ShellCommandPreset.fromJsonString(source.getString(GestureConfig.KEY_SHELL_COMMANDS_JSON, null)),
+                ),
+            )
+            .putString(
                 GestureConfig.KEY_BLOCKED_PACKAGES,
                 SceneGuard.serializeBlockedPackages(
                     SceneGuard.parseBlockedPackages(source.getString(GestureConfig.KEY_BLOCKED_PACKAGES, "")),

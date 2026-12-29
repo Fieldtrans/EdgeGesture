@@ -49,11 +49,13 @@ import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
 import com.example.edgegesture.ui.components.GlideOption
 import com.example.edgegesture.ui.components.GlideSelect
+import com.example.edgegesture.ui.components.HexColorInputRow
 import com.example.edgegesture.ui.components.SegmentedOption
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.SlidingSegmentedControl
+import com.example.edgegesture.ui.components.formatHexRgb
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.pointerDwellModeLabel
@@ -495,10 +497,31 @@ private fun AppearancePage(
         }
     }
 
+    val hexSubtitle =
+        formatHexRgb(
+            settings.pointerColorRed,
+            settings.pointerColorGreen,
+            settings.pointerColorBlue,
+        )
     ExpandableSettingsSection(
         title = t("自定义 RGB 调色", "Custom RGB"),
-        subtitle = "R ${settings.pointerColorRed} · G ${settings.pointerColorGreen} · B ${settings.pointerColorBlue}",
+        subtitle = "$hexSubtitle · R ${settings.pointerColorRed} · G ${settings.pointerColorGreen} · B ${settings.pointerColorBlue}",
     ) {
+        HexColorInputRow(
+            red = settings.pointerColorRed,
+            green = settings.pointerColorGreen,
+            blue = settings.pointerColorBlue,
+            onColorChange = { r, g, b ->
+                onSettingsChange(
+                    settings.copy(
+                        pointerColorRed = r,
+                        pointerColorGreen = g,
+                        pointerColorBlue = b,
+                    ),
+                )
+            },
+        )
+        SettingsDivider()
         SettingSlider(
             title = t("红色", "Red"),
             valueText = settings.pointerColorRed.toString(),

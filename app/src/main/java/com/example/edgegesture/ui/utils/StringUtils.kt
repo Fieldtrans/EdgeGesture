@@ -58,6 +58,7 @@ fun actionLabel(action: String): String {
             t("启动：$shortName", "Launch: $shortName")
         }
         action.startsWith(GestureConfig.ACTION_AUTOMATION_PREFIX) -> t("运行自动化", "Run Automation")
+        action.startsWith(GestureConfig.ACTION_SHELL_PREFIX) -> t("执行 Shell", "Run Shell")
         else -> action
     }
 }

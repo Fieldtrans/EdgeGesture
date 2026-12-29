@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.EdgeGestureDetector
 import com.example.edgegesture.GestureConfig
+import com.example.edgegesture.ShellCommandPreset
 import com.example.edgegesture.automation.AutomationStore
 import com.example.edgegesture.automation.AutomationTask
 import com.example.edgegesture.data.model.SettingsState
@@ -538,6 +539,7 @@ fun ActionPage(
                             gesture = GestureConfig.GESTURE_SWIPE_UP,
                             selectedAction = selectedActionFor(GestureConfig.GESTURE_SWIPE_UP),
                             automationTasks = automationTasks,
+                            shellCommands = settings.shellCommands,
                             onActionSelected = { action ->
                                 onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (swipeUpKey to action)))
                             },
@@ -567,6 +569,7 @@ fun ActionPage(
                             gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
                             selectedAction = selectedActionFor(GestureConfig.GESTURE_DOUBLE_CLICK),
                             automationTasks = automationTasks,
+                            shellCommands = settings.shellCommands,
                             onActionSelected = { action ->
                                 onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (doubleKey to action)))
                             },
@@ -584,6 +587,7 @@ fun ActionPage(
                             gesture = GestureConfig.GESTURE_LONG_PRESS,
                             selectedAction = selectedActionFor(GestureConfig.GESTURE_LONG_PRESS),
                             automationTasks = automationTasks,
+                            shellCommands = settings.shellCommands,
                             onActionSelected = { action ->
                                 onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (longKey to action)))
                             },
@@ -634,6 +638,7 @@ fun ActionPage(
                                 gesture = gesture,
                                 selectedAction = selectedActionFor(gesture),
                                 automationTasks = automationTasks,
+                                shellCommands = settings.shellCommands,
                                 onActionSelected = { action ->
                                     onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
                                 },
@@ -687,6 +692,7 @@ fun ActionPage(
                             gesture = GestureConfig.GESTURE_DOUBLE_CLICK,
                             selectedAction = selectedActionFor(GestureConfig.GESTURE_DOUBLE_CLICK),
                             automationTasks = automationTasks,
+                            shellCommands = settings.shellCommands,
                             onActionSelected = { action ->
                                 onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
                             },
@@ -706,6 +712,7 @@ fun ActionPage(
                     gesture = GestureConfig.GESTURE_LONG_PRESS,
                     selectedAction = selectedActionFor(GestureConfig.GESTURE_LONG_PRESS),
                     automationTasks = automationTasks,
+                    shellCommands = settings.shellCommands,
                     onActionSelected = { action ->
                         onSettingsChange(settings.copy(actionByKey = settings.actionByKey + (targetKey to action)))
                     },
@@ -717,6 +724,11 @@ fun ActionPage(
             settings = settings,
             onSettingsChange = onSettingsChange,
             automationTasks = automationTasks,
+        )
+
+        ShellCommandLibrarySection(
+            settings = settings,
+            onSettingsChange = onSettingsChange,
         )
 
         PieMenuBannerCard(
@@ -1001,6 +1013,7 @@ private fun ActionDropdownRow(
     gesture: String,
     selectedAction: String,
     automationTasks: List<AutomationTask>,
+    shellCommands: List<ShellCommandPreset>,
     onActionSelected: (String) -> Unit,
 ) {
     val actions = remember(gesture) { actionValuesForGesture(gesture) }
@@ -1011,6 +1024,8 @@ private fun ActionDropdownRow(
     val navTag = t("导航", "Nav")
     val systemTag = t("系统", "System")
     val autoTag = t("自动化", "Auto")
+    val shellTag = "Shell"
+    val suTag = "SU"
     val baseOptions =
         actions.map { action ->
             val tag =
@@ -1047,22 +1062,38 @@ private fun ActionDropdownRow(
                 tag = autoTag,
             )
         }
-    val allOptions = baseOptions + taskOptions
+    val shellOptions =
+        shellCommands.map { cmd ->
+            GlideOption(
+                value = GestureConfig.shellCommandAction(cmd.id),
+                label = t("Shell：${cmd.name}", "Shell: ${cmd.name}"),
+                tag = if (cmd.useRoot) suTag else shellTag,
+            )
+        }
+    val allOptions = baseOptions + taskOptions + shellOptions
     val hasSelectedOption = allOptions.any { it.value == selectedAction }
     val isDeletedAutomation = !hasSelectedOption && GestureConfig.isAutomationTaskAction(selectedAction)
+    val isDeletedShell = !hasSelectedOption && GestureConfig.isShellCommandAction(selectedAction)
     val glideOptions =
-        if (isDeletedAutomation) {
-            allOptions +
-                GlideOption(
-                    value = selectedAction,
-                    label = t("自动化任务（已删除）", "Automation (Deleted)"),
-                    tag = autoTag,
-                )
-        } else {
-            allOptions
+        when {
+            isDeletedAutomation ->
+                allOptions +
+                    GlideOption(
+                        value = selectedAction,
+                        label = t("自动化任务（已删除）", "Automation (Deleted)"),
+                        tag = autoTag,
+                    )
+            isDeletedShell ->
+                allOptions +
+                    GlideOption(
+                        value = selectedAction,
+                        label = t("Shell 指令（已删除）", "Shell (Deleted)"),
+                        tag = shellTag,
+                    )
+            else -> allOptions
         }
     val displayAction =
-        if (hasSelectedOption || isDeletedAutomation) {
+        if (hasSelectedOption || isDeletedAutomation || isDeletedShell) {
             selectedAction
         } else {
             GestureConfig.ACTION_NONE
