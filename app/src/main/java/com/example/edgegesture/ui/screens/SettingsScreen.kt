@@ -66,7 +66,7 @@ import com.example.edgegesture.ui.utils.t
 
 private const val SHARED_AXIS_DURATION_MS = 260
 private val M3EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val PAGE_BOTTOM_SPACING = 28.dp
+private val PAGE_BOTTOM_SPACING = 36.dp
 
 enum class SettingsDestination {
     Home,
@@ -352,8 +352,8 @@ fun SettingsScreen(
                                     Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = PAGE_BOTTOM_SPACING),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(top = 12.dp, bottom = PAGE_BOTTOM_SPACING),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
                             ) {
                                 item {
                                     OverviewPage(
@@ -379,7 +379,7 @@ fun SettingsScreen(
                                 modifier =
                                     Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                         SettingsDestination.Pointer -> {
@@ -390,7 +390,7 @@ fun SettingsScreen(
                                 modifier =
                                     Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                         SettingsDestination.Actions -> {
@@ -399,8 +399,8 @@ fun SettingsScreen(
                                     Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = PAGE_BOTTOM_SPACING),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(top = 12.dp, bottom = PAGE_BOTTOM_SPACING),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
                             ) {
                                 item {
                                     ActionPage(
@@ -418,8 +418,8 @@ fun SettingsScreen(
                                     Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = PAGE_BOTTOM_SPACING),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = PaddingValues(top = 12.dp, bottom = PAGE_BOTTOM_SPACING),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
                             ) {
                                 item {
                                     PieMenuPage(

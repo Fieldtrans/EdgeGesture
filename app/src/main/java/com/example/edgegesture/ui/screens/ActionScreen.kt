@@ -45,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.EdgeGestureDetector
 import com.example.edgegesture.GestureConfig
@@ -63,6 +62,7 @@ import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.SlidingSegmentedControl
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.actionLabel
 import com.example.edgegesture.ui.utils.actionValuesForGesture
@@ -295,7 +295,7 @@ fun ActionPage(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         SettingsSection(t("边缘与分段", "Edge & Zones"), Icons.Rounded.AccountTree) {
             SlidingSegmentedControl(
@@ -307,7 +307,7 @@ fun ActionPage(
                     undoState = null
                     lastSyncedZones = emptySet()
                 },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
             )
             SettingsDivider()
             if (isBottomEdge) {
@@ -396,7 +396,7 @@ fun ActionPage(
                             )
                         },
                         holdActionLabel = t("同步该分段预设到其余两段", "Sync this zone to the other zones"),
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 10.dp),
                     )
 
                     ZoneSyncHintBar(
@@ -526,7 +526,7 @@ fun ActionPage(
                 val activeZoneLabel = zoneLabel(selectedEdge, selectedBottomZone)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     SettingsSection(
                         title = t("$activeZoneLabel · 上滑", "$activeZoneLabel · Swipe Up"),
@@ -817,15 +817,15 @@ private fun ZoneSyncHintBar(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                .padding(start = 18.dp, end = 18.dp, bottom = 14.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AnimatedContent(
                 targetState = modeKey,
@@ -856,8 +856,6 @@ private fun ZoneSyncHintBar(
                                     ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -876,8 +874,6 @@ private fun ZoneSyncHintBar(
                                 text = undoState.message,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             Surface(
@@ -929,8 +925,6 @@ private fun ZoneSyncHintBar(
                                     ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -1046,6 +1040,7 @@ private fun ActionDropdownRow(
                     GestureConfig.ACTION_SCREENSHOT,
                     GestureConfig.ACTION_LOCK_SCREEN,
                     GestureConfig.ACTION_SPLIT_SCREEN,
+                    GestureConfig.ACTION_FREEFORM,
                     -> systemTag
                     GestureConfig.ACTION_OPEN_AUTOMATION -> autoTag
                     else -> null
@@ -1100,39 +1095,74 @@ private fun ActionDropdownRow(
         } else {
             GestureConfig.ACTION_NONE
         }
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val largeFont = isLargeFontLayout()
+    if (largeFont) {
         Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (!subtitle.isNullOrBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
+            GlideSelect(
+                options = glideOptions,
+                selectedValue = displayAction,
+                onSelect = onActionSelected,
+                showTags = true,
+                menuWidth = 264.dp,
+                alignEnd = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        GlideSelect(
-            options = glideOptions,
-            selectedValue = displayAction,
-            onSelect = onActionSelected,
-            showTags = true,
-            menuWidth = 248.dp,
-            alignEnd = true,
-            modifier = Modifier.widthIn(max = 200.dp),
-        )
+    } else {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            GlideSelect(
+                options = glideOptions,
+                selectedValue = displayAction,
+                onSelect = onActionSelected,
+                showTags = true,
+                menuWidth = 248.dp,
+                alignEnd = true,
+                modifier = Modifier.widthIn(max = 206.dp),
+            )
+        }
     }
 }

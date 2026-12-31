@@ -68,6 +68,7 @@ import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.dampedIconCue
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
 import kotlinx.coroutines.Dispatchers
@@ -126,10 +127,11 @@ fun OverviewPage(
             }
         }
     val isTracker = settings.pointerControlStyle == GestureConfig.POINTER_STYLE_TRACKER_CURSOR
+    val largeFont = isLargeFontLayout()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         HeroGestureCard(
             settings = settings,
@@ -167,14 +169,12 @@ fun OverviewPage(
             },
         )
 
+        val largeFont = isLargeFontLayout()
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (largeFont) 12.dp else 14.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            val triggerTile: @Composable (Modifier) -> Unit = { mod ->
                 BentoTile(
                     icon = Icons.Rounded.TouchApp,
                     title = t("触发区域", "Trigger Area"),
@@ -186,8 +186,10 @@ fun OverviewPage(
                     iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     iconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = onOpenTrigger,
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
+            }
+            val pointerTile: @Composable (Modifier) -> Unit = { mod ->
                 BentoTile(
                     icon = if (isTracker) Icons.Rounded.RadioButtonChecked else Icons.Rounded.NorthWest,
                     title = t("指针手感", "Pointer Feel"),
@@ -200,48 +202,45 @@ fun OverviewPage(
                     iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     iconContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     onClick = onOpenPointer,
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                val hasLongPressAction =
-                    GestureConfig.edges.any { edge ->
-                        val baseKey = GestureConfig.actionKey(edge, GestureConfig.GESTURE_LONG_PRESS)
-                        if (!settings.zoneActionsEnabled) {
-                            (settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE) != GestureConfig.ACTION_NONE
-                        } else {
-                            GestureConfig.zones.any { zone ->
-                                val zoneKey = GestureConfig.zoneActionKey(edge, zone, GestureConfig.GESTURE_LONG_PRESS)
-                                val fallback = settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE
-                                (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
-                            }
-                        }
-                    }
-                val hasBottomAction =
-                    settings.bottomEdgeEnabled &&
-                        GestureConfig.bottomZones.any { zone ->
-                            GestureConfig.bottomGestures.any { gesture ->
-                                val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
-                                val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
-                                (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
-                            }
-                        }
-                val activeParts =
-                    buildList {
-                        if (settings.swipeGesturesEnabled) add(t("滑动", "Swipe"))
-                        if (settings.doubleTapEnabled) add(t("双击", "2×Tap"))
-                        if (hasLongPressAction) add(t("长按", "Hold"))
-                        if (hasBottomAction) add(t("底部", "Bottom"))
-                    }
-                val actionsMetric =
-                    if (activeParts.isEmpty()) {
-                        t("未开启 · 点击启用", "Off · Tap to enable")
+            val hasLongPressAction =
+                GestureConfig.edges.any { edge ->
+                    val baseKey = GestureConfig.actionKey(edge, GestureConfig.GESTURE_LONG_PRESS)
+                    if (!settings.zoneActionsEnabled) {
+                        (settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE) != GestureConfig.ACTION_NONE
                     } else {
-                        t("已启：${activeParts.joinToString(" · ")}", "On: ${activeParts.joinToString(" · ")}")
+                        GestureConfig.zones.any { zone ->
+                            val zoneKey = GestureConfig.zoneActionKey(edge, zone, GestureConfig.GESTURE_LONG_PRESS)
+                            val fallback = settings.actionByKey[baseKey] ?: GestureConfig.ACTION_NONE
+                            (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                        }
                     }
+                }
+            val hasBottomAction =
+                settings.bottomEdgeEnabled &&
+                    GestureConfig.bottomZones.any { zone ->
+                        GestureConfig.bottomGestures.any { gesture ->
+                            val zoneKey = GestureConfig.zoneActionKey(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                            val fallback = GestureConfig.defaultZoneAction(GestureConfig.EDGE_BOTTOM, zone, gesture)
+                            (settings.actionByKey[zoneKey] ?: fallback) != GestureConfig.ACTION_NONE
+                        }
+                    }
+            val activeParts =
+                buildList {
+                    if (settings.swipeGesturesEnabled) add(t("滑动", "Swipe"))
+                    if (settings.doubleTapEnabled) add(t("双击", "2×Tap"))
+                    if (hasLongPressAction) add(t("长按", "Hold"))
+                    if (hasBottomAction) add(t("底部", "Bottom"))
+                }
+            val actionsMetric =
+                if (activeParts.isEmpty()) {
+                    t("未开启 · 点击启用", "Off · Tap to enable")
+                } else {
+                    t("已启：${activeParts.joinToString(" · ")}", "On: ${activeParts.joinToString(" · ")}")
+                }
+            val actionsTile: @Composable (Modifier) -> Unit = { mod ->
                 BentoTile(
                     icon = Icons.Rounded.AccountTree,
                     title = t("手势动作", "Actions"),
@@ -249,8 +248,10 @@ fun OverviewPage(
                     iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onOpenActions,
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
+            }
+            val automationTile: @Composable (Modifier) -> Unit = { mod ->
                 BentoTile(
                     icon = Icons.Rounded.Schedule,
                     title = t("自动化任务", "Automation"),
@@ -260,8 +261,29 @@ fun OverviewPage(
                     onClick = {
                         context.startActivity(Intent(context, AutomationActivity::class.java))
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
+            }
+            if (largeFont) {
+                triggerTile(Modifier.fillMaxWidth())
+                pointerTile(Modifier.fillMaxWidth())
+                actionsTile(Modifier.fillMaxWidth())
+                automationTile(Modifier.fillMaxWidth())
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    triggerTile(Modifier.weight(1f))
+                    pointerTile(Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    actionsTile(Modifier.weight(1f))
+                    automationTile(Modifier.weight(1f))
+                }
             }
             PieMenuBannerCard(
                 pieConfig = settings.pieMenuConfig,
@@ -307,93 +329,102 @@ fun OverviewPage(
                 onCheckedChange = { onSettingsChange(settings.copy(excludeFromRecents = it)) },
             )
             SettingsDivider()
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = t("应用语言", "Language"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            t(
-                                "切换界面与自动化提示语言（同步系统单应用语言）",
-                                "Switch app and automation language (syncs with system per-app language)",
-                            ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                GlideSelect(
-                    options =
-                        listOf(
-                            GlideOption(
-                                value = AppLanguage.SYSTEM,
-                                label = t("跟随系统", "Follow System"),
-                                tag = t("自动", "Auto"),
-                            ),
-                            GlideOption(
-                                value = AppLanguage.ZH,
-                                label = "简体中文",
-                                tag = "ZH",
-                            ),
-                            GlideOption(
-                                value = AppLanguage.EN,
-                                label = "English",
-                                tag = "EN",
-                            ),
-                        ),
-                    selectedValue = appLanguage,
-                    onSelect = onLanguageChange,
-                    modifier = Modifier.widthIn(max = 168.dp),
+            val languageOptions =
+                listOf(
+                    GlideOption(
+                        value = AppLanguage.SYSTEM,
+                        label = t("跟随系统", "Follow System"),
+                        tag = t("自动", "Auto"),
+                    ),
+                    GlideOption(
+                        value = AppLanguage.ZH,
+                        label = "简体中文",
+                        tag = "ZH",
+                    ),
+                    GlideOption(
+                        value = AppLanguage.EN,
+                        label = "English",
+                        tag = "EN",
+                    ),
                 )
-            }
-            SettingsDivider()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Row(
+            if (largeFont) {
+                Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = t("快捷开关磁贴", "Quick Settings Tile"),
+                            text = t("应用语言", "Language"),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text =
                                 t(
-                                    "一键添加到系统下拉控制中心，随时开关边缘手势",
-                                    "Add the EdgeGesture toggle tile to Quick Settings",
+                                    "切换界面与自动化提示语言（同步系统单应用语言）",
+                                    "Switch app and automation language (syncs with system per-app language)",
                                 ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    GlideSelect(
+                        options = languageOptions,
+                        selectedValue = appLanguage,
+                        onSelect = onLanguageChange,
+                        alignEnd = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = t("应用语言", "Language"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text =
+                                t(
+                                    "切换界面与自动化提示语言（同步系统单应用语言）",
+                                    "Switch app and automation language (syncs with system per-app language)",
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    GlideSelect(
+                        options = languageOptions,
+                        selectedValue = appLanguage,
+                        onSelect = onLanguageChange,
+                        modifier = Modifier.widthIn(max = 176.dp),
+                    )
+                }
+            }
+            SettingsDivider()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val tileButton: @Composable () -> Unit = {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier =
                             Modifier
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 46.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable(role = Role.Button) {
                                     haptics?.click()
@@ -401,7 +432,7 @@ fun OverviewPage(
                                 },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -420,13 +451,70 @@ fun OverviewPage(
                         }
                     }
                 }
+                if (largeFont) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = t("快捷开关磁贴", "Quick Settings Tile"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text =
+                                    t(
+                                        "一键添加到系统下拉控制中心，随时开关边缘手势",
+                                        "Add the EdgeGesture toggle tile to Quick Settings",
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        tileButton()
+                    }
+                } else {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = t("快捷开关磁贴", "Quick Settings Tile"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text =
+                                    t(
+                                        "一键添加到系统下拉控制中心，随时开关边缘手势",
+                                        "Add the EdgeGesture toggle tile to Quick Settings",
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        tileButton()
+                    }
+                }
             } else {
                 Column(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = t("快捷开关磁贴", "Quick Settings Tile"),
@@ -446,10 +534,7 @@ fun OverviewPage(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        val diagnosticsBtn: @Composable (Modifier) -> Unit = { mod ->
             FilledTonalButton(
                 onClick = {
                     haptics?.click()
@@ -461,7 +546,7 @@ fun OverviewPage(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 50.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.BugReport,
@@ -469,12 +554,10 @@ fun OverviewPage(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = t("诊断日志", "Diagnostics"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(text = t("诊断日志", "Diagnostics"))
             }
+        }
+        val aboutBtn: @Composable (Modifier) -> Unit = { mod ->
             FilledTonalButton(
                 onClick = {
                     haptics?.click()
@@ -496,7 +579,7 @@ fun OverviewPage(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ),
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 50.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
@@ -504,11 +587,24 @@ fun OverviewPage(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = t("关于项目", "About"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(text = t("关于项目", "About"))
+            }
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                diagnosticsBtn(Modifier.fillMaxWidth())
+                aboutBtn(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                diagnosticsBtn(Modifier.weight(1f))
+                aboutBtn(Modifier.weight(1f))
             }
         }
 
@@ -570,7 +666,7 @@ private fun LsposedGuideDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(t("切换到 LSPosed 模式", "Switch to LSPosed Mode")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     text =
                         t(

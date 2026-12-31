@@ -127,6 +127,7 @@ import com.example.edgegesture.ui.components.SettingSwitch
 import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.SlidingSegmentedControl
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.components.physicalPressSurface
 import com.example.edgegesture.ui.components.rememberPhysicalPressState
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
@@ -234,9 +235,9 @@ fun PieMenuBannerCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -255,14 +256,12 @@ fun PieMenuBannerCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = t("Pie 扇形菜单", "Pie Menu"),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text =
@@ -275,8 +274,6 @@ fun PieMenuBannerCard(
                             fontFeatureSettings = "tnum",
                         ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -402,10 +399,11 @@ fun PieMenuPage(
             resolvedAppLabels = resolvedAppLabels,
         )
     val alphaPercent = alphaToPercent(config.panelAlpha)
+    val largeFont = isLargeFontLayout()
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         // 1. Unified PinCluster WYSIWYG Interactive Pie Stage + Spacious Slot Editor
         Surface(
@@ -417,18 +415,13 @@ fun PieMenuPage(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Stage header: generous unclipped title + slot count stepper
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+                val stageHeaderTitle: @Composable (Modifier) -> Unit = { titleMod ->
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = titleMod,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -468,7 +461,8 @@ fun PieMenuPage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-
+                }
+                val slotStepper: @Composable () -> Unit = {
                     CompactSlotStepper(
                         count = config.slots.size,
                         onDecrease = {
@@ -489,6 +483,29 @@ fun PieMenuPage(
                             }
                         },
                     )
+                }
+                if (largeFont) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        stageHeaderTitle(Modifier.fillMaxWidth())
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            slotStepper()
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        stageHeaderTitle(Modifier.weight(1f))
+                        slotStepper()
+                    }
                 }
 
                 // 1:1 GlassSurface + GlassLens Interactive Stage (with matching floating title capsule)
@@ -678,7 +695,7 @@ fun PieMenuPage(
                         ),
                     selectedValue = rgbTarget,
                     onSelect = { rgbTarget = it },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                 )
 
                 fun updateRgb(
@@ -973,8 +990,8 @@ fun SubGestureEditorSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SlidingSegmentedControl(
                     options = edgeScopeOptions,
@@ -1615,6 +1632,7 @@ private fun FocusedSlotEditorBar(
     onOpenAppPicker: () -> Unit,
 ) {
     val haptics = LocalAppHaptics.current
+    val largeFont = isLargeFontLayout()
     val canMoveLeft = slotIndex > 0
     val canMoveRight = slotIndex < slotCount - 1
     val leftPress = rememberPhysicalPressState()
@@ -1629,8 +1647,8 @@ private fun FocusedSlotEditorBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // Full-width segmented category control (no cramped neighbor buttons)
             SlidingSegmentedControl(
@@ -1661,28 +1679,50 @@ private fun FocusedSlotEditorBar(
                         } else {
                             GestureConfig.ACTION_NONE
                         }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = t("绑定动作", "Action"),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        GlideSelect(
-                            options = options,
-                            selectedValue = currentSystemValue,
-                            onSelect = { nextAction ->
-                                onUpdateSlot(PieSlot(action = nextAction, label = ""))
-                            },
-                            modifier = Modifier.widthIn(min = 152.dp, max = 236.dp),
-                        )
+                    if (largeFont) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = t("绑定动作", "Action"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            GlideSelect(
+                                options = options,
+                                selectedValue = currentSystemValue,
+                                onSelect = { nextAction ->
+                                    onUpdateSlot(PieSlot(action = nextAction, label = ""))
+                                },
+                                alignEnd = false,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = t("绑定动作", "Action"),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            GlideSelect(
+                                options = options,
+                                selectedValue = currentSystemValue,
+                                onSelect = { nextAction ->
+                                    onUpdateSlot(PieSlot(action = nextAction, label = ""))
+                                },
+                                modifier = Modifier.widthIn(min = 152.dp, max = 236.dp),
+                            )
+                        }
                     }
                 }
 
@@ -2103,9 +2143,9 @@ private fun SubGestureCompassPreview(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CompassPill(label = upLabel, active = upActive, prefix = "↑")
         Row(
@@ -2177,40 +2217,83 @@ private fun SubGestureDirectionRow(
     options: List<GlideOption<String>>,
     onSelect: (String) -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(34.dp),
+    val largeFont = isLargeFontLayout()
+    if (largeFont) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            GlideSelect(
+                options = options,
+                selectedValue = selectedAction,
+                onSelect = onSelect,
+                alignEnd = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        GlideSelect(
-            options = options,
-            selectedValue = selectedAction,
-            onSelect = onSelect,
-            modifier = Modifier.widthIn(min = 132.dp, max = 186.dp),
-        )
+    } else {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            GlideSelect(
+                options = options,
+                selectedValue = selectedAction,
+                onSelect = onSelect,
+                modifier = Modifier.widthIn(min = 136.dp, max = 192.dp),
+            )
+        }
     }
 }
 
@@ -2355,7 +2438,7 @@ private fun AppPickerSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
             )
 
             when {

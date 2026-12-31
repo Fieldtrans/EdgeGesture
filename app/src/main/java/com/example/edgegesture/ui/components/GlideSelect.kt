@@ -54,7 +54,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -64,9 +63,9 @@ import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val GLIDE_ROW_HEIGHT = 44.dp
-private val GLIDE_MENU_PADDING = 6.dp
-private val GLIDE_MAX_MENU_HEIGHT = 340.dp
+private val GLIDE_ROW_HEIGHT = 48.dp
+private val GLIDE_MENU_PADDING = 8.dp
+private val GLIDE_MAX_MENU_HEIGHT = 380.dp
 private const val GLIDE_SCROLL_THRESHOLD = 7
 private const val GLIDE_POP_DURATION_MS = 180
 private const val GLIDE_MOVE_DURATION_MS = 220
@@ -115,7 +114,7 @@ fun <T> GlideSelect(
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier =
                 Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 46.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable(role = Role.DropdownList) {
                         haptics?.click()
@@ -123,16 +122,15 @@ fun <T> GlideSelect(
                     },
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = selectedLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Icon(
@@ -212,6 +210,12 @@ private fun <T> GlidePopupMenu(
     val latestHaptics by rememberUpdatedState(haptics)
     val latestOnSelect by rememberUpdatedState(onSelect)
     val density = LocalDensity.current
+    val effectiveMenuWidth =
+        if (density.fontScale >= 1.25f) {
+            (menuWidth + 28.dp).coerceAtMost(310.dp)
+        } else {
+            menuWidth
+        }
     val scope = rememberCoroutineScope()
     val anchorOffsetPx = with(density) { anchorOffsetDp.roundToPx() }
     val rowHeightPx = with(density) { GLIDE_ROW_HEIGHT.toPx() }
@@ -265,7 +269,7 @@ private fun <T> GlidePopupMenu(
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             modifier =
                 Modifier
-                    .width(menuWidth)
+                    .width(effectiveMenuWidth)
                     .graphicsLayer {
                         val p = popProgress.value
                         val scale = 0.86f + 0.14f * p
@@ -429,9 +433,9 @@ private fun <T> GlidePopupMenu(
                                         .fillMaxWidth()
                                         .height(GLIDE_ROW_HEIGHT)
                                         .then(rowInteractionModifier)
-                                        .padding(horizontal = 10.dp),
+                                        .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (option.icon != null) {
                                     Icon(
@@ -446,8 +450,7 @@ private fun <T> GlidePopupMenu(
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isHighlighted || isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                                     color = contentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = 2,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (showTags && !option.tag.isNullOrBlank()) {

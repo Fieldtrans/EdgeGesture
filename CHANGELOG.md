@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.5 - 2026-12-31
+
+- Upgraded **Automation Recording** with an overlaid **React Bits Crosshair** (`CrosshairAimOverlay`) and full **Back (`返回`)** recording & LSPosed-native playback:
+  - Unified live gesture recording with a toggleable full-screen crosshair HUD (`color = #ffffff`, `thickness = 1dp`, `opacity = 0.85`, `smoothing = 0.35`, `clickPulse`, coordinate tags, and Accessibility target-lock brackets) overlaid directly on live touch recording rather than an isolated click-only mode.
+  - Drag the `32dp` center reticle to aim without clicking underlying apps, press **Volume Up** or HUD **Sim Tap** to dispatch a real simulated tap + pulse, toggle crosshair live, undo/save (**Volume Down**)/cancel from the 2-row HUD, and record live taps, long-presses, and swipes seamlessly while the crosshair tracks touch movement.
+  - Added 3-path **Back** recording (HUD **System Back**, system `KEYCODE_BACK`, and bezel inward-edge back swipes with `450ms` dedup & self-injection guard) and native `KEYCODE_BACK` / `HOME` / `RECENTS` playback in LSPosed-only mode (no Accessibility required), plus Accessibility key-event filtering (`FLAG_REQUEST_FILTER_KEY_EVENTS`) for volume-key recording without root.
+- Added **Blank Automation Tasks without Target App** ("Current screen / Any app"): create, save, record, and run automation tasks directly on whatever screen is open without locking them to a single package.
+- Added **Small Window / Freeform Toggle** (`freeform` / 切换小窗) across edge gestures, Pie Radial Menu (Material 3 Rounded vector icon), and Sub-Gestures, and improved **HyperOS 4 (Android 17)** Split Screen & Freeform support in LSPosed (`MiuiSoScManagerStub.exitSoSc(0)` + `TaskOrganizerController.updateSplitSnapTarget` with clean toggle exit when already in split screen).
+- Redesigned full-app layout spacing and **large-font adaptive responsiveness (`fontScale >= 1.25f`)** across shared components and all 12 screens/sheets/dialogs, eliminating cramped layouts and ellipsis truncation under large display/font scales.
+
 ## 1.7.4 - 2026-12-29
 
 - Added **Scroll to Top / Scroll to Bottom** (`scroll_to_top` / `scroll_to_bottom`) across both LSPosed and No-Root Accessibility engines, bindable to all edge gestures (swipe, double-tap, long-press), **Pie Radial Menu** slots (with official Material 3 Rounded vector icons), and **4-way Sub-Gestures** (#3):

@@ -59,7 +59,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
 import com.example.edgegesture.data.model.HookStatus
@@ -67,6 +66,7 @@ import com.example.edgegesture.data.model.SettingsState
 import com.example.edgegesture.ui.components.IconCueStyle
 import com.example.edgegesture.ui.components.SquishSwitch
 import com.example.edgegesture.ui.components.dampedIconCue
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.components.physicalPressSurface
 import com.example.edgegesture.ui.components.rememberPhysicalPressState
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
@@ -211,13 +211,13 @@ fun HeroGestureCard(
                             onSettingsChange(settings.copy(enabled = next))
                         },
                     )
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -238,26 +238,20 @@ fun HeroGestureCard(
                             text = statusBadgeText,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = t("边缘手势", "Edge Gestures"),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = stateSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = contentColor.copy(alpha = 0.80f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -289,8 +283,6 @@ fun HeroGestureCard(
                                     text = t("去开启滑动/双击", "Enable Swipe / 2×Tap"),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowOutward,
@@ -502,42 +494,73 @@ fun EngineModeCard(
             else -> t("未开启 · 去设置", "Off · Open settings")
         }
 
+    val largeFont = isLargeFontLayout()
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = t("运行模式", "Engine Mode"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            EngineOptionChip(
-                icon = Icons.Rounded.Bolt,
-                title = t("LSPosed 模式", "LSPosed Mode"),
-                subtitle = lsposedSubtitle,
-                selected = lsposedSelected,
-                onClick = {
-                    haptics?.click()
-                    onSelectLsposed()
-                },
-                modifier = Modifier.weight(1f),
-            )
-            EngineOptionChip(
-                icon = Icons.Rounded.TouchApp,
-                title = t("无障碍模式", "Accessibility"),
-                subtitle = accessibilitySubtitle,
-                selected = accessibilitySelected,
-                onClick = {
-                    haptics?.click()
-                    onSelectAccessibility()
-                },
-                modifier = Modifier.weight(1f),
-            )
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                EngineOptionChip(
+                    icon = Icons.Rounded.Bolt,
+                    title = t("LSPosed 模式", "LSPosed Mode"),
+                    subtitle = lsposedSubtitle,
+                    selected = lsposedSelected,
+                    onClick = {
+                        haptics?.click()
+                        onSelectLsposed()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                EngineOptionChip(
+                    icon = Icons.Rounded.TouchApp,
+                    title = t("无障碍模式", "Accessibility"),
+                    subtitle = accessibilitySubtitle,
+                    selected = accessibilitySelected,
+                    onClick = {
+                        haptics?.click()
+                        onSelectAccessibility()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                EngineOptionChip(
+                    icon = Icons.Rounded.Bolt,
+                    title = t("LSPosed 模式", "LSPosed Mode"),
+                    subtitle = lsposedSubtitle,
+                    selected = lsposedSelected,
+                    onClick = {
+                        haptics?.click()
+                        onSelectLsposed()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                EngineOptionChip(
+                    icon = Icons.Rounded.TouchApp,
+                    title = t("无障碍模式", "Accessibility"),
+                    subtitle = accessibilitySubtitle,
+                    selected = accessibilitySelected,
+                    onClick = {
+                        haptics?.click()
+                        onSelectAccessibility()
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -613,37 +636,31 @@ private fun EngineOptionChip(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
                 imageVector = if (selected) Icons.Rounded.Check else icon,
                 contentDescription = null,
                 modifier =
                     Modifier
-                        .size(18.dp)
+                        .size(20.dp)
                         .dampedIconCue(active = selected, style = IconCueStyle.BoltPop),
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false,
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = subColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false,
                 )
             }
         }
@@ -666,6 +683,7 @@ fun BentoTile(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalAppHaptics.current
+    val largeFont = isLargeFontLayout()
     val tileShape = RoundedCornerShape(24.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val pressState = rememberPhysicalPressState()
@@ -675,13 +693,13 @@ fun BentoTile(
         contentColor = contentColor,
         modifier =
             modifier
-                .heightIn(min = 122.dp)
+                .heightIn(min = if (largeFont) 92.dp else 132.dp)
                 .physicalPressSurface(
                     state = pressState,
                     shape = tileShape,
                     discColor = contentColor,
-                    maxTiltDegrees = 7.0f,
-                    pressedScale = 0.945f,
+                    maxTiltDegrees = if (largeFont) 4.5f else 7.0f,
+                    pressedScale = if (largeFont) 0.965f else 0.945f,
                     onPressDown = { haptics?.press() },
                 )
                 .clickable(
@@ -693,23 +711,20 @@ fun BentoTile(
                     onClick()
                 },
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
+        if (largeFont) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = iconContainerColor,
                     contentColor = iconContentColor,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(42.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -719,6 +734,21 @@ fun BentoTile(
                         )
                     }
                 }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = metric,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.76f),
+                    )
+                }
                 Icon(
                     imageVector = Icons.Rounded.ArrowOutward,
                     contentDescription = null,
@@ -726,25 +756,56 @@ fun BentoTile(
                     modifier = Modifier.size(18.dp),
                 )
             }
-
+        } else {
             Column(
-                modifier = Modifier.padding(top = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = metric,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = iconContainerColor,
+                        contentColor = iconContentColor,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowOutward,
+                        contentDescription = null,
+                        tint = contentColor.copy(alpha = 0.50f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.padding(top = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = metric,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.72f),
+                    )
+                }
             }
         }
     }
@@ -792,13 +853,13 @@ fun SceneGuardSection(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -836,17 +897,13 @@ fun SceneGuardSection(
                             t("未启用", "Off")
                         },
                     style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        val largeFont = isLargeFontLayout()
+        val landscapeTile: @Composable (Modifier) -> Unit = { mod ->
             SceneGuardToggleTile(
                 icon =
                     if (settings.pauseInLandscape) {
@@ -863,8 +920,10 @@ fun SceneGuardSection(
                     },
                 checked = settings.pauseInLandscape,
                 onCheckedChange = { onSettingsChange(settings.copy(pauseInLandscape = it)) },
-                modifier = Modifier.weight(1f),
+                modifier = mod,
             )
+        }
+        val keyboardTile: @Composable (Modifier) -> Unit = { mod ->
             SceneGuardToggleTile(
                 icon = Icons.Rounded.KeyboardHide,
                 title = t("键盘暂停", "Keyboard"),
@@ -876,8 +935,25 @@ fun SceneGuardSection(
                     },
                 checked = settings.pauseOnKeyboard,
                 onCheckedChange = { onSettingsChange(settings.copy(pauseOnKeyboard = it)) },
-                modifier = Modifier.weight(1f),
+                modifier = mod,
             )
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                landscapeTile(Modifier.fillMaxWidth())
+                keyboardTile(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                landscapeTile(Modifier.weight(1f))
+                keyboardTile(Modifier.weight(1f))
+            }
         }
 
         AppBlacklistTile(
@@ -942,13 +1018,14 @@ private fun SceneGuardToggleTile(
         label = "sceneGuardTileIconFg",
     )
 
+    val largeFont = isLargeFontLayout()
     Surface(
         shape = tileShape,
         color = containerColor,
         contentColor = contentColor,
         modifier =
             modifier
-                .heightIn(min = 122.dp)
+                .heightIn(min = if (largeFont) 146.dp else 132.dp)
                 .physicalPressSurface(
                     state = pressState,
                     shape = tileShape,
@@ -972,7 +1049,7 @@ private fun SceneGuardToggleTile(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(18.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
@@ -984,7 +1061,7 @@ private fun SceneGuardToggleTile(
                     shape = RoundedCornerShape(14.dp),
                     color = iconBg,
                     contentColor = iconFg,
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1004,22 +1081,18 @@ private fun SceneGuardToggleTile(
             }
 
             Column(
-                modifier = Modifier.padding(top = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.padding(top = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = contentColor.copy(alpha = 0.76f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1107,7 +1180,7 @@ private fun AppBlacklistTile(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -1115,7 +1188,7 @@ private fun AppBlacklistTile(
                 shape = RoundedCornerShape(14.dp),
                 color = iconBg,
                 contentColor = iconFg,
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(40.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -1131,14 +1204,12 @@ private fun AppBlacklistTile(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = t("应用黑名单", "App Blacklist"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text =
@@ -1149,8 +1220,6 @@ private fun AppBlacklistTile(
                         },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -1171,8 +1240,6 @@ private fun AppBlacklistTile(
                                 t("未设置", "None")
                             },
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }

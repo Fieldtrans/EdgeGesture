@@ -104,6 +104,24 @@ class AutomationTaskTest {
         assertEquals(AutomationStep(2_000), AutomationStep.fromJson(AutomationStep(2_000).toJson()))
     }
 
+    @Test fun blankTaskWithoutTargetAppRoundTripsJson() {
+        val blank =
+            AutomationTask(
+                name = "通用连点",
+                packageName = "",
+                activityName = "",
+                width = 1080,
+                height = 2400,
+                steps = listOf(tap),
+            )
+        assertFalse(blank.hasTargetApp)
+        assertEquals(blank, AutomationTask.fromJson(blank.toJson()))
+        // Partially filled package without activity is still rejected
+        assertThrows(IllegalArgumentException::class.java) {
+            AutomationTask.fromJson(blank.copy(packageName = "com.example.only").toJson())
+        }
+    }
+
     @Test fun coordinatePayloadCannotExceedBinderBudget() {
         val path = AutomationStep(0, List(256) { TouchPoint(.1234567f, .7654321f, it * 20L) })
         assertThrows(IllegalArgumentException::class.java) {
@@ -172,6 +190,10 @@ class AutomationTaskTest {
         assertEquals("Find & Tap", checkIn.steps[1].label)
         assertEquals("Video Feed Loop", videoFeed.steps[1].label)
         assertEquals("Home", videoFeed.steps[2].label)
+
+        val backStep = AutomationStep(delayMs = 500, kind = AutomationStep.KIND_GLOBAL_ACTION, targetText = "back")
+        assertFalse(backStep.requiresAccessibility)
+        assertFalse(task.copy(steps = listOf(tap, backStep)).requiresAccessibility)
     }
 
     @Test fun invalidAutoXStepsAndBoundsAreRejected() {

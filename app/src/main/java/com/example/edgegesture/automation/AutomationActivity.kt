@@ -179,7 +179,7 @@ internal fun AutomationContent(
     onClose: () -> Unit = {},
     onSave: (AutomationTask) -> Unit = {},
     onDelete: (String) -> Unit = {},
-    onRecord: (String) -> Unit = {},
+    onRecord: (String, Boolean) -> Unit = { _, _ -> },
     onRun: (AutomationTask) -> Unit = {},
     onStop: () -> Unit = {},
     onDismissError: () -> Unit = {},
@@ -374,8 +374,8 @@ internal fun AutomationContent(
                 val detailTask = currentSelectedId?.let { id -> state.tasks.firstOrNull { it.id == id } }
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     item {
                         EngineStatusCard(
@@ -606,9 +606,9 @@ internal fun AutomationContent(
                 accessibilityConnected = state.accessibilityConnected,
                 lsposedConnected = state.lsposedConnected,
                 busy = state.busy,
-                onConfirm = {
+                onConfirm = { useCrosshair ->
                     haptics.confirm()
-                    onRecord(recordId!!)
+                    onRecord(recordId!!, useCrosshair)
                     recordId = null
                 },
                 onDismiss = { recordId = null },

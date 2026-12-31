@@ -56,6 +56,7 @@ import com.example.edgegesture.ui.components.SettingsDivider
 import com.example.edgegesture.ui.components.SettingsSection
 import com.example.edgegesture.ui.components.SlidingSegmentedControl
 import com.example.edgegesture.ui.components.formatHexRgb
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.drawArrow
 import com.example.edgegesture.ui.utils.pointerDwellModeLabel
@@ -98,7 +99,7 @@ fun PointerPage(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         PointerPreview(settings)
 
@@ -108,7 +109,7 @@ fun PointerPage(
                     .fillMaxWidth()
                     .weight(1f),
             contentPadding = PaddingValues(bottom = bottomSpacing),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item(key = "style_selector") {
                 val options =
@@ -134,7 +135,7 @@ fun PointerPage(
             }
 
             item(key = "style_settings") {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     when (subPage) {
                         PointerSubPage.Line -> LinePointerPage(settings, onSettingsChange)
                         PointerSubPage.Tracker -> TrackerPointerPage(settings, onSettingsChange)
@@ -329,42 +330,79 @@ private fun AdvancedPointerActionsSection(
             )
         }
 
+    val largeFont = isLargeFontLayout()
     SettingsSection(t("单手进阶操作", "Advanced Pointer Actions"), Icons.Rounded.TouchApp) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        if (largeFont) {
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = t("悬停触发模式", "Dwell Action"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text =
-                        t(
-                            "指针停顿蓄力后松手可触发长按或拖拽。",
-                            "Pause to charge, then release to long press or drag.",
-                        ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = t("悬停触发模式", "Dwell Action"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            t(
+                                "指针停顿蓄力后松手可触发长按或拖拽。",
+                                "Pause to charge, then release to long press or drag.",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                GlideSelect(
+                    options = dwellOptions,
+                    selectedValue = settings.pointerDwellMode,
+                    onSelect = { mode -> onSettingsChange(settings.copy(pointerDwellMode = mode)) },
+                    showTags = false,
+                    menuWidth = 240.dp,
+                    alignEnd = false,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            GlideSelect(
-                options = dwellOptions,
-                selectedValue = settings.pointerDwellMode,
-                onSelect = { mode -> onSettingsChange(settings.copy(pointerDwellMode = mode)) },
-                showTags = false,
-                menuWidth = 220.dp,
-                alignEnd = true,
-            )
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = t("悬停触发模式", "Dwell Action"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            t(
+                                "指针停顿蓄力后松手可触发长按或拖拽。",
+                                "Pause to charge, then release to long press or drag.",
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                GlideSelect(
+                    options = dwellOptions,
+                    selectedValue = settings.pointerDwellMode,
+                    onSelect = { mode -> onSettingsChange(settings.copy(pointerDwellMode = mode)) },
+                    showTags = false,
+                    menuWidth = 220.dp,
+                    alignEnd = true,
+                )
+            }
         }
 
         if (settings.pointerDwellMode != GestureConfig.POINTER_DWELL_OFF) {
@@ -445,7 +483,7 @@ private fun AppearancePage(
                 Modifier
                     .fillMaxWidth()
                     .selectableGroup()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -564,7 +602,7 @@ fun PointerPreview(settings: SettingsState) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(14.dp),
         ) {
             Canvas(
                 modifier =
@@ -653,9 +691,9 @@ private fun ColorSwatch(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
             modifier =

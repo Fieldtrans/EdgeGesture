@@ -212,7 +212,7 @@ fun AppBlacklistSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             TextField(
                 value = searchQuery,
@@ -260,7 +260,7 @@ fun AppBlacklistSheet(
                         .padding(horizontal = 20.dp),
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
             SlidingSegmentedControl(
                 options =
@@ -283,7 +283,7 @@ fun AppBlacklistSheet(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
             SettingsDivider()
 
             when {
@@ -387,7 +387,7 @@ private fun AppBlacklistRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
     ) {
         Row(
             modifier =
@@ -399,7 +399,7 @@ private fun AppBlacklistRow(
                         role = Role.Switch,
                         onValueChange = onCheckedChange,
                     )
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -431,7 +431,7 @@ private fun AppBlacklistRow(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = app.label,

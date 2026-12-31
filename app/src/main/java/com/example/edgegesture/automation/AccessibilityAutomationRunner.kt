@@ -419,17 +419,34 @@ object AccessibilityAutomationRunner {
                 val density = service.resources.displayMetrics.density
                 val jitterPx = task.jitterDp.coerceIn(0, 24) * density
 
-                val launchIntent =
-                    Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setComponent(ComponentName(task.packageName, task.activityName))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                service.startActivity(launchIntent)
+                if (task.hasTargetApp) {
+                    val launchIntent =
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(ComponentName(task.packageName, task.activityName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    service.startActivity(launchIntent)
 
-                if (!waitForPackage(service, task.packageName, APP_LAUNCH_TIMEOUT_MS)) {
-                    throw IllegalStateException(t("等待目标应用打开超时", "Timed out waiting for target app"))
+                    if (!waitForPackage(service, task.packageName, APP_LAUNCH_TIMEOUT_MS)) {
+                        throw IllegalStateException(t("等待目标应用打开超时", "Timed out waiting for target app"))
+                    }
+                    sleepInterruptible(service, 900L)
+                } else {
+                    val currentPkg =
+                        runCatching {
+                            val root = service.rootInActiveWindow
+                            try {
+                                root?.packageName?.toString()
+                            } finally {
+                                @Suppress("DEPRECATION")
+                                runCatching { root?.recycle() }
+                            }
+                        }.getOrNull()
+                    if (currentPkg == service.packageName) {
+                        service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    }
+                    sleepInterruptible(service, 650L)
                 }
-                sleepInterruptible(service, 900L)
 
                 val totalLoops = task.repeatCount.coerceIn(1, 200)
                 for (loop in 1..totalLoops) {
@@ -508,7 +525,11 @@ object AccessibilityAutomationRunner {
                                     dispatchPath(service, pathPoints)
                                     if (i < totalSwipes) {
                                         val waitMs = HumanizedGestureGenerator.nextWaitMs(step.minWaitMs, step.maxWaitMs)
-                                        sleepInterruptible(service, waitMs, checkPackage = task.packageName)
+                                        sleepInterruptible(
+                                            service,
+                                            waitMs,
+                                            checkPackage = task.packageName.takeIf { it.isNotBlank() },
+                                        )
                                     }
                                 }
                             }
@@ -587,6 +608,7 @@ object AccessibilityAutomationRunner {
         service: EdgeAccessibilityService,
         expectedPackage: String,
     ) {
+        if (expectedPackage.isBlank()) return
         val pkg =
             runCatching {
                 val root = service.rootInActiveWindow

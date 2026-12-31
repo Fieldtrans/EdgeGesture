@@ -113,6 +113,8 @@ fun <T> SlidingSegmentedControl(
     val latestOnHoldStateChange by rememberUpdatedState(onHoldStateChange)
     val latestSyncedValues by rememberUpdatedState(syncedValues)
     val primaryColor = MaterialTheme.colorScheme.primary
+    val largeFont = isLargeFontLayout()
+    val pillHeight = if (largeFont) 54.dp else 50.dp
     val selectedIndex = options.indexOfFirst { it.value == selectedValue }.coerceAtLeast(0)
     val animatedIndexState =
         animateFloatAsState(
@@ -125,7 +127,7 @@ fun <T> SlidingSegmentedControl(
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(pillHeight)
                 .clip(PILL_SHAPE)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(4.dp),
@@ -367,11 +369,11 @@ fun <T> SlidingSegmentedControl(
                     }
 
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                        modifier = Modifier.padding(horizontal = if (largeFont && options.size >= 4) 4.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     ) {
-                        if (option.icon != null) {
+                        if (option.icon != null && !(largeFont && options.size >= 3)) {
                             Icon(
                                 imageVector = option.icon,
                                 contentDescription = null,
@@ -397,7 +399,12 @@ fun <T> SlidingSegmentedControl(
                         Text(
                             text = option.label,
                             color = contentColor,
-                            style = MaterialTheme.typography.labelLarge,
+                            style =
+                                if (largeFont && options.size >= 4) {
+                                    MaterialTheme.typography.labelMedium
+                                } else {
+                                    MaterialTheme.typography.labelLarge
+                                },
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

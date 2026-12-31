@@ -133,9 +133,9 @@ fun DiagnosticsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 680.dp)
+                    .heightIn(max = 700.dp)
                     .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -190,12 +190,12 @@ fun DiagnosticsSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         DiagStatusChip(
                             label =
@@ -330,13 +330,13 @@ fun DiagnosticsSheet(
                                     onSettingsChange(settings.copy(verboseLogging = next))
                                 },
                             )
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = t("详细手势追踪", "Verbose Gesture Trace"),
@@ -411,8 +411,8 @@ fun DiagnosticsSheet(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(bottom = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 FilledTonalButton(
                     onClick = {
@@ -427,11 +427,14 @@ fun DiagnosticsSheet(
                         ).show()
                     },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(t("复制", "Copy"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t("复制", "Copy"))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -440,11 +443,14 @@ fun DiagnosticsSheet(
                         onExportDiagnostics(report)
                     },
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(t("导出", "Export"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t("导出", "Export"))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -459,11 +465,14 @@ fun DiagnosticsSheet(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                    modifier = Modifier.weight(1f),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(t("清空", "Clear"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t("清空", "Clear"))
                 }
             }
         }
@@ -520,8 +529,8 @@ private fun LogRecordRow(record: LogRecord) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

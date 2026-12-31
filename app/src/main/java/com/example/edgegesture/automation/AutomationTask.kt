@@ -134,7 +134,6 @@ data class AutomationStep(
                 KIND_FIND_CLICK,
                 KIND_DISMISS_POPUP,
                 KIND_WAIT_TEXT,
-                KIND_GLOBAL_ACTION,
             )
 
         fun fromJson(json: JSONObject): AutomationStep {
@@ -232,6 +231,9 @@ data class AutomationTask(
     val daysOfWeek: Int = ALL_DAYS_MASK,
     val catchUpOnUnlock: Boolean = true,
 ) {
+    val hasTargetApp: Boolean
+        get() = packageName.isNotBlank() && activityName.isNotBlank()
+
     val requiresAccessibility: Boolean
         get() = steps.any { it.requiresAccessibility }
 
@@ -484,7 +486,10 @@ data class AutomationTask(
                     catchUpOnUnlock = catchUpOnUnlock,
                 )
             require(task.id.length in 1..80 && task.name.isNotBlank() && task.name.length <= 80)
-            require(task.packageName.length in 3..200 && task.activityName.length in 1..300)
+            require(
+                (task.packageName.isEmpty() && task.activityName.isEmpty()) ||
+                    (task.packageName.length in 3..200 && task.activityName.length in 1..300),
+            )
             require(task.hour in 0..23 && task.minute in 0..59)
             require(task.lastAttemptDay.isEmpty() || runCatching { LocalDate.parse(task.lastAttemptDay) }.isSuccess)
             require(

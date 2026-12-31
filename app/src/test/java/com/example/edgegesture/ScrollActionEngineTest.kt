@@ -161,8 +161,13 @@ class ScrollActionEngineTest {
 
     @Test
     fun scrollActions_areAllowedInEdgeGesturesDoubleTapPieAndSubGesture() {
-        val scrollActions = listOf(GestureConfig.ACTION_SCROLL_TO_TOP, GestureConfig.ACTION_SCROLL_TO_BOTTOM)
-        for (action in scrollActions) {
+        val actions =
+            listOf(
+                GestureConfig.ACTION_SCROLL_TO_TOP,
+                GestureConfig.ACTION_SCROLL_TO_BOTTOM,
+                GestureConfig.ACTION_FREEFORM,
+            )
+        for (action in actions) {
             assertTrue(action in GestureConfig.actionValues)
             assertEquals(action, GestureConfig.sanitizeAction(GestureConfig.GESTURE_SWIPE_UP, action))
             assertEquals(action, GestureConfig.sanitizeAction(GestureConfig.GESTURE_DOUBLE_CLICK, action))

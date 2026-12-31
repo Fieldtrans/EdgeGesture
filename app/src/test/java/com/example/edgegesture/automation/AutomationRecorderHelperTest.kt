@@ -138,4 +138,127 @@ class AutomationRecorderHelperTest {
         assertNotNull(match)
         assertEquals(60, match!!.matchedText.length)
     }
+
+    @Test
+    fun pickBestInteractiveTargetPrefersSmallestClickableAndSkipsFullscreenRoot() {
+        val candidates =
+            listOf(
+                AccessibilityNodeFinder.CandidateBox("Root", 0, 0, 1080, 2400, interactive = true),
+                AccessibilityNodeFinder.CandidateBox("Card", 80, 800, 1000, 1400, interactive = false),
+                AccessibilityNodeFinder.CandidateBox("立即领取", 360, 1020, 720, 1140, interactive = true),
+                AccessibilityNodeFinder.CandidateBox("微小噪点", 500, 1050, 506, 1056, interactive = true),
+            )
+        val target =
+            AccessibilityNodeFinder.pickBestInteractiveTargetAtPoint(
+                candidates = candidates,
+                x = 502f,
+                y = 1052f,
+                screenWidth = 1080,
+                screenHeight = 2400,
+                minSizePx = 12,
+            )
+        assertNotNull(target)
+        assertEquals("立即领取", target!!.label)
+        assertEquals(360, target.left)
+        assertEquals(720, target.right)
+        assertEquals(360, target.width)
+        assertEquals(120, target.height)
+    }
+
+    @Test
+    fun crosshairMotionStateSmoothsCoordinatesLocksTargetsAndExpiresClickPulse() {
+        val factor60 = CrosshairMotionState.frameFollowFactor(0.35f, CrosshairMotionState.FRAME_MS / 1000f)
+        assertTrue(factor60 in 0.20f..0.28f)
+        val factor120 = CrosshairMotionState.frameFollowFactor(0.35f, (CrosshairMotionState.FRAME_MS * 0.5f) / 1000f)
+        assertTrue(factor120 in 0.10f..0.16f)
+
+        val state = CrosshairMotionState(initialX = 100f, initialY = 200f)
+        state.setTarget(500f, 800f)
+        assertTrue(state.step(nowMs = 1_000L))
+        assertTrue(state.currentX in 160f..260f)
+        assertTrue(state.currentY in 300f..440f)
+
+        var t = 1_000L
+        var settled = false
+        for (i in 0 until 60) {
+            t += 16L
+            if (!state.step(t)) {
+                settled = true
+                break
+            }
+        }
+        assertTrue(settled)
+        assertEquals(500f, state.currentX, 0.05f)
+        assertEquals(800f, state.currentY, 0.05f)
+
+        // Target lock snaps smoothly onto bounds and clears cleanly when unlocked
+        val box = AccessibilityNodeFinder.TargetNodeBox(left = 400, top = 740, right = 620, bottom = 860, label = "签到")
+        state.setLockedTarget(box)
+        for (i in 0 until 60) {
+            t += 16L
+            state.step(t)
+        }
+        assertEquals(1f, state.lockAlpha, 0.02f)
+        assertEquals(400f, state.lockLeft, 1f)
+        assertEquals(620f, state.lockRight, 1f)
+
+        state.setLockedTarget(null)
+        for (i in 0 until 75) {
+            t += 16L
+            state.step(t)
+        }
+        assertEquals(0f, state.lockAlpha, 0.01f)
+
+        // Click pulse activates flash + pulse entry and expires cleanly
+        state.triggerClickPulse(x = 500f, y = 800f, nowMs = t, stepNumber = 1)
+        assertEquals(1, state.pulses.size)
+        assertEquals(1f, state.lineFlashAlpha, 0.01f)
+        assertTrue(state.step(t + 50L))
+        assertTrue(state.lineFlashAlpha in 0.1f..0.9f)
+        assertFalse(state.step(t + CrosshairMotionState.PULSE_LIFETIME_MS + 50L))
+        assertTrue(state.pulses.isEmpty())
+        assertEquals(0f, state.lineFlashAlpha, 0.001f)
+    }
+
+    @Test
+    fun globalActionMarkerBuildsLspCompatibleBackStepAndEdgeBackDetectionIsStrict() {
+        val steps =
+            buildStepsFromMarkers(
+                markers = listOf(RecordedMarker.GlobalActionMarker(id = 4, action = "back", delayMs = 450L)),
+                screenW = 1080,
+                screenH = 2400,
+            )
+        assertEquals(1, steps.size)
+        val backStep = steps.first()
+        assertEquals(AutomationStep.KIND_GLOBAL_ACTION, backStep.kind)
+        assertEquals("back", backStep.targetText)
+        assertEquals(450L, backStep.delayMs)
+        assertFalse(backStep.requiresAccessibility)
+
+        val density = 3f
+        val leftEdgeBack =
+            listOf(
+                TouchPoint(x = 12f / 1080f, y = 0.5f, timeMs = 0L),
+                TouchPoint(x = 240f / 1080f, y = 0.505f, timeMs = 140L),
+            )
+        val rightEdgeBack =
+            listOf(
+                TouchPoint(x = 1070f / 1080f, y = 0.6f, timeMs = 0L),
+                TouchPoint(x = 840f / 1080f, y = 0.59f, timeMs = 160L),
+            )
+        val midScreenSwipe =
+            listOf(
+                TouchPoint(x = 0.3f, y = 0.5f, timeMs = 0L),
+                TouchPoint(x = 0.7f, y = 0.5f, timeMs = 180L),
+            )
+        val verticalEdgeScroll =
+            listOf(
+                TouchPoint(x = 10f / 1080f, y = 0.7f, timeMs = 0L),
+                TouchPoint(x = 180f / 1080f, y = 0.3f, timeMs = 200L),
+            )
+        assertTrue(AutomationEngine.isEdgeBackSwipe(leftEdgeBack, 1080, 2400, density))
+        assertTrue(AutomationEngine.isEdgeBackSwipe(rightEdgeBack, 1080, 2400, density))
+        assertFalse(AutomationEngine.isEdgeBackSwipe(midScreenSwipe, 1080, 2400, density))
+        assertFalse(AutomationEngine.isEdgeBackSwipe(verticalEdgeScroll, 1080, 2400, density))
+    }
 }

@@ -1958,6 +1958,7 @@ private fun resolveActionLabel(
         action == GestureConfig.ACTION_SCREENSHOT -> if (zh) "截屏" else "Screenshot"
         action == GestureConfig.ACTION_LOCK_SCREEN -> if (zh) "锁屏" else "Lock Screen"
         action == GestureConfig.ACTION_SPLIT_SCREEN -> if (zh) "分屏" else "Split Screen"
+        action == GestureConfig.ACTION_FREEFORM -> if (zh) "切换小窗" else "Small Window"
         action == GestureConfig.ACTION_SCROLL_TO_TOP -> if (zh) "滚动到顶部" else "Scroll Top"
         action == GestureConfig.ACTION_SCROLL_TO_BOTTOM -> if (zh) "滚动到底部" else "Scroll Bottom"
         action == GestureConfig.ACTION_ONE_HAND_TAP -> if (zh) "单手指针" else "Pointer"
@@ -2069,6 +2070,12 @@ internal object M3ActionIcons {
             "M18,13 H6 c-1.1,0,-2,0.9,-2,2 v5 c0,1.1,0.9,2,2,2 h12 c1.1,0,2,-0.9,2,-2 " +
             "v-5 C20,13.9,19.1,13,18,13 Z"
 
+    private const val PATH_FREEFORM =
+        "M18,11 h-6 c-0.55,0,-1,0.45,-1,1 v4 c0,0.55,0.45,1,1,1 h6 c0.55,0,1,-0.45,1,-1 " +
+            "v-4 C19,11.45,18.55,11,18,11 Z M21,3 H3 C1.9,3,1,3.9,1,5 v14 c0,1.1,0.9,2,2,2 " +
+            "h18 c1.1,0,2,-0.9,2,-2 V5 C23,3.9,22.1,3,21,3 Z M20,19 H4 c-0.55,0,-1,-0.45,-1,-1 " +
+            "V6 c0,-0.55,0.45,-1,1,-1 h16 c0.55,0,1,0.45,1,1 v12 C21,18.55,20.55,19,20,19 Z"
+
     private const val PATH_VERTICAL_ALIGN_TOP =
         "M5,4 h14 c0.55,0,1,0.45,1,1 s-0.45,1,-1,1 H5 c-0.55,0,-1,-0.45,-1,-1 s0.45,-1,1,-1 Z " +
             "M11,11.83 l-2.88,2.88 c-0.39,0.39,-1.02,0.39,-1.41,0 " +
@@ -2150,6 +2157,7 @@ internal object M3ActionIcons {
             GestureConfig.ACTION_SCREENSHOT -> PATH_SCREENSHOT
             GestureConfig.ACTION_LOCK_SCREEN -> PATH_LOCK
             GestureConfig.ACTION_SPLIT_SCREEN -> PATH_SPLITSCREEN
+            GestureConfig.ACTION_FREEFORM -> PATH_FREEFORM
             GestureConfig.ACTION_SCROLL_TO_TOP -> PATH_VERTICAL_ALIGN_TOP
             GestureConfig.ACTION_SCROLL_TO_BOTTOM -> PATH_VERTICAL_ALIGN_BOTTOM
             GestureConfig.ACTION_ONE_HAND_TAP -> PATH_TOUCH_APP

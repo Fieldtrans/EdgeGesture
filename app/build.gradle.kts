@@ -41,8 +41,8 @@ android {
         applicationId = "com.example.edgegesture"
         minSdk = 26 // Android 8.0 - 支持更多设备
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.7.4"
+        versionCode = 30
+        versionName = "1.7.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

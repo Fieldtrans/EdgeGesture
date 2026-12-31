@@ -55,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.utils.t
 import java.text.DateFormat
@@ -108,67 +107,94 @@ internal fun LsposedGuideDialog(onDismiss: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecordConfirmDialog(
     accessibilityConnected: Boolean,
     lsposedConnected: Boolean,
     busy: Boolean,
-    onConfirm: () -> Unit,
+    onConfirm: (useCrosshair: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var showCrosshair by rememberSaveable(accessibilityConnected, lsposedConnected) { mutableStateOf(true) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.FiberManualRecord, null) },
         title = {
             Text(
-                if (accessibilityConnected) {
-                    t("打开悬浮标点 / 录制？", "Open Floating Recorder?")
+                if (accessibilityConnected && !lsposedConnected) {
+                    t("打开悬浮录制面板？", "Open Floating Recorder?")
                 } else {
-                    t("开始录制操作？", "Start Recording?")
+                    t("开始手势实录？", "Start Live Gesture Recording?")
                 },
             )
         },
         text = {
-            val body =
-                when {
-                    accessibilityConnected && lsposedConnected ->
-                        t(
-                            "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
-                                "• 摆点模式（免 Root）：+点击、+滑动（起点→终点连线）、+取字（拖到按钮自动读文字），保存时追加到当前任务。\n" +
-                                "• 实录模式（LSPosed）：同一栏可点「开始实录 / 暂停 / 保存 / 取消」，避免误录开屏广告。",
-                            "Opens the target app with a draggable floating bar:\n\n" +
-                                "• Pin Mode (Rootless): +Tap, +Swipe (start→end arrow), " +
-                                "+Text (drop on a button to read label), appended on Save.\n" +
-                                "• Live Mode (LSPosed): Use Start Live Record / Pause / Save / Cancel " +
-                                "from the same bar to skip splash ads.",
-                        )
-                    accessibilityConnected ->
-                        t(
-                            "将打开目标应用并弹出可拖动悬浮控制栏：\n\n" +
-                                "• +点击：摆放编号点击靶心\n• +滑动：摆放起点→终点连线箭头\n" +
-                                "• +取字：拖到按钮上自动识别文字生成找字规则\n\n" +
-                                "点「保存」后追加到当前任务，可随时撤销或取消。",
-                            "Opens the target app with a draggable floating bar:\n\n" +
-                                "• +Tap: Place numbered tap targets\n• +Swipe: Place start→end swipe arrows\n" +
-                                "• +Text: Drop on a button to auto-read text for AutoX\n\n" +
-                                "Tap Save to append steps, or Undo/Cancel anytime.",
-                        )
-                    else ->
-                        t(
-                            "将打开目标应用。请等顶部出现「正在录制」后再操作；按音量下键保存。\n\n支持单指点击、长按和滑动。新录制包含完整步骤时会替换旧步骤，并关闭定时。",
-                            "Opens the target app. Wait until \"Recording\" appears, then interact; " +
-                                "press Vol- to save.\n\n" +
-                                "Supports single-finger taps, long presses, and swipes. " +
-                                "Saving replaces previous steps and turns off the schedule.",
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = showCrosshair,
+                        onClick = { showCrosshair = !showCrosshair },
+                        leadingIcon =
+                            if (showCrosshair) {
+                                { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }
+                            } else {
+                                null
+                            },
+                        label = { Text(t("叠加十字坐标准星", "Overlay Crosshair Aim")) },
+                    )
                 }
-            Text(body)
+                val body =
+                    when {
+                        !accessibilityConnected ->
+                            t(
+                                "手势实录全程生效，十字准星直接叠加在实录画面上（录制中也可随时开关）：\n\n" +
+                                    "• 直接操作屏幕：点击、长按、滑动与边缘侧滑返回都会实时录下，十字自动跟随显示坐标\n" +
+                                    "• 精细瞄准点击：拖动十字中心准星定位，按「音量+」或点浮栏「模拟点击」即可真实点击并录制\n" +
+                                    "• 系统返回：直接侧滑返回、按返回键或点浮栏「系统返回」均可录入\n" +
+                                    "• 点「保存」或按「音量-」追加保存全部步骤（支持随时撤销）",
+                                "Live gesture recording stays active with the crosshair overlaid on top (toggleable anytime):\n\n" +
+                                    "• Interact directly: taps, long presses, swipes, and edge-back swipes record live " +
+                                    "while the crosshair tracks coordinates\n" +
+                                    "• Precision aim: drag the center reticle and press Vol+ or tap Sim Tap " +
+                                    "to dispatch & record a real click\n" +
+                                    "• System Back: edge-back swipe, Back key, or the HUD Back button all record a Back step\n" +
+                                    "• Tap Save or press Vol- to append & save all steps (with live Undo)",
+                            )
+                        lsposedConnected ->
+                            t(
+                                "将打开悬浮录制控制栏，支持十字坐标准星直接叠加在手势实录之上：\n\n" +
+                                    "• 实录模式（LSPosed）：点击、滑动、长按、返回全程实录，同时可用十字瞄准 + 音量+ 模拟点击\n" +
+                                    "• 摆点模式（免 Root）：+点击、+滑动、+取字、系统返回，保存时追加到当前任务",
+                                "Opens the floating recorder bar with the crosshair overlaid directly on live recording:\n\n" +
+                                    "• Live Mode (LSPosed): records real taps, swipes, long presses & Back, " +
+                                    "plus crosshair Vol+ simulated clicks\n" +
+                                    "• Pin Mode: +Tap, +Swipe, +Text & Back, appended on Save",
+                            )
+                        else ->
+                            t(
+                                "将打开无障碍悬浮录制面板（默认叠加十字准星）：\n\n" +
+                                    "• 拖动十字瞄准目标（自动直角框锁定控件），按「音量+」或点「模拟点击」真实点击并录制\n" +
+                                    "• 点「返回」可真实返回并录下系统返回；关闭十字后可摆放 +点击 / +滑动 / +取字 标点",
+                                "Opens the Accessibility floating recorder (with crosshair overlay enabled by default):\n\n" +
+                                    "• Drag the crosshair to lock UI targets; press Vol+ or Sim Tap to click and record\n" +
+                                    "• Tap Back to navigate back and record a Back step; " +
+                                    "hide crosshair anytime for +Tap / +Swipe / +Text pins",
+                            )
+                    }
+                Text(body)
+            }
         },
         confirmButton = {
             TextButton(
-                onClick = onConfirm,
+                onClick = { onConfirm(showCrosshair) },
                 enabled = !busy,
-            ) { Text(if (accessibilityConnected) t("打开悬浮栏", "Open Overlay") else t("开始录制", "Start Recording")) }
+            ) {
+                Text(t("开始录制", "Start Recording"))
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
     )
@@ -263,7 +289,7 @@ internal fun EditStepDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 OutlinedTextField(
                     value = delayText,
@@ -300,8 +326,8 @@ internal fun EditStepDialog(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf("3", "8", "15").forEach { sec ->
                                 FilterChip(
@@ -347,8 +373,8 @@ internal fun EditStepDialog(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf("15", "30", "60").forEach { count ->
                                 FilterChip(
@@ -379,8 +405,8 @@ internal fun EditStepDialog(
                             )
                         }
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf("5" to "12", "8" to "18").forEach { (lo, hi) ->
                                 FilterChip(
@@ -394,8 +420,8 @@ internal fun EditStepDialog(
                             }
                         }
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterChip(
                                 selected = swipeUp,
@@ -436,8 +462,8 @@ internal fun EditStepDialog(
 
                     AutomationStep.KIND_GLOBAL_ACTION -> {
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             listOf(
                                 "back" to t("返回", "Back"),
@@ -532,10 +558,10 @@ internal fun CreateTaskDialog(
         onDismissRequest = onDismiss,
         title = { Text(t("新建自动化任务", "New Automation Task")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     TaskTemplate.entries.forEach { option ->
                         FilterChip(
@@ -554,13 +580,40 @@ internal fun CreateTaskDialog(
                     name,
                     { name = it.take(80) },
                     label = { Text(t("任务名称", "Task Name")) },
+                    placeholder = {
+                        if (template == TaskTemplate.Blank) {
+                            Text(t("例如：通用点击录制", "e.g. Quick Tap Script"))
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (template == TaskTemplate.Blank) {
+                    FilterChip(
+                        selected = selected == null,
+                        onClick = { packageKey = "" },
+                        label = {
+                            Text(
+                                t(
+                                    "不绑定应用（当前界面直接录制/运行）",
+                                    "No target app (record/run on current screen)",
+                                ),
+                            )
+                        },
+                    )
+                }
                 OutlinedTextField(
                     query,
                     { query = it },
-                    label = { Text(t("搜索目标应用", "Search target app")) },
+                    label = {
+                        Text(
+                            if (template == TaskTemplate.Blank) {
+                                t("搜索目标应用（可选）", "Search target app (optional)")
+                            } else {
+                                t("搜索目标应用", "Search target app")
+                            },
+                        )
+                    },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     modifier = Modifier.fillMaxWidth(),
@@ -577,8 +630,8 @@ internal fun CreateTaskDialog(
                     } else {
                         items(visible, key = { it.packageName + "/" + it.activityName }) { app ->
                             ListItem(
-                                headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(app.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                headlineContent = { Text(app.label, maxLines = 2) },
+                                supportingContent = { Text(app.packageName, maxLines = 2) },
                                 trailingContent = { if (app == selected) Icon(Icons.Rounded.Check, t("已选择", "Selected")) },
                                 modifier =
                                     Modifier.clickable {
@@ -589,10 +642,16 @@ internal fun CreateTaskDialog(
                         }
                     }
                 }
-                selected?.let {
+                if (selected != null) {
                     Text(
-                        t("已选择：${it.label} · ${template.label()}模板", "Selected: ${it.label} · ${template.label()} template"),
+                        t("已选择：${selected.label} · ${template.label()}模板", "Selected: ${selected.label} · ${template.label()} template"),
                         style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (template == TaskTemplate.Blank) {
+                    Text(
+                        t("当前为通用空白任务，无需绑定应用即可直接创建与录制。", "Generic blank task — can be created and recorded without binding an app."),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
@@ -601,28 +660,35 @@ internal fun CreateTaskDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    selected?.let { app ->
-                        val created =
-                            when (template) {
-                                TaskTemplate.CheckIn -> AutomationTask.checkInTemplate(name.trim(), app.packageName, app.activityName)
-                                TaskTemplate.VideoFeed -> AutomationTask.videoFeedTemplate(name.trim(), app.packageName, app.activityName)
-                                TaskTemplate.Blank ->
-                                    AutomationTask(
-                                        name = name.trim(),
-                                        packageName = app.packageName,
-                                        activityName = app.activityName,
-                                    )
-                            }
+                    val created =
+                        when (template) {
+                            TaskTemplate.CheckIn ->
+                                selected?.let { app ->
+                                    AutomationTask.checkInTemplate(name.trim(), app.packageName, app.activityName)
+                                }
+                            TaskTemplate.VideoFeed ->
+                                selected?.let { app ->
+                                    AutomationTask.videoFeedTemplate(name.trim(), app.packageName, app.activityName)
+                                }
+                            TaskTemplate.Blank ->
+                                AutomationTask(
+                                    name = name.trim(),
+                                    packageName = selected?.packageName.orEmpty(),
+                                    activityName = selected?.activityName.orEmpty(),
+                                )
+                        }
+                    if (created != null) {
                         onCreate(created)
                     }
                 },
-                enabled = name.isNotBlank() && selected != null,
+                enabled = name.isNotBlank() && (template == TaskTemplate.Blank || selected != null),
             ) { Text(t("创建", "Create")) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消", "Cancel")) } },
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ImportTaskDialog(
     busy: Boolean,
@@ -667,8 +733,11 @@ internal fun ImportTaskDialog(
         icon = { Icon(Icons.Rounded.FileDownload, null) },
         title = { Text(t("导入任务 JSON", "Import Task JSON")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     FilledTonalButton(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -686,20 +755,18 @@ internal fun ImportTaskDialog(
                             }
                         },
                         enabled = !busy,
-                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(t("粘贴剪贴板", "Paste"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(6.dp))
+                        Text(t("粘贴剪贴板", "Paste"))
                     }
                     FilledTonalButton(
                         onClick = { openFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         enabled = !busy,
-                        modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(t("选择文件", "Choose File"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(6.dp))
+                        Text(t("选择文件", "Choose File"))
                     }
                 }
                 OutlinedTextField(

@@ -1,5 +1,6 @@
 package com.example.edgegesture.automation
 
+import android.accessibilityservice.AccessibilityService
 import android.animation.LayoutTransition
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -19,12 +20,14 @@ import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.example.edgegesture.AccessibilityActionDispatcher
 import com.example.edgegesture.AppLanguageManager
 import com.example.edgegesture.DebugLog
 import com.example.edgegesture.EdgeAccessibilityService
@@ -63,6 +66,12 @@ internal sealed class RecordedMarker {
         var x: Float,
         var y: Float,
         val targetText: String,
+        val delayMs: Long = 600L,
+    ) : RecordedMarker()
+
+    data class GlobalActionMarker(
+        override val id: Int,
+        val action: String = "back",
         val delayMs: Long = 600L,
     ) : RecordedMarker()
 }
@@ -133,6 +142,15 @@ internal fun buildStepsFromMarkers(
                     )
                 }
             }
+
+            is RecordedMarker.GlobalActionMarker -> {
+                val cleanAction = marker.action.takeIf { it in AutomationStep.VALID_GLOBAL_ACTIONS } ?: "back"
+                AutomationStep(
+                    delayMs = marker.delayMs.coerceIn(0L, 60_000L),
+                    kind = AutomationStep.KIND_GLOBAL_ACTION,
+                    targetText = cleanAction,
+                )
+            }
         }
     }
 }
@@ -156,6 +174,9 @@ object AutomationRecorderOverlay {
 
     private const val HANDLE_SIZE_DP = 44f
     private const val STATUS_POLL_MS = 400L
+    private const val CROSSHAIR_TAP_PASS_THROUGH_DELAY_MS = 24L
+    private const val CROSSHAIR_TAP_RESTORE_DELAY_MS = 36L
+    private const val CROSSHAIR_POST_TAP_LOCK_REFRESH_MS = 260L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ipcThread by lazy { HandlerThread("RecorderOverlayIPC").apply { start() } }
@@ -165,22 +186,28 @@ object AutomationRecorderOverlay {
     @Volatile var isActive: Boolean = false
         private set
 
+    @Volatile var isCrosshairActive: Boolean = false
+        private set
+
     @Volatile var statusText: String = ""
         private set
 
     @Volatile private var activeSession: RecorderSession? = null
 
+    @Volatile private var volumeUpConsumed: Boolean = false
+
     fun start(
         service: EdgeAccessibilityService,
         task: AutomationTask,
         lsposedConnected: Boolean,
+        startInCrosshair: Boolean = false,
         onFinished: (() -> Unit)? = null,
     ): Boolean {
         val session =
             synchronized(sessionLock) {
                 if (isActive || AccessibilityAutomationRunner.isRunning) return false
                 AppLanguageManager.sync(service)
-                RecorderSession(service, task, lsposedConnected, onFinished).also {
+                RecorderSession(service, task, lsposedConnected, startInCrosshair, onFinished).also {
                     activeSession = it
                     isActive = true
                     statusText = t("标点准备中…", "Preparing overlay…")
@@ -211,24 +238,55 @@ object AutomationRecorderOverlay {
         }
     }
 
+    fun handleKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP) return false
+        if (!isCrosshairActive) {
+            if (event.action == KeyEvent.ACTION_UP && volumeUpConsumed) {
+                volumeUpConsumed = false
+                return true
+            }
+            return false
+        }
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                volumeUpConsumed = true
+                if (event.repeatCount == 0) {
+                    mainHandler.post { activeSession?.triggerCrosshairSimulatedClick() }
+                }
+                true
+            }
+
+            KeyEvent.ACTION_UP -> {
+                val handled = volumeUpConsumed
+                volumeUpConsumed = false
+                handled || isCrosshairActive
+            }
+
+            else -> false
+        }
+    }
+
     private fun onSessionEnded(session: RecorderSession) {
         synchronized(sessionLock) {
             if (activeSession === session) {
                 activeSession = null
                 isActive = false
+                isCrosshairActive = false
+                volumeUpConsumed = false
                 statusText = ""
             }
         }
     }
 
     private class MarkerHandles(
-        val views: List<View>,
+        val views: List<Pair<View, WindowManager.LayoutParams>>,
     )
 
     private class RecorderSession(
         private val service: EdgeAccessibilityService,
         private val task: AutomationTask,
         private val lsposedConnected: Boolean,
+        private val startInCrosshair: Boolean,
         private val onFinished: (() -> Unit)?,
     ) {
         private val wm = service.getSystemService(WindowManager::class.java)
@@ -257,11 +315,17 @@ object AutomationRecorderOverlay {
         private var collapseBtn: TextView? = null
         private var rowAMode: LinearLayout? = null
         private var rowBMode: LinearLayout? = null
+        private var rowCrosshairMode: LinearLayout? = null
         private var rowFooter: LinearLayout? = null
+        private var crosshairEntryBtn: TextView? = null
         private var livePrimaryBtn: TextView? = null
         private var pickTextBtn: TextView? = null
         private var pickReticleView: View? = null
         private var pickReticleParams: WindowManager.LayoutParams? = null
+        private var crosshairController: CrosshairAimController? = null
+        private var crosshairTapInFlight = false
+        private var crosshairTapGeneration = 0
+        private var crosshairLockedLabel: String = ""
 
         private val pollRunnable =
             object : Runnable {
@@ -326,17 +390,27 @@ object AutomationRecorderOverlay {
             }
 
             addControlBar()
-            refreshBarUi()
+            if (startInCrosshair) {
+                enterCrosshairMode()
+            } else {
+                refreshBarUi()
+            }
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
         }
 
         private fun launchTargetApp() {
             runCatching {
                 val intent =
-                    Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setComponent(ComponentName(task.packageName, task.activityName))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    if (task.hasTargetApp) {
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(ComponentName(task.packageName, task.activityName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                    } else {
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_HOME)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
                 service.startActivity(intent)
             }.onFailure {
                 DebugLog.info("recorder launch target failed: ${it.message}")
@@ -424,21 +498,73 @@ object AutomationRecorderOverlay {
             aRow.addView(makeChip(t("撤销", "Undo"), COLOR_MUTED, COLOR_BTN_BG) { undoLastMarker() }, chipParams(endMargin = 0))
             rowAMode = aRow
 
-            // Row 2: Option B live recording controls (shown only when LSPosed is active)
+            // Row 2: Pre-gesture crosshair entry (both modes) + LSPosed live recording
             val bRow =
                 LinearLayout(service).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(2), 0, dp(4))
+                }
+            val crosshairBtn =
+                makeChip(t("十字预录", "Crosshair Aim"), Color.WHITE, COLOR_BTN_PRIMARY_BG) {
+                    enterCrosshairMode()
+                }
+            crosshairEntryBtn = crosshairBtn
+            bRow.addView(
+                crosshairBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (lsposedConnected) marginEnd = dp(6)
+                },
+            )
+            val liveBtn =
+                makeChip(t("开始实录", "Live Record"), COLOR_START, COLOR_BTN_PRIMARY_BG) {
+                    onLivePrimaryAction()
+                }.apply {
                     visibility = if (lsposedConnected) View.VISIBLE else View.GONE
                 }
-            val liveBtn =
-                makeChip(t("开始实录", "Start Live Record"), COLOR_START, COLOR_BTN_PRIMARY_BG) {
-                    onLivePrimaryAction()
-                }
             livePrimaryBtn = liveBtn
-            bRow.addView(liveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            bRow.addView(liveBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             rowBMode = bRow
+
+            // Row 2b: Crosshair overlay controls (can be overlaid on both Pin Mode & LSPosed Live Recording)
+            val crosshairRow =
+                LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(2), 0, dp(4))
+                    visibility = View.GONE
+                }
+            crosshairRow.addView(
+                makeChip(t("模拟点击(音量+)", "Sim Tap(Vol+)"), Color.rgb(0, 57, 33), COLOR_START) {
+                    triggerCrosshairSimulatedClick()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.55f).apply {
+                    marginEnd = dp(4)
+                },
+            )
+            crosshairRow.addView(
+                makeChip(t("返回", "Back"), COLOR_END, Color.argb(54, 166, 204, 223)) {
+                    triggerRecordedBack()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.78f).apply {
+                    marginEnd = dp(4)
+                },
+            )
+            crosshairRow.addView(
+                makeChip(t("撤销", "Undo"), COLOR_MUTED, COLOR_BTN_BG) {
+                    undoLastMarker()
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.72f).apply {
+                    marginEnd = dp(4)
+                },
+            )
+            crosshairRow.addView(
+                makeChip(t("关十字", "Hide Aim"), COLOR_TEXT_PICK, COLOR_BTN_BG) {
+                    exitCrosshairMode(confirmed = true)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f),
+            )
+            rowCrosshairMode = crosshairRow
 
             // Footer: Cancel / Save
             val footer =
@@ -464,6 +590,7 @@ object AutomationRecorderOverlay {
             container.addView(header)
             container.addView(aRow)
             container.addView(bRow)
+            container.addView(crosshairRow)
             container.addView(footer)
 
             val barWidth = (screenW - dp(32)).coerceIn(dp(260), dp(360))
@@ -565,38 +692,84 @@ object AutomationRecorderOverlay {
         private fun refreshBarUi() {
             val dotBg = statusDot?.background as? GradientDrawable
             val inLive = liveMode != "idle"
+            val inCrosshair = crosshairController?.isActive == true
             collapseBtn?.text = if (collapsed) t("展开", "Show") else t("收起", "Hide")
-            rowAMode?.visibility = if (collapsed || inLive) View.GONE else View.VISIBLE
-            rowBMode?.visibility = if (!collapsed && lsposedConnected) View.VISIBLE else View.GONE
+            rowAMode?.visibility = if (collapsed || inLive || inCrosshair) View.GONE else View.VISIBLE
+            rowBMode?.visibility = if (collapsed || (!lsposedConnected && inCrosshair)) View.GONE else View.VISIBLE
+            rowCrosshairMode?.visibility = if (!collapsed && inCrosshair) View.VISIBLE else View.GONE
+            crosshairEntryBtn?.visibility = if (!inCrosshair) View.VISIBLE else View.GONE
+            livePrimaryBtn?.visibility = if (lsposedConnected) View.VISIBLE else View.GONE
+            (crosshairEntryBtn?.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val wantMargin = if (lsposedConnected && !inCrosshair) dp(6) else 0
+                if (lp.marginEnd != wantMargin) {
+                    lp.marginEnd = wantMargin
+                    crosshairEntryBtn?.layoutParams = lp
+                }
+            }
             rowFooter?.visibility = if (collapsed) View.GONE else View.VISIBLE
             pickTextBtn?.text = if (pickReticleView != null) t("取消取字", "Cancel") else t("+取字", "+Text")
 
-            when (liveMode) {
-                "recording" -> {
+            when {
+                liveMode == "recording" -> {
                     dotBg?.setColor(COLOR_ERROR)
                     livePrimaryBtn?.text = t("暂停实录", "Pause Record")
-                    updateStatus(t("实录中 · $liveSteps 步（可拖动此栏）", "Recording · $liveSteps steps (drag bar)"))
+                    val aimHint =
+                        if (inCrosshair) {
+                            val ctrl = crosshairController
+                            val cx = ctrl?.aimX?.toInt() ?: (screenW / 2)
+                            val cy = ctrl?.aimY?.toInt() ?: (screenH / 2)
+                            t(" · 十字($cx,$cy)", " · Aim($cx,$cy)")
+                        } else {
+                            ""
+                        }
+                    updateStatus(t("实录中 · $liveSteps 步$aimHint", "Recording · $liveSteps$aimHint"))
                 }
 
-                "recording_paused" -> {
+                liveMode == "recording_paused" -> {
                     dotBg?.setColor(COLOR_TEXT_PICK)
                     livePrimaryBtn?.text = t("继续实录", "Resume Record")
                     updateStatus(t("已暂停 · $liveSteps 步", "Paused · $liveSteps steps"))
                 }
 
-                "starting_record" -> {
+                liveMode == "starting_record" -> {
                     dotBg?.setColor(COLOR_TEXT_PICK)
                     livePrimaryBtn?.text = t("准备中…", "Starting…")
                     updateStatus(t("正在等待目标应用就绪…", "Waiting for target app…"))
                 }
 
+                inCrosshair -> {
+                    dotBg?.setColor(Color.WHITE)
+                    val ctrl = crosshairController
+                    val cx = ctrl?.aimX?.toInt() ?: (screenW / 2)
+                    val cy = ctrl?.aimY?.toInt() ?: (screenH / 2)
+                    val lockSuffix =
+                        if (crosshairLockedLabel.isNotBlank()) {
+                            t(" · 锁「${crosshairLockedLabel.take(6)}」", " · [${crosshairLockedLabel.take(6)}]")
+                        } else {
+                            ""
+                        }
+                    val countPart =
+                        if (markers.isEmpty()) {
+                            t("十字叠加 ($cx,$cy)", "Crosshair ($cx,$cy)")
+                        } else {
+                            t("十字 · 已录 ${markers.size} 步 ($cx,$cy)", "Crosshair · ${markers.size} steps ($cx,$cy)")
+                        }
+                    updateStatus(countPart + lockSuffix)
+                }
+
                 else -> {
                     dotBg?.setColor(COLOR_START)
+                    crosshairEntryBtn?.text =
+                        if (lsposedConnected) {
+                            t("开十字", "Crosshair")
+                        } else {
+                            t("十字叠加 · 瞄准模拟点击", "Crosshair Aim & Tap")
+                        }
                     livePrimaryBtn?.text =
                         if (markers.isEmpty()) {
-                            t("开始实录（LSPosed）", "Start Live Record (LSPosed)")
+                            t("开始实录", "Live Record")
                         } else {
-                            t("清空标点并实录", "Clear Pins & Live Record")
+                            t("清空并实录", "Clear & Live")
                         }
                     val baseCount = task.steps.size
                     val msg =
@@ -643,7 +816,7 @@ object AutomationRecorderOverlay {
             val marker = RecordedMarker.TapMarker(id = id, x = x, y = y)
             markers.add(marker)
 
-            val view =
+            val (view, params) =
                 createAnchorView(
                     label = id.toString(),
                     color = COLOR_START,
@@ -658,7 +831,7 @@ object AutomationRecorderOverlay {
                         HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
                     },
                 )
-            markerHandles[id] = MarkerHandles(listOf(view))
+            markerHandles[id] = MarkerHandles(listOf(view to params))
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             canvasView?.postInvalidateOnAnimation()
             refreshBarUi()
@@ -675,7 +848,7 @@ object AutomationRecorderOverlay {
             val marker = RecordedMarker.SwipeMarker(id = id, startX = sx, startY = sy, endX = ex, endY = ey)
             markers.add(marker)
 
-            val startView =
+            val startHandle =
                 createAnchorView(
                     label = t("${id}起", "${id}S"),
                     color = COLOR_START,
@@ -690,7 +863,7 @@ object AutomationRecorderOverlay {
                         HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
                     },
                 )
-            val endView =
+            val endHandle =
                 createAnchorView(
                     label = t("${id}终", "${id}E"),
                     color = COLOR_END,
@@ -706,7 +879,7 @@ object AutomationRecorderOverlay {
                         HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
                     },
                 )
-            markerHandles[id] = MarkerHandles(listOf(startView, endView))
+            markerHandles[id] = MarkerHandles(listOf(startHandle, endHandle))
             animateSwipeArrow(id)
             HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
             refreshBarUi()
@@ -903,7 +1076,7 @@ object AutomationRecorderOverlay {
             val last = markers.removeLastOrNull() ?: return
             arrowAnimators.remove(last.id)?.cancel()
             arrowProgress.remove(last.id)
-            markerHandles.remove(last.id)?.views?.forEach { view ->
+            markerHandles.remove(last.id)?.views?.forEach { (view, _) ->
                 OverlayMotion.animateOverlayDismiss(view, confirmed = false) {
                     runCatching { wm?.removeView(view) }
                 }
@@ -911,6 +1084,153 @@ object AutomationRecorderOverlay {
             canvasView?.postInvalidateOnAnimation()
             HapticEngine.perform(service, HapticEngine.HapticCue.CANCEL)
             refreshBarUi()
+        }
+
+        private fun enterCrosshairMode() {
+            if (closing) return
+            val windowManager = wm ?: return
+            if (crosshairController?.isActive == true) return
+            removePickReticle(confirmed = false)
+            crosshairLockedLabel = ""
+            val controller =
+                CrosshairAimController(
+                    service = service,
+                    wm = windowManager,
+                    workerHandler = ipcHandler,
+                    screenW = screenW,
+                    screenH = screenH,
+                    onCoordinateChanged = { _, _, locked ->
+                        crosshairLockedLabel = locked?.label.orEmpty()
+                        if (!closing && crosshairController?.isActive == true) {
+                            refreshBarUi()
+                        }
+                    },
+                )
+            crosshairController = controller
+            controller.show()
+            if (controller.isActive) {
+                isCrosshairActive = true
+                HapticEngine.perform(service, HapticEngine.HapticCue.GESTURE_START)
+            } else {
+                crosshairController = null
+                isCrosshairActive = false
+            }
+            refreshBarUi()
+        }
+
+        private fun triggerRecordedBack() {
+            if (closing) return
+            HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+            if (liveMode == "recording") {
+                ipcHandler.post { runCatching { AutomationBridge.command(service, "record_back") } }
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                return
+            }
+            if (liveMode != "idle") return
+            val id = nextMarkerId++
+            markers.add(RecordedMarker.GlobalActionMarker(id = id, action = "back"))
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            refreshBarUi()
+            if (crosshairController?.isActive == true) {
+                mainHandler.postDelayed({
+                    if (!closing && crosshairController?.isActive == true) {
+                        crosshairController?.refreshTargetLock()
+                    }
+                }, CROSSHAIR_POST_TAP_LOCK_REFRESH_MS)
+            }
+        }
+
+        private fun exitCrosshairMode(
+            confirmed: Boolean,
+            immediate: Boolean = false,
+        ) {
+            crosshairTapGeneration++
+            crosshairTapInFlight = false
+            setOverlayWindowsPassThrough(false)
+            val controller = crosshairController
+            crosshairController = null
+            isCrosshairActive = false
+            volumeUpConsumed = false
+            crosshairLockedLabel = ""
+            controller?.dismiss(confirmed = confirmed, immediate = immediate)
+            if (!closing) {
+                HapticEngine.perform(service, HapticEngine.HapticCue.THRESHOLD_TICK)
+                refreshBarUi()
+            }
+        }
+
+        fun triggerCrosshairSimulatedClick() {
+            if (closing || (liveMode != "idle" && liveMode != "recording") || crosshairTapInFlight) return
+            val controller = crosshairController ?: return
+            if (!controller.isActive) return
+
+            val tapX = controller.aimX
+            val tapY = controller.aimY
+            val recordedStepNumber =
+                if (liveMode == "recording") {
+                    liveSteps + 1
+                } else {
+                    val id = nextMarkerId++
+                    markers.add(RecordedMarker.TapMarker(id = id, x = tapX, y = tapY))
+                    markers.size
+                }
+
+            crosshairTapInFlight = true
+            val tapGen = ++crosshairTapGeneration
+            controller.triggerClickPulse(tapX, tapY, stepNumber = recordedStepNumber)
+            HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+            refreshBarUi()
+
+            // Make crosshair handle & overlay windows temporarily pass-through so the simulated tap hits the app.
+            controller.setHandlePassThrough(true)
+            setOverlayWindowsPassThrough(true)
+            mainHandler.postDelayed({
+                if (closing || tapGen != crosshairTapGeneration) {
+                    setOverlayWindowsPassThrough(false)
+                    crosshairController?.setHandlePassThrough(false)
+                    crosshairTapInFlight = false
+                    return@postDelayed
+                }
+                AccessibilityActionDispatcher.tap(service, tapX, tapY, durationMs = 55L) {
+                    mainHandler.postDelayed({
+                        setOverlayWindowsPassThrough(false)
+                        crosshairController?.setHandlePassThrough(false)
+                        if (tapGen == crosshairTapGeneration) {
+                            crosshairTapInFlight = false
+                            if (!closing && crosshairController?.isActive == true) {
+                                mainHandler.postDelayed({
+                                    if (!closing && tapGen == crosshairTapGeneration) {
+                                        crosshairController?.refreshTargetLock()
+                                    }
+                                }, CROSSHAIR_POST_TAP_LOCK_REFRESH_MS)
+                            }
+                        }
+                    }, CROSSHAIR_TAP_RESTORE_DELAY_MS)
+                }
+            }, CROSSHAIR_TAP_PASS_THROUGH_DELAY_MS)
+        }
+
+        private fun setOverlayWindowsPassThrough(passThrough: Boolean) {
+            fun applyPassThrough(
+                view: View?,
+                params: WindowManager.LayoutParams?,
+            ) {
+                if (view == null || params == null || !view.isAttachedToWindow) return
+                val nextFlags =
+                    if (passThrough) {
+                        params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    } else {
+                        params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    }
+                if (params.flags != nextFlags) {
+                    params.flags = nextFlags
+                    runCatching { wm?.updateViewLayout(view, params) }
+                }
+            }
+            applyPassThrough(barView, barParams)
+            markerHandles.values.forEach { handles ->
+                handles.views.forEach { (view, params) -> applyPassThrough(view, params) }
+            }
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -921,7 +1241,7 @@ object AutomationRecorderOverlay {
             initialY: Float,
             onMoved: (Float, Float) -> Unit,
             onDropped: (Float, Float) -> Unit,
-        ): View {
+        ): Pair<View, WindowManager.LayoutParams> {
             val sizePx = dp(HANDLE_SIZE_DP.toInt())
             val view =
                 TextView(service).apply {
@@ -992,7 +1312,7 @@ object AutomationRecorderOverlay {
             }.onFailure {
                 DebugLog.info("marker anchor add failed: ${it.message}")
             }
-            return view
+            return view to params
         }
 
         private fun onLivePrimaryAction() {
@@ -1134,9 +1454,10 @@ object AutomationRecorderOverlay {
             mainHandler.removeCallbacks(pollRunnable)
             arrowAnimators.values.forEach { it.cancel() }
             arrowAnimators.clear()
+            exitCrosshairMode(confirmed = confirmed, immediate = false)
             removePickReticle(confirmed = confirmed)
 
-            markerHandles.values.flatMap { it.views }.forEach { view ->
+            markerHandles.values.flatMap { it.views }.forEach { (view, _) ->
                 dismissOrRemoveView(view, confirmed = confirmed)
             }
             markerHandles.clear()
@@ -1187,6 +1508,7 @@ object AutomationRecorderOverlay {
             mainHandler.removeCallbacks(pollRunnable)
             arrowAnimators.values.forEach { it.cancel() }
             arrowAnimators.clear()
+            exitCrosshairMode(confirmed = false, immediate = true)
             pickReticleView?.let {
                 it.animate().cancel()
                 runCatching { wm?.removeView(it) }
@@ -1213,7 +1535,7 @@ object AutomationRecorderOverlay {
             arrowAnimators.values.forEach { it.cancel() }
             arrowAnimators.clear()
             arrowProgress.clear()
-            markerHandles.values.flatMap { it.views }.forEach { view ->
+            markerHandles.values.flatMap { it.views }.forEach { (view, _) ->
                 view.animate().cancel()
                 runCatching { wm?.removeView(view) }
             }
@@ -1322,7 +1644,9 @@ object AutomationRecorderOverlay {
                         canvas.drawCircle(marker.x, marker.y, 28f * density, ringPaint)
                     }
 
-                    is RecordedMarker.TapMarker -> Unit
+                    is RecordedMarker.TapMarker,
+                    is RecordedMarker.GlobalActionMarker,
+                    -> Unit
                 }
             }
 

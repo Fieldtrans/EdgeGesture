@@ -16,12 +16,26 @@ object AccessibilityNodeFinder {
         val centerY: Float,
     )
 
+    data class TargetNodeBox(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+        val label: String = "",
+    ) {
+        val width: Int get() = (right - left).coerceAtLeast(0)
+        val height: Int get() = (bottom - top).coerceAtLeast(0)
+        val centerX: Float get() = (left + right) / 2f
+        val centerY: Float get() = (top + bottom) / 2f
+    }
+
     internal data class CandidateBox(
         val text: String,
         val left: Int,
         val top: Int,
         val right: Int,
         val bottom: Int,
+        val interactive: Boolean = false,
     )
 
     internal fun pickBestNodeAtPoint(
@@ -47,6 +61,129 @@ object AccessibilityNodeFinder {
                 centerX = (it.left + it.right) / 2f,
                 centerY = (it.top + it.bottom) / 2f,
             )
+        }
+    }
+
+    internal fun pickBestInteractiveTargetAtPoint(
+        candidates: List<CandidateBox>,
+        x: Float,
+        y: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        minSizePx: Int = 12,
+    ): TargetNodeBox? {
+        if (screenWidth <= 0 || screenHeight <= 0) return null
+        val screenArea = screenWidth.toLong() * screenHeight.toLong()
+        val maxArea = (screenArea * 0.62).toLong().coerceAtLeast(1L)
+        var bestInteractive: CandidateBox? = null
+        var bestInteractiveArea = Long.MAX_VALUE
+        var bestFallback: CandidateBox? = null
+        var bestFallbackArea = Long.MAX_VALUE
+
+        for (box in candidates) {
+            val w = box.right - box.left
+            val h = box.bottom - box.top
+            if (w < minSizePx || h < minSizePx) continue
+            if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue
+            val area = w.toLong() * h.toLong()
+            if (area > maxArea) continue
+            if (w >= (screenWidth * 0.94f).toInt() && h >= (screenHeight * 0.78f).toInt()) continue
+            if (box.interactive) {
+                if (area < bestInteractiveArea) {
+                    bestInteractiveArea = area
+                    bestInteractive = box
+                }
+            } else if (box.text.isNotBlank()) {
+                if (area < bestFallbackArea) {
+                    bestFallbackArea = area
+                    bestFallback = box
+                }
+            }
+        }
+
+        val chosen = bestInteractive ?: bestFallback ?: return null
+        return TargetNodeBox(
+            left = chosen.left.coerceIn(0, screenWidth),
+            top = chosen.top.coerceIn(0, screenHeight),
+            right = chosen.right.coerceIn(0, screenWidth),
+            bottom = chosen.bottom.coerceIn(0, screenHeight),
+            label = chosen.text.trim().take(24),
+        )
+    }
+
+    /**
+     * Finds the smallest visible interactive or labeled UI target containing ([x], [y])
+     * for crosshair target-lock brackets. Caller owns and must recycle [root].
+     */
+    fun findInteractiveTargetAtPoint(
+        root: AccessibilityNodeInfo?,
+        x: Float,
+        y: Float,
+        screenWidth: Int,
+        screenHeight: Int,
+        minSizePx: Int = 12,
+    ): TargetNodeBox? {
+        if (root == null || screenWidth <= 0 || screenHeight <= 0) return null
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        var visited = 0
+        val bounds = Rect()
+        val toRecycle = mutableListOf<AccessibilityNodeInfo>()
+        val candidates = mutableListOf<CandidateBox>()
+
+        try {
+            while (queue.isNotEmpty() && visited < MAX_NODES) {
+                val (node, depth) = queue.removeFirst()
+                visited++
+
+                val visible = runCatching { node.isVisibleToUser }.getOrDefault(false)
+                if (visible) {
+                    val hasBounds = runCatching { node.getBoundsInScreen(bounds) }.isSuccess
+                    val contains =
+                        hasBounds &&
+                            !bounds.isEmpty &&
+                            x >= bounds.left && x <= bounds.right &&
+                            y >= bounds.top && y <= bounds.bottom
+                    if (contains) {
+                        val interactive =
+                            runCatching {
+                                node.isClickable || node.isCheckable || node.isLongClickable
+                            }.getOrDefault(false)
+                        val label =
+                            runCatching { node.text?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
+                                ?: runCatching { node.contentDescription?.toString()?.takeIf { it.isNotBlank() } }.getOrNull()
+                                ?: ""
+                        if (interactive || label.isNotBlank()) {
+                            candidates.add(
+                                CandidateBox(
+                                    text = label,
+                                    left = bounds.left,
+                                    top = bounds.top,
+                                    right = bounds.right,
+                                    bottom = bounds.bottom,
+                                    interactive = interactive,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                if (depth < MAX_DEPTH) {
+                    val childCount = runCatching { node.childCount }.getOrDefault(0).coerceAtLeast(0)
+                    for (i in 0 until childCount) {
+                        if (visited + queue.size >= MAX_NODES) break
+                        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                        toRecycle.add(child)
+                        queue.add(child to (depth + 1))
+                    }
+                }
+            }
+            return pickBestInteractiveTargetAtPoint(candidates, x, y, screenWidth, screenHeight, minSizePx)
+        } finally {
+            @Suppress("DEPRECATION")
+            for (n in toRecycle) {
+                runCatching { n.recycle() }
+            }
         }
     }
 

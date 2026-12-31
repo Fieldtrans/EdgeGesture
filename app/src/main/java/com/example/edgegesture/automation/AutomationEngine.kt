@@ -15,11 +15,13 @@ import android.os.Parcel
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.InputEvent
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import com.example.edgegesture.DebugLog
 import com.example.edgegesture.DeviceState
+import com.example.edgegesture.HapticEngine
 import com.example.edgegesture.InputInjectionGuard
 import com.example.edgegesture.compat.VersionCompat
 import com.example.edgegesture.ui.utils.t
@@ -28,6 +30,7 @@ import java.lang.reflect.Method
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /** System-side input endpoint. Slow operations run on a dedicated thread, never the input/main thread. */
 class AutomationEngine(
@@ -81,6 +84,18 @@ class AutomationEngine(
 
     @Volatile private var appUid = -1
     private var volumeRelease = false
+    private var volumeUpRelease = false
+    private var crosshairTouchTarget = SystemCrosshairOverlay.HitTarget.NONE
+    private var crosshairDragLastX = 0f
+    private var crosshairDragLastY = 0f
+
+    @Volatile private var useSystemCrosshairHud = false
+
+    @Volatile private var initialShowCrosshair = true
+
+    @Volatile private var lastInjectedBackMs = 0L
+
+    private var lastRecordedBackMs = 0L
     private val touchGate = AutomationTouchGate()
 
     @Volatile private var generation = 0
@@ -120,6 +135,18 @@ class AutomationEngine(
                 }
             }
         }
+    private val systemCrosshair =
+        SystemCrosshairOverlay(context) { token ->
+            handler.post {
+                if (token == generation) {
+                    safely {
+                        if (mode == "recording" || mode == "starting_record") {
+                            finish(t("无法显示录制十字浮层，已停止", "Unable to show recorder crosshair overlay; stopped"))
+                        }
+                    }
+                }
+            }
+        }
 
     fun needsInputFilter(): Boolean = mode != "idle" || plans.any { it.enabled && it.steps.isNotEmpty() && !it.requiresAccessibility }
 
@@ -148,6 +175,8 @@ class AutomationEngine(
                                 listOf(
                                     "sync",
                                     "record",
+                                    "record_crosshair",
+                                    "record_back",
                                     "record_start_manual",
                                     "record_pause",
                                     "record_resume",
@@ -164,13 +193,23 @@ class AutomationEngine(
                                         refresh()
                                         scheduleNext()
                                     }
-                                    "record", "run" -> {
+                                    "record", "record_crosshair", "run" -> {
                                         if (mode != "idle") return@safely
                                         refresh()
                                         val task =
                                             plans.firstOrNull { it.id == id }
                                                 ?: error(t("任务已删除", "Task deleted"))
-                                        start(task, command == "record", false)
+                                        start(
+                                            task = task,
+                                            recording = command != "run",
+                                            isScheduled = false,
+                                            showCrosshair = command == "record_crosshair",
+                                        )
+                                    }
+                                    "record_back" -> {
+                                        if (mode == "recording") {
+                                            recordGlobalActionStep("back", SystemClock.uptimeMillis())
+                                        }
                                     }
                                     "record_start_manual" -> {
                                         if (mode != "idle") return@safely
@@ -272,6 +311,22 @@ class AutomationEngine(
     /** null: edge engine; false: pass through; true: consume. No Binder/disk work here. */
     fun filter(event: InputEvent): Boolean? {
         val currentMode = mode
+        if (event is KeyEvent && event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            if (event.action == KeyEvent.ACTION_UP && volumeUpRelease) {
+                volumeUpRelease = false
+                return true
+            }
+            if (currentMode == "recording" && useSystemCrosshairHud && systemCrosshair.isShowing && systemCrosshair.crosshairVisible) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    volumeUpRelease = true
+                    if (event.repeatCount == 0) {
+                        val token = generation
+                        handler.post { if (token == generation) safely { triggerCrosshairSimulatedTap(token) } }
+                    }
+                }
+                return true
+            }
+        }
         if (event is KeyEvent && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (event.action == KeyEvent.ACTION_UP && volumeRelease) {
                 volumeRelease = false
@@ -298,6 +353,17 @@ class AutomationEngine(
                 return true
             }
         }
+        if (event is KeyEvent && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (currentMode == "recording" && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastInjectedBackMs > 350L) {
+                    val token = generation
+                    val eventTime = event.eventTime
+                    handler.post { if (token == generation) safely { recordGlobalActionStep("back", eventTime) } }
+                }
+            }
+            return if (currentMode != "idle") false else null
+        }
         if (event !is MotionEvent || !event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return null
         if (InputInjectionGuard.isInjected(event)) return false
         lastPhysicalTouch = SystemClock.uptimeMillis()
@@ -310,6 +376,11 @@ class AutomationEngine(
             }
         }
         if (currentMode == "recording") {
+            if (useSystemCrosshairHud && systemCrosshair.isShowing) {
+                if (handleCrosshairOverlayMotion(event)) {
+                    return true
+                }
+            }
             val action = event.actionMasked
             if (action == MotionEvent.ACTION_DOWN) {
                 if (isPointInsideRect(excludedRect, event.rawX, event.rawY)) {
@@ -323,6 +394,10 @@ class AutomationEngine(
                     ignoreCurrentStroke = false
                 }
                 return false
+            }
+            if (useSystemCrosshairHud && systemCrosshair.isShowing && systemCrosshair.crosshairVisible) {
+                val touching = action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
+                systemCrosshair.followLiveTouch(event.rawX, event.rawY, touching)
             }
             if (action == MotionEvent.ACTION_DOWN ||
                 action == MotionEvent.ACTION_MOVE ||
@@ -479,6 +554,7 @@ class AutomationEngine(
         task: AutomationTask,
         recording: Boolean,
         isScheduled: Boolean,
+        showCrosshair: Boolean = true,
     ) {
         active = task
         taskName = task.name
@@ -490,7 +566,9 @@ class AutomationEngine(
                 t("检测到手动操作，已取消本次计划", "Manual touch detected; schedule cancelled")
             }
         }
-        check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        if (task.hasTargetApp) {
+            check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        }
         check(ensureInput()) {
             t("输入通道不可用，请检查其他无障碍服务后重试", "Input filter unavailable; check other services")
         }
@@ -503,9 +581,15 @@ class AutomationEngine(
                 )
             }
         }
-        val component = ComponentName(task.packageName, task.activityName)
-        val info = context.packageManager.getActivityInfo(component, 0)
-        check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
+        val component =
+            if (task.hasTargetApp) {
+                ComponentName(task.packageName, task.activityName).also {
+                    val info = context.packageManager.getActivityInfo(it, 0)
+                    check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
+                }
+            } else {
+                null
+            }
         val (w, h, r) = dimensions()
         if (!recording && task.hasRecordedTouches) {
             check(w == task.width && h == task.height && r == task.rotation) {
@@ -515,7 +599,11 @@ class AutomationEngine(
         generation++
         interrupted.set(false)
         managedByOverlay = false
+        useSystemCrosshairHud = recording
+        initialShowCrosshair = showCrosshair
         ignoreCurrentStroke = false
+        crosshairTouchTarget = SystemCrosshairOverlay.HitTarget.NONE
+        lastRecordedBackMs = 0L
         active = if (recording || !task.hasRecordedTouches) task.copy(width = w, height = h, rotation = r) else task
         currentLoop = 1
         feedSwipeIndex = 0
@@ -523,24 +611,280 @@ class AutomationEngine(
         scheduled = isScheduled
         mode = if (recording) "starting_record" else "starting_run"
         message =
-            t(
-                "准备打开 ${task.name}，音量下键停止",
-                "Launching ${task.name}, Vol- to stop",
-            )
+            if (component != null) {
+                t("准备打开 ${task.name}，音量下键停止", "Launching ${task.name}, Vol- to stop")
+            } else {
+                t("准备在当前界面执行，音量下键停止", "Preparing on current screen, Vol- to stop")
+            }
         val token = generation
-        indicator.show(token) { message }
+        if (!recording || component != null) {
+            indicator.show(token) { message }
+        }
         stepNumber = 0
         recorded.clear()
         points.clear()
         cancelAlarms()
-        later(token, 1_200) {
-            context.startActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
-            )
-            waitForApp(token, recording, SystemClock.uptimeMillis() + 15_000)
+        if (component != null) {
+            later(token, if (recording) 450L else 1_200L) {
+                context.startActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setComponent(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                )
+                waitForApp(token, recording, SystemClock.uptimeMillis() + 15_000)
+            }
+        } else {
+            leaveSelfIfForeground()
+            later(token, if (recording) 350L else 700L) {
+                if (recording) {
+                    enterUnifiedRecordingMode(token)
+                } else {
+                    mode = "playing"
+                    message = t("正在回放 · 触摸屏幕或音量下键停止", "Playing · Touch or Vol- to stop")
+                    lastPageCheck = 0
+                    playStep(token, 0)
+                }
+            }
         }
         later(token, 600_000) { finish(t("达到 10 分钟时限，任务停止", "Reached 10-minute limit; stopped")) }
+    }
+
+    private fun enterUnifiedRecordingMode(token: Int) {
+        if (token != generation) return
+        val task = active ?: return
+        indicator.hide()
+        mode = "recording"
+        recordStart = SystemClock.uptimeMillis()
+        lastUp = recordStart
+        message =
+            if (useSystemCrosshairHud) {
+                t("手势实录中（已叠加十字）· 音量+点击 · 音量-保存", "Live Recording + Crosshair · Vol+ tap · Vol- save")
+            } else {
+                t("正在录制 · 音量下键保存", "Recording · Vol- to save")
+            }
+        if (useSystemCrosshairHud) {
+            systemCrosshair.show(token, task.width, task.height, showCrosshair = initialShowCrosshair)
+            HapticEngine.perform(context, HapticEngine.HapticCue.GESTURE_START)
+        }
+    }
+
+    private fun leaveSelfIfForeground() {
+        if (foreground() == AutomationBridge.APP) {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
+
+    private fun handleCrosshairOverlayMotion(event: MotionEvent): Boolean {
+        val x = event.rawX
+        val y = event.rawY
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val hit = systemCrosshair.hitTest(x, y)
+                crosshairTouchTarget = hit
+                crosshairDragLastX = x
+                crosshairDragLastY = y
+                when (hit) {
+                    SystemCrosshairOverlay.HitTarget.NONE -> false
+                    SystemCrosshairOverlay.HitTarget.RETICLE -> {
+                        systemCrosshair.setDraggingReticle(true)
+                        systemCrosshair.updateAimPoint(x, y)
+                        true
+                    }
+                    SystemCrosshairOverlay.HitTarget.BAR_HEADER -> true
+                    else -> {
+                        systemCrosshair.setPressedTarget(hit)
+                        true
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                when (crosshairTouchTarget) {
+                    SystemCrosshairOverlay.HitTarget.NONE -> false
+                    SystemCrosshairOverlay.HitTarget.RETICLE -> {
+                        systemCrosshair.updateAimPoint(x, y)
+                        true
+                    }
+                    SystemCrosshairOverlay.HitTarget.BAR_HEADER -> {
+                        val dx = x - crosshairDragLastX
+                        val dy = y - crosshairDragLastY
+                        crosshairDragLastX = x
+                        crosshairDragLastY = y
+                        systemCrosshair.moveBarBy(dx, dy)
+                        true
+                    }
+                    else -> {
+                        val stillInside = systemCrosshair.hitTest(x, y) == crosshairTouchTarget
+                        systemCrosshair.setPressedTarget(if (stillInside) crosshairTouchTarget else SystemCrosshairOverlay.HitTarget.NONE)
+                        true
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val activeTarget = crosshairTouchTarget
+                crosshairTouchTarget = SystemCrosshairOverlay.HitTarget.NONE
+                if (activeTarget == SystemCrosshairOverlay.HitTarget.NONE) return false
+                systemCrosshair.setPressedTarget(SystemCrosshairOverlay.HitTarget.NONE)
+                if (activeTarget == SystemCrosshairOverlay.HitTarget.RETICLE) {
+                    systemCrosshair.setDraggingReticle(false)
+                    return true
+                }
+                if (event.actionMasked == MotionEvent.ACTION_UP && systemCrosshair.hitTest(x, y) == activeTarget) {
+                    val token = generation
+                    when (activeTarget) {
+                        SystemCrosshairOverlay.HitTarget.BTN_SIM_TAP ->
+                            handler.post { if (token == generation) safely { triggerCrosshairSimulatedTap(token) } }
+                        SystemCrosshairOverlay.HitTarget.BTN_BACK ->
+                            handler.post { if (token == generation) safely { triggerRecordedGlobalAction(token, "back") } }
+                        SystemCrosshairOverlay.HitTarget.BTN_TOGGLE_CROSSHAIR -> {
+                            val nextVisible = !systemCrosshair.crosshairVisible
+                            systemCrosshair.setCrosshairVisible(nextVisible)
+                            HapticEngine.perform(context, HapticEngine.HapticCue.THRESHOLD_TICK)
+                        }
+                        SystemCrosshairOverlay.HitTarget.BTN_UNDO ->
+                            handler.post { if (token == generation) safely { undoLastRecordedStep() } }
+                        SystemCrosshairOverlay.HitTarget.BTN_SAVE ->
+                            handler.post { if (token == generation) safely { finish(t("录制已保存", "Recording saved")) } }
+                        SystemCrosshairOverlay.HitTarget.BTN_CANCEL -> {
+                            interrupted.set(true)
+                            handler.post {
+                                safely {
+                                    recorded.clear()
+                                    finish(t("已取消录制", "Recording cancelled"))
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                true
+            }
+
+            else -> crosshairTouchTarget != SystemCrosshairOverlay.HitTarget.NONE
+        }
+    }
+
+    private fun undoLastRecordedStep() {
+        if (mode != "recording") return
+        if (recorded.isNotEmpty()) {
+            recorded.removeAt(recorded.lastIndex)
+            stepNumber = recorded.size
+            if (useSystemCrosshairHud && systemCrosshair.isShowing) {
+                systemCrosshair.updateRecordedCount(recorded.size, t("已撤销", "Undone"))
+            }
+            message = t("已录制 ${recorded.size} 步 · 音量下键保存", "Recorded ${recorded.size} steps · Vol- to save")
+            HapticEngine.perform(context, HapticEngine.HapticCue.CANCEL)
+        }
+    }
+
+    private fun recordGlobalActionStep(
+        action: String,
+        eventTimeMs: Long,
+    ): Boolean {
+        if (mode != "recording") return false
+        val task = active ?: return false
+        val now = SystemClock.uptimeMillis()
+        if (action == "back" && now - lastRecordedBackMs < BACK_DEDUP_WINDOW_MS) {
+            return false
+        }
+        val baseTime = if (eventTimeMs > 0L) eventTimeMs else now
+        val delayMs = (baseTime - lastUp).coerceIn(0L, 60_000L)
+        val step =
+            AutomationStep(
+                delayMs = delayMs,
+                kind = AutomationStep.KIND_GLOBAL_ACTION,
+                targetText = action,
+            )
+        val merged = task.steps + recorded + step
+        if (merged.size > 100 || task.copy(steps = merged).toJson().toString().length > 60_000) {
+            finish(t("步骤容量已满，已保存之前步骤", "Step capacity full; saved prior steps"))
+            return false
+        }
+        recorded.add(step)
+        stepNumber = recorded.size
+        lastUp = now
+        if (action == "back") lastRecordedBackMs = now
+        message = t("已录制 ${recorded.size} 步（${step.label}）· 音量下键保存", "Recorded ${recorded.size} (${step.label}) · Vol- to save")
+        if (useSystemCrosshairHud && systemCrosshair.isShowing) {
+            systemCrosshair.updateRecordedCount(recorded.size, step.label)
+        }
+        HapticEngine.perform(context, HapticEngine.HapticCue.THRESHOLD_TICK)
+        if (recorded.size >= 100) {
+            finish(t("已达到 100 步，录制已保存", "Reached 100 steps; recording saved"))
+        }
+        return true
+    }
+
+    private fun triggerRecordedGlobalAction(
+        token: Int,
+        action: String,
+    ) {
+        if (mode != "recording" || token != generation) return
+        val now = SystemClock.uptimeMillis()
+        if (!recordGlobalActionStep(action, now)) return
+        val keyCode =
+            when (action) {
+                "home" -> KeyEvent.KEYCODE_HOME
+                "recents" -> KeyEvent.KEYCODE_APP_SWITCH
+                else -> KeyEvent.KEYCODE_BACK
+            }
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            lastInjectedBackMs = now
+        }
+        HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+        injectKey(keyCode)
+    }
+
+    private fun triggerCrosshairSimulatedTap(token: Int) {
+        if (mode != "recording" || token != generation) return
+        if (useSystemCrosshairHud && !systemCrosshair.crosshairVisible) {
+            systemCrosshair.setCrosshairVisible(true)
+            return
+        }
+        val task = active ?: return
+        val (w, h, _) = dimensions()
+        val x = systemCrosshair.aimX.coerceIn(1f, (w - 1).coerceAtLeast(1).toFloat())
+        val y = systemCrosshair.aimY.coerceIn(1f, (h - 1).coerceAtLeast(1).toFloat())
+        val nx = (x / w.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val ny = (y / h.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val now = SystemClock.uptimeMillis()
+        val delayMs = if (recorded.isEmpty()) 800L else (now - lastUp).coerceIn(300L, 60_000L)
+        val step =
+            AutomationStep(
+                delayMs = delayMs,
+                points = listOf(TouchPoint(nx, ny, 0L), TouchPoint(nx, ny, 60L)),
+                kind = AutomationStep.KIND_TOUCH,
+            )
+        val merged = task.steps + recorded + step
+        if (merged.size > 100 || task.copy(steps = merged).toJson().toString().length > 60_000) {
+            finish(t("步骤容量已满，已保存之前步骤", "Step capacity full; saved prior steps"))
+            return
+        }
+        recorded.add(step)
+        stepNumber = recorded.size
+        lastUp = now
+        message = t("已录制 ${recorded.size} 步（模拟点击）· 音量下键保存", "Recorded ${recorded.size} (Sim Tap) · Vol- to save")
+        systemCrosshair.triggerClickPulse(x, y, recorded.size, t("模拟点击", "Sim Tap"))
+        HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+
+        // Dispatch a real simulated tap at the crosshair coordinate so the target app responds immediately.
+        val tapPoint = TouchPoint(nx, ny, 0L)
+        injectedDown = now
+        InputInjectionGuard.registerTap(injectedDown)
+        inject(task, tapPoint, MotionEvent.ACTION_DOWN, injectedDown)
+        injectedPoint = tapPoint
+        later(token, 52L) {
+            if (mode == "recording") {
+                inject(task, tapPoint, MotionEvent.ACTION_UP, SystemClock.uptimeMillis().coerceAtLeast(injectedDown))
+                injectedPoint = null
+            }
+        }
     }
 
     private fun startManualRecording(task: AutomationTask) {
@@ -549,18 +893,28 @@ class AutomationEngine(
         scheduled = false
         check(ownerActive()) { t("自动化仅支持机主用户", "Automation requires owner profile") }
         check(DeviceState.canRunGestures(context)) { t("请解锁并点亮屏幕后操作", "Unlock and wake the screen first") }
-        check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        if (task.hasTargetApp) {
+            check(task.packageName != AutomationBridge.APP) { t("请选择其他应用作为目标", "Choose a different target app") }
+        }
         check(ensureInput()) {
             t("输入通道不可用，请检查其他无障碍服务后重试", "Input filter unavailable; check other services")
         }
-        val component = ComponentName(task.packageName, task.activityName)
-        val info = context.packageManager.getActivityInfo(component, 0)
-        check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
+        val component =
+            if (task.hasTargetApp) {
+                ComponentName(task.packageName, task.activityName).also {
+                    val info = context.packageManager.getActivityInfo(it, 0)
+                    check(info.exported && info.enabled) { t("目标应用入口不可用", "Target app entry is unavailable") }
+                }
+            } else {
+                null
+            }
         val (w, h, r) = dimensions()
         generation++
         interrupted.set(false)
         managedByOverlay = true
+        useSystemCrosshairHud = false
         ignoreCurrentStroke = false
+        lastRecordedBackMs = 0L
         active = task.copy(width = w, height = h, rotation = r)
         currentLoop = 1
         feedSwipeIndex = 0
@@ -570,7 +924,8 @@ class AutomationEngine(
         points.clear()
         cancelAlarms()
         val token = generation
-        if (foreground() == task.packageName) {
+        if (component == null || foreground() == task.packageName) {
+            if (component == null) leaveSelfIfForeground()
             mode = "recording"
             recordStart = SystemClock.uptimeMillis()
             lastUp = recordStart
@@ -597,12 +952,16 @@ class AutomationEngine(
             later(token, 300) { waitForApp(token, recording, deadline) }
             return
         }
-        later(token, 1_000) {
+        later(token, if (recording && useSystemCrosshairHud) 450L else 1_000L) {
             if (recording) {
-                mode = "recording"
-                message = t("正在录制 · 音量下键保存", "Recording · Vol- to save")
-                recordStart = SystemClock.uptimeMillis()
-                lastUp = recordStart
+                if (useSystemCrosshairHud) {
+                    enterUnifiedRecordingMode(token)
+                } else {
+                    mode = "recording"
+                    message = t("正在录制 · 音量下键保存", "Recording · Vol- to save")
+                    recordStart = SystemClock.uptimeMillis()
+                    lastUp = recordStart
+                }
             } else {
                 mode = "playing"
                 message = t("正在回放 · 触摸屏幕或音量下键停止", "Playing · Touch or Vol- to stop")
@@ -630,7 +989,7 @@ class AutomationEngine(
             return
         }
         if (action == MotionEvent.ACTION_DOWN) {
-            if (foreground() != task.packageName) {
+            if (task.hasTargetApp && foreground() != task.packageName) {
                 finish(t("已离开目标应用，录制结束", "Left target app; recording stopped"))
                 return
             }
@@ -651,19 +1010,38 @@ class AutomationEngine(
         }
         if (action != MotionEvent.ACTION_MOVE || points.isEmpty() || point.timeMs - points.last().timeMs >= 24) points.add(point)
         if (action == MotionEvent.ACTION_UP) {
-            if (foreground() == task.packageName) {
-                val step = AutomationStep((touchDown - lastUp).coerceIn(0, 60_000), points.toList())
+            val capturedPoints = points.toList()
+            points.clear()
+            val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+            if (isEdgeBackSwipe(capturedPoints, task.width, task.height, density)) {
+                recordGlobalActionStep("back", touchDown)
+                lastUp = time
+                return
+            }
+            if (!task.hasTargetApp || foreground() == task.packageName) {
+                val step = AutomationStep((touchDown - lastUp).coerceIn(0, 60_000), capturedPoints)
+                val merged = task.steps + recorded + step
                 // Bound the recording before crossing Binder, and preserve all prior complete steps.
-                if (task.copy(steps = recorded + step).toJson().toString().length > 60_000) {
-                    points.clear()
+                if (merged.size > 100 || task.copy(steps = merged).toJson().toString().length > 60_000) {
                     finish(t("轨迹容量已满，已保存之前步骤", "Recording full; saved prior steps"))
                     return
                 }
                 recorded.add(step)
                 stepNumber = recorded.size
-                message = t("已录制 ${recorded.size} 步 · 音量下键保存", "Recorded ${recorded.size} steps · Vol- to save")
+                message = t("已录制 ${recorded.size} 步（${step.label}）· 音量下键保存", "Recorded ${recorded.size} (${step.label}) · Vol- to save")
+                if (useSystemCrosshairHud && systemCrosshair.isShowing) {
+                    val isSwipe =
+                        capturedPoints.any {
+                            abs(it.x - capturedPoints.first().x) > 0.015f ||
+                                abs(it.y - capturedPoints.first().y) > 0.015f
+                        }
+                    if (!isSwipe) {
+                        systemCrosshair.triggerClickPulse(x, y, recorded.size, step.label)
+                    } else {
+                        systemCrosshair.updateRecordedCount(recorded.size, step.label)
+                    }
+                }
             }
-            points.clear()
             lastUp = time
             if (recorded.size >= 100) finish(t("已达到 100 步，录制已保存", "Reached 100 steps; recording saved"))
         }
@@ -700,6 +1078,17 @@ class AutomationEngine(
         val step = task.steps[index]
         later(token, step.delayMs) {
             verifyPage(task)
+            if (step.kind == AutomationStep.KIND_GLOBAL_ACTION) {
+                val keyCode =
+                    when (step.targetText) {
+                        "home" -> KeyEvent.KEYCODE_HOME
+                        "recents" -> KeyEvent.KEYCODE_APP_SWITCH
+                        else -> KeyEvent.KEYCODE_BACK
+                    }
+                injectKey(keyCode)
+                later(token, 350L) { playStep(token, index + 1) }
+                return@later
+            }
             if (step.kind == AutomationStep.KIND_SWIPE_FEED) {
                 playFeedSwipe(token, index, step, 0)
                 return@later
@@ -800,7 +1189,9 @@ class AutomationEngine(
         check(dimensions() == Triple(task.width, task.height, task.rotation)) {
             t("屏幕方向或分辨率改变", "Orientation or resolution changed")
         }
-        check(foreground() == task.packageName) { t("已离开目标应用，回放停止", "Left target app; playback stopped") }
+        if (task.hasTargetApp) {
+            check(foreground() == task.packageName) { t("已离开目标应用，回放停止", "Left target app; playback stopped") }
+        }
     }
 
     private fun inject(
@@ -837,12 +1228,39 @@ class AutomationEngine(
         }
     }
 
+    private fun injectKey(keyCode: Int) {
+        val manager = context.getSystemService(Context.INPUT_SERVICE)
+        val method =
+            cachedInjectMethod ?: manager.javaClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+                .also { cachedInjectMethod = it }
+        val now = SystemClock.uptimeMillis()
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { action ->
+            val keyEvent =
+                KeyEvent(
+                    now,
+                    now,
+                    action,
+                    keyCode,
+                    0,
+                    0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    KeyEvent.FLAG_FROM_SYSTEM,
+                    InputDevice.SOURCE_KEYBOARD,
+                )
+            InputInjectionGuard.runIgnoring {
+                check(method.invoke(manager, keyEvent, 0) != false) { t("按键注入失败", "Key injection failed") }
+            }
+        }
+    }
+
     private fun finish(reason: String) {
         if (mode == "idle" && active == null) return
         val task = active
         val wasRecording = mode == "recording" || mode == "recording_paused"
         val wasScheduled = scheduled
         val wasOverlayManaged = managedByOverlay
+        val hadSystemCrosshair = useSystemCrosshairHud
         generation++
         mode = "idle"
         message = reason
@@ -852,7 +1270,12 @@ class AutomationEngine(
         scheduled = false
         excludedRect = null
         ignoreCurrentStroke = false
+        crosshairTouchTarget = SystemCrosshairOverlay.HitTarget.NONE
         managedByOverlay = false
+        useSystemCrosshairHud = false
+        if (systemCrosshair.isShowing) {
+            systemCrosshair.hide(confirmed = wasRecording && recorded.isNotEmpty())
+        }
         if (!wasOverlayManaged) {
             indicator.hide()
         }
@@ -863,8 +1286,14 @@ class AutomationEngine(
             injectedPoint = null
             pendingStep = null
             if (wasRecording && recorded.isNotEmpty()) {
+                val finalSteps =
+                    if (hadSystemCrosshair || wasOverlayManaged) {
+                        (task.steps + recorded).take(100)
+                    } else {
+                        recorded.toList()
+                    }
                 runCatching {
-                    AutomationBridge.provider(context, "auto_record", task.copy(steps = recorded.toList(), enabled = false).toJson())
+                    AutomationBridge.provider(context, "auto_record", task.copy(steps = finalSteps, enabled = false).toJson())
                 }.onFailure {
                     message = t("录制保存失败：${it.message}", "Failed to save recording: ${it.message}")
                     finishMessageOverride = message
@@ -918,6 +1347,31 @@ class AutomationEngine(
     }
 
     companion object {
+        private const val BACK_DEDUP_WINDOW_MS = 450L
+
+        internal fun isEdgeBackSwipe(
+            points: List<TouchPoint>,
+            screenW: Int,
+            screenH: Int,
+            density: Float,
+        ): Boolean {
+            if (points.size < 2 || screenW <= 0 || screenH <= 0) return false
+            val first = points.first()
+            val last = points.last()
+            val durationMs = last.timeMs - first.timeMs
+            if (durationMs !in 10L..850L) return false
+            val d = density.coerceAtLeast(1f)
+            val edgeInsetPx = 20f * d
+            val minHorizontalPx = 44f * d
+            val startX = first.x * screenW
+            val endX = last.x * screenW
+            val dx = endX - startX
+            val dy = (last.y - first.y) * screenH
+            val fromLeftEdge = startX <= edgeInsetPx && dx >= minHorizontalPx
+            val fromRightEdge = startX >= screenW - edgeInsetPx && dx <= -minHorizontalPx
+            return (fromLeftEdge || fromRightEdge) && abs(dx) >= abs(dy) * 1.5f
+        }
+
         internal fun parseExcludedRect(raw: String): IntArray? {
             if (raw.isBlank()) return null
             val parts = raw.split(',')

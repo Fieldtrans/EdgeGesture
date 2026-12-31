@@ -51,6 +51,7 @@ fun actionLabel(action: String): String {
         action == GestureConfig.ACTION_SCREENSHOT -> t("截屏", "Screenshot")
         action == GestureConfig.ACTION_LOCK_SCREEN -> t("锁屏", "Lock Screen")
         action == GestureConfig.ACTION_SPLIT_SCREEN -> t("分屏", "Split Screen")
+        action == GestureConfig.ACTION_FREEFORM -> t("切换小窗", "Small Window")
         action == GestureConfig.ACTION_SCROLL_TO_TOP -> t("滚动到顶部", "Scroll to Top")
         action == GestureConfig.ACTION_SCROLL_TO_BOTTOM -> t("滚动到底部", "Scroll to Bottom")
         action == GestureConfig.ACTION_OPEN_AUTOMATION -> t("打开自动化", "Open Automation")

@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +43,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
 import com.example.edgegesture.ui.utils.t
+
+/**
+ * Returns true when the user has enabled large system font scaling (>= 1.25x),
+ * allowing dense multi-column rows to adaptively relax into spacious layouts.
+ */
+@Composable
+fun isLargeFontLayout(): Boolean = LocalDensity.current.fontScale >= 1.25f
 
 /**
  * Material 3 Expressive grouped settings section with tonal container surface.
@@ -56,7 +64,7 @@ fun SettingsSection(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SettingsGroupHeader(title = title, icon = icon, iconModifier = iconModifier)
         Surface(
@@ -68,7 +76,7 @@ fun SettingsSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 8.dp),
             ) {
                 content()
             }
@@ -90,16 +98,16 @@ fun SettingsGroupHeader(
         Row(
             modifier =
                 modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 18.dp)
                     .semantics { heading() },
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = iconModifier.size(16.dp),
+                modifier = iconModifier.size(17.dp),
             )
             Text(
                 text = title,
@@ -114,7 +122,7 @@ fun SettingsGroupHeader(
             color = MaterialTheme.colorScheme.primary,
             modifier =
                 modifier
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 18.dp)
                     .semantics { heading() },
         )
     }
@@ -148,11 +156,11 @@ fun SettingSwitch(
                         onCheckedChange(next)
                     },
                 )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -195,7 +203,7 @@ fun SettingsActionRow(
                     haptics?.click()
                     onClick()
                 }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -209,11 +217,11 @@ fun SettingsActionRow(
                 contentDescription = null,
                 modifier =
                     Modifier
-                        .padding(9.dp)
+                        .padding(10.dp)
                         .size(20.dp),
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
@@ -279,7 +287,7 @@ fun ExpandableSettingsSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 56.dp)
                         .semantics { stateDescription = stateText }
                         .clickable(
                             interactionSource = interactionSource,
@@ -289,13 +297,13 @@ fun ExpandableSettingsSection(
                             haptics?.click()
                             expanded = !expanded
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = title,
@@ -324,7 +332,7 @@ fun ExpandableSettingsSection(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp),
+                            .padding(bottom = 10.dp),
                 ) {
                     SettingsDivider()
                     content()
@@ -340,7 +348,7 @@ fun ExpandableSettingsSection(
 @Composable
 fun SettingsDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
-        modifier = modifier.padding(horizontal = 16.dp),
+        modifier = modifier.padding(horizontal = 18.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
     )
 }

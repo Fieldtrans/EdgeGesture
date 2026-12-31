@@ -1,6 +1,6 @@
 # EdgeGesture
 
-[![Release](https://img.shields.io/badge/release-v1.7.4-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.7.5-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Android CI](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml/badge.svg)](https://github.com/Fieldtrans/EdgeGesture/actions/workflows/android.yml)
 [![Download APK](https://img.shields.io/badge/download-APK-555555)](https://github.com/Fieldtrans/EdgeGesture/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fieldtrans/EdgeGesture/total?label=downloads)](https://github.com/Fieldtrans/EdgeGesture/releases)
@@ -38,14 +38,14 @@ EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量�
 | 模块 | 支持内容 / 交互 | 默认状态与说明 |
 | --- | --- | --- |
 | 5 种边缘手势 | `上滑`、`下滑`、`内滑`、`双击`、`长按`（底部支持 `上滑` / `双击` / `长按`） | 左右边缘可独立设置垂直范围与「上 / 中 / 下」三段动作；可选启用**底部三段**（`下左 / 下中 / 下右`，默认仅「下左上滑」呼出单手指针，下中留空避让小白条） |
-| 16+ 种绑定动作 | 无动作、单手点击屏幕、**Pie 扇形菜单**、**子手势（二段转向）**、返回、主屏幕、最近任务、上一个应用、**滚动到顶部 / 滚动到底部**、通知栏、快捷设置、截屏、锁屏、分屏、打开自动化（及直接运行指定自动化任务或**自定义 Shell / `su` 指令**） | `上滑` / `下滑` / `内滑` / `长按` 均可绑全部动作；**`双击` 同样支持 `Pie 扇形菜单`、`滚动到顶部/底部` 与 `Shell` 指令**（LSPosed 与无障碍模式均支持双击第一击防穿透拦截） |
+| 17+ 种绑定动作 | 无动作、单手点击屏幕、**Pie 扇形菜单**、**子手势（二段转向）**、返回、主屏幕、最近任务、上一个应用、**滚动到顶部 / 滚动到底部**、通知栏、快捷设置、截屏、锁屏、分屏、**切换小窗**、打开自动化（及直接运行指定自动化任务或**自定义 Shell / `su` 指令**） | `上滑` / `下滑` / `内滑` / `长按` 均可绑全部动作；**`双击` 同样支持 `Pie 扇形菜单`、`滚动到顶部/底部`、`切换小窗` 与 `Shell` 指令**（LSPosed 与无障碍模式均支持双击第一击防穿透拦截，适配 HyperOS 4 分屏与小窗切换） |
 | Pie 扇形菜单 & 子手势 | 磨砂液态玻璃圆形底座 + 欠阻尼弹簧回弹（`3–8` 槽位，支持常用应用、Google M3 Rounded 系统图标、自动化任务与 **Shell 指令**）+ 二段四向子手势（`上 / 下 / 内 / 外`，含 45° 斜角防误触死区、粘性切换与**左/右 × 上中下独立分区配置**） | Pie 支持自定义不透明度（`25%–100%`）、底座大小（`36–76dp`）、扇形展开大小（`110–230dp`）、中心取消区与 M3/RGB（含 `#RRGGBB` 色号输入）配色；子手势支持按左右边缘与上中下三段独立定义四向转向、界面缩放（`75%–145%`）与步进距离（`28–120dp`），面板实时显示自定义 Shell 名称，双引擎通用 |
 | Shell 指令库 | 自定义 `sh` / `su`（Root）命令库（最多 64 条），内置 20 个常用开关/媒体/系统模板与应用内试跑回显 | 可直接绑定至任意边缘手势、Pie 槽位（`Shell` 分类）与子手势四向；通过受保护 IPC 在应用进程内安全异步执行（15 秒超时），外部 JSON 导入自动清除 Root 标记 |
 | 滑动 / 双击总开关 | 动作页支持**左右独立**开关 `滑动手势` 与 `双击手势` | 全新安装默认关闭；从 v1.4.2 或旧开发版升级且已有非 `none` 动作时，v3 一次性自动迁移会保留原配置 |
 | 单手指针与悬停圆环 | **直线箭头**与 **Tracker + Cursor 摇杆光标**；松手点击、停顿蓄力圆环（长按 / 长按并拖动） | 蓄力时长 `350–1500ms`（默认 `750ms`）可调；内置防误触静默前摇、速度自适应平滑滤波、增益缩放抖动容差与圆环锚定锁定；LSPosed 主屏幕/最近任务支持**模拟底部上滑原生跟手动画** |
 | 场景防误触与隐藏 | 横屏自动暂停、**键盘弹出暂停**、可搜索应用黑名单、**在最近任务中隐藏** | **键盘弹出暂停默认关闭**；首页「系统与快捷」支持一键在最近任务列表中隐藏 EdgeGesture |
 | 诊断与日志 | Timber `5.0.1` 双进程滚动日志（`2 × 256KB`）+ 首页底部「诊断日志」面板 | 提供引擎/开关实时健康提示、详细手势追踪开关、按级别筛选、复制诊断报告与 SAF 导出 `.txt` |
-| 自动化与磁贴 | AutoX 悬浮标点/滑动/文本录制 + LSPosed 实时触摸录制；控制中心快捷磁贴 | 支持按星期定时、锁屏错过后解锁 5 秒可跳过补跑倒计时、单任务 JSON 导入/导出；Android 13+ 支持一键请求添加磁贴 |
+| 自动化与磁贴 | AutoX 悬浮标点/滑动/文本录制 + LSPosed 实时触摸录制（**叠加十字坐标准星** + 音量键模拟点击/保存 + **系统返回录制与纯 LSPosed 原生回放**）+ 支持**无应用空白任务**；控制中心快捷磁贴 | 支持按星期定时、锁屏错过后解锁 5 秒可跳过补跑倒计时、单任务 JSON 导入/导出；Android 13+ 支持一键请求添加磁贴 |
 
 ## 核心特性
 
@@ -76,7 +76,7 @@ EdgeGesture 是一款面向大屏 Android 手机的单手边缘手势与轻量�
 Release APK 输出位置：
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.7.4.apk
+app/build/outputs/apk/release/EdgeGesture-v1.7.5.apk
 ```
 
 更多文档与发布流程请查看 [文档目录](docs/README.md) 与 [更新日志](CHANGELOG.md)。
@@ -119,14 +119,14 @@ When both engines are enabled, LSPosed Enhanced automatically takes priority and
 | Area | Capabilities | Defaults & Notes |
 | --- | --- | --- |
 | 5 Edge Gestures | `Swipe Up`, `Swipe Down`, `Swipe In`, `Double-Tap`, `Long-Press` (Bottom: `Swipe Up / Double-Tap / Long-Press`) | Independent Left/Right vertical ranges + optional Top/Mid/Bottom 3-zone actions; opt-in **Bottom 3-Zone** (`Bottom Left / Center / Right`, defaulting only Bottom Left Swipe Up to One-hand Tap) |
-| 16+ Bindable Actions | None, One-hand Tap, **Pie Radial Menu**, **Sub-Gestures (2-Stage Turns)**, Back, Home, Recents, Last App, **Scroll to Top / Scroll to Bottom**, Notifications, Quick Settings, Screenshot, Lock Screen, Split Screen, Open Automation (plus saved Automation Tasks & **Custom Shell / `su` Commands**) | Swipe Up/Down/In & Long-Press support all actions; **Double-Tap also supports Pie Radial Menu, Scroll Top/Bottom & Shell Commands** (with first-tap pass-through interception across both LSPosed and Accessibility engines) |
+| 17+ Bindable Actions | None, One-hand Tap, **Pie Radial Menu**, **Sub-Gestures (2-Stage Turns)**, Back, Home, Recents, Last App, **Scroll to Top / Scroll to Bottom**, Notifications, Quick Settings, Screenshot, Lock Screen, Split Screen, **Small Window**, Open Automation (plus saved Automation Tasks & **Custom Shell / `su` Commands**) | Swipe Up/Down/In & Long-Press support all actions; **Double-Tap also supports Pie Radial Menu, Scroll Top/Bottom, Small Window & Shell Commands** (with first-tap pass-through interception across both engines and HyperOS 4 Split/Freeform support) |
 | Pie Menu & Sub-Gestures | Frosted liquid-glass circular pin bases with elastic spring bounce (`3–8` slots for Apps, official Google M3 Rounded system icons, Automation Tasks, and **Shell Commands**) + 4-way 2-stage Sub-Gestures (`Up / Down / Inward / Outward`) with 45° diagonal dead-zone, sticky hysteresis, and **per-edge / per-zone overrides** | Pie supports customizable opacity (`25%–100%`), base size (`36–76dp`), spread radius (`110–230dp`), cancel zone, and M3/RGB (with `#RRGGBB` hex input) colors; Sub-Gestures support independent Left/Right × Top/Mid/Bottom turns, HUD scaling (`75%–145%`) & turn distance (`28–120dp`), with live custom Shell names across both engines |
 | Shell Command Library | Custom `sh` / `su` (Root) command library (up to 64 commands) with 20 curated built-in templates and in-app Test Run output preview | Bindable to any edge gesture, Pie slot (`Shell` tab), or 4-way Sub-Gesture; executes asynchronously inside the app process via UID-guarded IPC (`15s` timeout) and strips `useRoot` on external JSON import |
 | Swipe / Double-Tap Switches | **Independent Left / Right** toggles for Swipe Gestures and Double-Tap | Fresh installs start OFF; one-time v3 upgrade migration preserves pre-existing non-`none` actions from v1.4.2 / earlier builds |
 | Pointer & Dwell Ring | **Line Arrow** & **Tracker + Cursor**; release-to-tap plus hover dwell charging ring (Long-Press / Long-Press & Drag) | `350–1500ms` (default `750ms`) dwell time, silent pre-reveal grace, velocity-aware smoothing, gain-scaled jitter tolerance, anchored lock ring, and **live bottom-swipe native animations** for Home/Recents in LSPosed |
 | Scene Guard & Recents | Pause in Landscape, **Pause on Keyboard**, searchable App Blacklist, **Hide from Recents** | **Pause on Keyboard defaults to OFF**; toggle Hide from Recents in Overview → System & Controls |
 | Diagnostics & Logs | Timber `5.0.1` dual-process rolling logs (`2 × 256KB`) + in-app Diagnostics sheet | Live health summary & warnings, verbose gesture trace toggle, level filters, copy full report, and SAF `.txt` export |
-| Automation & Tile | AutoX floating pin/swipe/text recorder + LSPosed live recording; Quick Settings tile | Weekday schedules, post-unlock 5s skippable catch-up countdown, JSON task share/import, Android 13+ one-tap tile prompt |
+| Automation & Tile | AutoX floating pin/swipe/text recorder + LSPosed live recording (**overlaid Crosshair reticle**, Volume Up/Down sim-tap & save, **Back recording & LSPosed-native playback**) + **app-less blank tasks**; Quick Settings tile | Weekday schedules, post-unlock 5s skippable catch-up countdown, JSON task share/import, Android 13+ one-tap tile prompt |
 
 ## Key Features
 
@@ -156,7 +156,7 @@ Requires **JDK 21** and Android SDK (API 36).
 Release APK output:
 
 ```text
-app/build/outputs/apk/release/EdgeGesture-v1.7.4.apk
+app/build/outputs/apk/release/EdgeGesture-v1.7.5.apk
 ```
 
 > **Safety Notice**: The LSPosed enhanced engine hooks input handling inside `system_server`. Use it carefully and keep a working recovery path before testing custom builds.

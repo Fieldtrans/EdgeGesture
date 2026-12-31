@@ -231,12 +231,21 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun record(id: String) {
+    fun record(
+        id: String,
+        useCrosshair: Boolean = true,
+    ) {
         if (busy) return
         val task = tasks.firstOrNull { it.id == id }
         val service = EdgeAccessibilityService.activeInstance()
         if (task != null && service != null) {
-            val started = AutomationRecorderOverlay.start(service, task, lsposedConnected)
+            val started =
+                AutomationRecorderOverlay.start(
+                    service = service,
+                    task = task,
+                    lsposedConnected = lsposedConnected,
+                    startInCrosshair = useCrosshair,
+                )
             if (!started) {
                 error = t("无法启动悬浮标点/录制面板，请稍后重试", "Failed to start floating overlay; try again")
             } else {
@@ -252,8 +261,9 @@ class AutomationViewModel(application: Application) : AndroidViewModel(applicati
                 )
             return
         }
+        val cmd = if (useCrosshair) "record_crosshair" else "record"
         mutate {
-            withContext(Dispatchers.IO) { AutomationBridge.command(context, "record", id) }
+            withContext(Dispatchers.IO) { AutomationBridge.command(context, cmd, id) }
             delay(250)
         }
     }

@@ -232,6 +232,17 @@ object AccessibilityActionDispatcher {
                 )
             }
 
+            action == GestureConfig.ACTION_FREEFORM -> {
+                HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
+                showUnsupportedToast(
+                    service,
+                    t(
+                        "切换小窗需在 LSPosed 增强模式下使用",
+                        "Small Window toggle requires LSPosed Enhanced mode",
+                    ),
+                )
+            }
+
             action == GestureConfig.ACTION_SCROLL_TO_TOP -> {
                 HapticEngine.perform(service, HapticEngine.HapticCue.ACTION_CONFIRM)
                 triggerScroll(service, ScrollActionEngine.Direction.TOP)

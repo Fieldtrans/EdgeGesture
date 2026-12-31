@@ -169,8 +169,8 @@ fun SettingSlider(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(
             modifier =
@@ -189,7 +189,7 @@ fun SettingSlider(
                                 null
                             },
                     ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -213,7 +213,7 @@ fun SettingSlider(
                         },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -280,9 +280,9 @@ fun SettingSlider(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
+                    .padding(top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SliderStepButton(
                 icon = Icons.Rounded.Remove,
@@ -392,7 +392,7 @@ private fun SliderStepButton(
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier =
             Modifier
-                .size(30.dp)
+                .size(32.dp)
                 .alpha(if (enabled) 1f else 0.34f)
                 .semantics {
                     role = Role.Button

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.input.InputManager
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,20 @@ object GestureActionDispatcher {
     private const val RECENTS_COOLDOWN_MS = 350L
 
     private class CachedMethod(val method: Method?)
+
+    @Volatile private var systemClassLoader: ClassLoader? = null
+
+    fun initSystemClassLoader(classLoader: ClassLoader?) {
+        systemClassLoader = classLoader
+    }
+
+    private fun loadSystemClass(name: String): Class<*> {
+        val loader = systemClassLoader ?: Thread.currentThread().contextClassLoader
+        if (loader != null) {
+            runCatching { return Class.forName(name, false, loader) }
+        }
+        return Class.forName(name)
+    }
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -142,7 +157,11 @@ object GestureActionDispatcher {
             }
             action == GestureConfig.ACTION_SPLIT_SCREEN -> {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
-                callStatusBarMethod("toggleSplitScreen", "splitScreen")
+                toggleSplitScreen()
+            }
+            action == GestureConfig.ACTION_FREEFORM -> {
+                HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
+                toggleFreeform()
             }
             action == GestureConfig.ACTION_SCROLL_TO_TOP -> {
                 HapticEngine.perform(context, HapticEngine.HapticCue.ACTION_CONFIRM)
@@ -349,6 +368,227 @@ object GestureActionDispatcher {
     private fun toggleRecentsByStatusBar(): Boolean {
         return callStatusBarMethod("toggleRecentApps", "toggleRecents")
     }
+
+    private fun toggleSplitScreen() {
+        val token = Binder.clearCallingIdentity()
+        try {
+            val focused = queryFocusedRootTaskInfo()
+            if (callMiuiTaskOrganizerToggleSplit(focused)) {
+                AppLogger.i(
+                    "Action",
+                    "action -> splitScreen (TaskOrganizerController taskId=${focused?.taskId} mode=${focused?.windowingMode})",
+                )
+                return
+            }
+            if (callStatusBarInternalToggleSplitScreen()) {
+                AppLogger.i("Action", "action -> splitScreen (StatusBarManagerInternal)")
+                return
+            }
+            if (callMiuiSoScToggleSplit()) {
+                AppLogger.i("Action", "action -> splitScreen (MiuiSoScManagerStub)")
+                return
+            }
+            if (callStatusBarMethod("toggleSplitScreen", "splitScreen")) {
+                AppLogger.i("Action", "action -> splitScreen (IStatusBarService)")
+                return
+            }
+            AppLogger.w("Action", "splitScreen failed: no supported system_server split entry available")
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private fun callMiuiTaskOrganizerToggleSplit(focused: FocusedTaskSnapshot?): Boolean {
+        return runCatching {
+            // If HyperOS SoSc split is already active, exit cleanly via MiuiSoScManagerStub.exitSoSc(0).
+            val exitedActiveSplit =
+                runCatching {
+                    val stubClass = loadSystemClass("com.android.server.wm.MiuiSoScManagerStub")
+                    val stub = stubClass.getMethod("get").invoke(null) ?: return@runCatching false
+                    val isActive =
+                        (stubClass.getMethod("isSoScModeActivated").invoke(stub) as? Boolean) == true
+                    if (!isActive) return@runCatching false
+                    InputInjectionGuard.runIgnoring {
+                        stubClass.getMethod("exitSoSc", Int::class.javaPrimitiveType).invoke(stub, 0)
+                    }
+                    true
+                }.getOrDefault(false)
+            if (exitedActiveSplit) return true
+
+            val implClass = loadSystemClass("com.android.server.wm.ActivityTaskManagerServiceImpl")
+            val impl = implClass.getMethod("getInstance").invoke(null) ?: return false
+            val atmService =
+                findFieldInHierarchy(impl.javaClass, "mAtmService")?.get(impl)
+                    ?: return false
+            val organizerController =
+                findFieldInHierarchy(atmService.javaClass, "mTaskOrganizerController")?.get(atmService)
+                    ?: return false
+            val updateMethod =
+                organizerController.javaClass.getMethod(
+                    "updateSplitSnapTarget",
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                )
+            val taskId = focused?.taskId ?: -1
+            InputInjectionGuard.runIgnoring {
+                // direction=0 (top/left primary stage), isExit=true (also dismisses split when already active)
+                updateMethod.invoke(organizerController, 0, taskId, taskId, true)
+            }
+            true
+        }.onFailure {
+            AppLogger.d("Action", "TaskOrganizerController.updateSplitSnapTarget unavailable: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun findFieldInHierarchy(
+        startClass: Class<*>,
+        fieldName: String,
+    ): java.lang.reflect.Field? {
+        var current: Class<*>? = startClass
+        while (current != null) {
+            val field =
+                runCatching {
+                    current.getDeclaredField(fieldName).apply { isAccessible = true }
+                }.getOrNull()
+            if (field != null) return field
+            current = current.superclass
+        }
+        return null
+    }
+
+    private fun callStatusBarInternalToggleSplitScreen(): Boolean {
+        return runCatching {
+            val localServicesClass = loadSystemClass("com.android.server.LocalServices")
+            val statusBarInternalClass = loadSystemClass("com.android.server.statusbar.StatusBarManagerInternal")
+            val getService = localServicesClass.getMethod("getService", Class::class.java)
+            val service = getService.invoke(null, statusBarInternalClass) ?: return false
+            val toggleMethod = statusBarInternalClass.getMethod("toggleSplitScreen")
+            InputInjectionGuard.runIgnoring {
+                toggleMethod.invoke(service)
+            }
+            true
+        }.onFailure {
+            AppLogger.w("Action", "StatusBarManagerInternal.toggleSplitScreen failed: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun callMiuiSoScToggleSplit(): Boolean {
+        return runCatching {
+            val stubClass = loadSystemClass("com.android.server.wm.MiuiSoScManagerStub")
+            val stub = stubClass.getMethod("get").invoke(null) ?: return false
+            val toggleMethod = stubClass.getMethod("toggleSplitByGesture", Boolean::class.javaPrimitiveType)
+            val handled =
+                InputInjectionGuard.runIgnoring {
+                    (toggleMethod.invoke(stub, true) as? Boolean) ?: true
+                }
+            handled
+        }.onFailure {
+            AppLogger.w("Action", "MiuiSoScManagerStub.toggleSplitByGesture failed: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun toggleFreeform() {
+        val token = Binder.clearCallingIdentity()
+        try {
+            val focused = queryFocusedRootTaskInfo()
+            val isCurrentlyFreeform = focused?.windowingMode == WINDOWING_MODE_FREEFORM
+            if (callMiuiFreeformToggle(!isCurrentlyFreeform)) {
+                AppLogger.i(
+                    "Action",
+                    "action -> freeform (HyperOS/MIUI startFreeform=${!isCurrentlyFreeform} prevMode=${focused?.windowingMode})",
+                )
+                return
+            }
+            if (focused != null && focused.taskId > 0) {
+                val targetMode =
+                    if (isCurrentlyFreeform) WINDOWING_MODE_FULLSCREEN else WINDOWING_MODE_FREEFORM
+                if (callAospSetTaskWindowingMode(focused.taskId, targetMode)) {
+                    AppLogger.i("Action", "action -> freeform (AOSP taskId=${focused.taskId} targetMode=$targetMode)")
+                    return
+                }
+            }
+            AppLogger.w("Action", "freeform toggle failed: no supported system_server freeform entry available")
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    private data class FocusedTaskSnapshot(
+        val taskId: Int,
+        val windowingMode: Int,
+    )
+
+    private fun queryFocusedRootTaskInfo(): FocusedTaskSnapshot? {
+        return runCatching {
+            val atmBinder = serviceManagerGetService?.invoke(null, "activity_task") ?: return null
+            val stubClass = Class.forName("android.app.IActivityTaskManager\$Stub")
+            val atm =
+                stubClass.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, atmBinder)
+                    ?: return null
+            val info = atm.javaClass.getMethod("getFocusedRootTaskInfo").invoke(atm) ?: return null
+            val taskId =
+                runCatching { info.javaClass.getField("taskId").getInt(info) }.getOrDefault(-1)
+            val configuration = runCatching { info.javaClass.getField("configuration").get(info) }.getOrNull()
+            val windowConfig =
+                configuration?.let { cfg ->
+                    runCatching { cfg.javaClass.getField("windowConfiguration").get(cfg) }.getOrNull()
+                }
+            val windowingMode =
+                windowConfig?.let { wc ->
+                    runCatching { wc.javaClass.getMethod("getWindowingMode").invoke(wc) as? Int }.getOrNull()
+                } ?: WINDOWING_MODE_UNDEFINED
+            FocusedTaskSnapshot(taskId = taskId, windowingMode = windowingMode)
+        }.onFailure {
+            AppLogger.d("Action", "queryFocusedRootTaskInfo unavailable: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun callMiuiFreeformToggle(startFreeform: Boolean): Boolean {
+        return runCatching {
+            val implClass = loadSystemClass("com.android.server.wm.ActivityTaskManagerServiceImpl")
+            val impl = implClass.getMethod("getInstance").invoke(null) ?: return false
+            val toggleMethod =
+                implClass.getMethod(
+                    "freeFormAndFullScreenToggleByKeyCombination",
+                    Boolean::class.javaPrimitiveType,
+                )
+            InputInjectionGuard.runIgnoring {
+                toggleMethod.invoke(impl, startFreeform)
+            }
+            true
+        }.onFailure {
+            AppLogger.w("Action", "ActivityTaskManagerServiceImpl freeform toggle failed: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun callAospSetTaskWindowingMode(
+        taskId: Int,
+        windowingMode: Int,
+    ): Boolean {
+        return runCatching {
+            val atmBinder = serviceManagerGetService?.invoke(null, "activity_task") ?: return false
+            val stubClass = Class.forName("android.app.IActivityTaskManager\$Stub")
+            val atm =
+                stubClass.getMethod("asInterface", android.os.IBinder::class.java).invoke(null, atmBinder)
+                    ?: return false
+            val method =
+                atm.javaClass.methods.firstOrNull {
+                    it.name == "setTaskWindowingMode" && it.parameterCount == 3
+                } ?: return false
+            InputInjectionGuard.runIgnoring {
+                method.invoke(atm, taskId, windowingMode, false)
+            }
+            true
+        }.onFailure {
+            AppLogger.d("Action", "IActivityTaskManager.setTaskWindowingMode unavailable: ${it.message}")
+        }.getOrDefault(false)
+    }
+
+    private const val WINDOWING_MODE_UNDEFINED = 0
+    private const val WINDOWING_MODE_FULLSCREEN = 1
+    private const val WINDOWING_MODE_FREEFORM = 5
 
     private fun callStatusBarMethod(
         methodName: String,

@@ -469,6 +469,7 @@ class MainHook : IXposedHookLoadPackage {
         if (lpparam.packageName == "android") {
             AppLogger.initHook()
             AppLogger.i("Hook", "loaded in system_server")
+            GestureActionDispatcher.initSystemClassLoader(lpparam.classLoader)
             hookInputManager(lpparam.classLoader)
             hookSystemImeVisibility(lpparam.classLoader)
         }

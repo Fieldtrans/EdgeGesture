@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,7 +72,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.ui.components.BellToggle
 import com.example.edgegesture.ui.components.ExpandableSettingsSection
@@ -81,6 +81,7 @@ import com.example.edgegesture.ui.components.IconCueStyle
 import com.example.edgegesture.ui.components.SettingSlider
 import com.example.edgegesture.ui.components.SquishSwitch
 import com.example.edgegesture.ui.components.dampedIconCue
+import com.example.edgegesture.ui.components.isLargeFontLayout
 import com.example.edgegesture.ui.components.physicalPressSurface
 import com.example.edgegesture.ui.components.rememberPhysicalPressState
 import com.example.edgegesture.ui.haptics.LocalAppHaptics
@@ -125,6 +126,7 @@ internal fun EngineStatusCard(
         label = "automationEngineContent",
     )
 
+    val largeFont = isLargeFontLayout()
     Card(
         shape = RoundedCornerShape(24.dp),
         colors =
@@ -133,11 +135,8 @@ internal fun EngineStatusCard(
                 contentColor = cardContent,
             ),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            val autoXChip: @Composable (Modifier) -> Unit = { mod ->
                 EngineCapabilityChip(
                     icon = Icons.Rounded.TouchApp,
                     title = t("AutoX 无障碍", "AutoX Accessibility"),
@@ -149,16 +148,35 @@ internal fun EngineStatusCard(
                         },
                     active = state.accessibilityConnected,
                     onClick = onOpenAccessibility,
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
+            }
+            val lsposedChip: @Composable (Modifier) -> Unit = { mod ->
                 EngineCapabilityChip(
                     icon = Icons.Rounded.Bolt,
                     title = t("LSPosed 录制", "LSPosed Record"),
                     subtitle = if (state.lsposedConnected) t("已连接 · 可实录", "Connected · Live") else t("未连接 · 查看说明", "Offline · Guide"),
                     active = state.lsposedConnected,
                     onClick = onOpenLsposedGuide,
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                 )
+            }
+            if (largeFont) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    autoXChip(Modifier.fillMaxWidth())
+                    lsposedChip(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    autoXChip(Modifier.weight(1f))
+                    lsposedChip(Modifier.weight(1f))
+                }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -307,9 +325,9 @@ internal fun EngineCapabilityChip(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
                 imageVector = if (active) Icons.Rounded.Check else icon,
@@ -325,23 +343,17 @@ internal fun EngineCapabilityChip(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false,
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = fgColor.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    softWrap = false,
                 )
             }
         }
@@ -414,7 +426,8 @@ internal fun TaskListCard(
                 },
     ) {
         ListItem(
-            headlineContent = { Text(task.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.padding(vertical = 4.dp),
+            headlineContent = { Text(task.name) },
             supportingContent = {
                 val scheduleText =
                     when {
@@ -446,8 +459,6 @@ internal fun TaskListCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             },
             leadingContent = {
@@ -528,7 +539,7 @@ internal fun AddStepButton(
         ) {
             Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
-            Text(t("添加步骤", "Add Step"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t("添加步骤", "Add Step"))
         }
         val stepOptions =
             listOf(
@@ -703,13 +714,14 @@ internal fun TaskControls(
         label = "taskTimeBadgeFg",
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val largeFont = isLargeFontLayout()
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(task.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
             IconButton(onClick = { rename = true }, enabled = !state.busy) { Icon(Icons.Rounded.Edit, t("修改名称", "Rename")) }
         }
         Text(
-            task.packageName,
+            if (task.hasTargetApp) task.packageName else t("当前界面（不限应用）", "Current screen (any app)"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -778,17 +790,10 @@ internal fun TaskControls(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         ) {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            val scheduleTextBlock: @Composable (Modifier) -> Unit = { mod ->
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = mod,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = t("定时执行", "Schedule"),
@@ -806,6 +811,8 @@ internal fun TaskControls(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+            val scheduleToggle: @Composable () -> Unit = {
                 BellToggle(
                     checked = task.enabled,
                     onCheckedChange = { onSave(task.copy(enabled = it)) },
@@ -814,7 +821,31 @@ internal fun TaskControls(
                     enabled = !state.busy && task.steps.isNotEmpty(),
                 )
             }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            if (largeFont) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    scheduleTextBlock(Modifier.fillMaxWidth())
+                    scheduleToggle()
+                }
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    scheduleTextBlock(Modifier.weight(1f))
+                    scheduleToggle()
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp))
             ListItem(
                 headlineContent = { Text(t("执行时间", "Scheduled Time")) },
                 supportingContent = {
@@ -862,14 +893,14 @@ internal fun TaskControls(
                             showTimePicker = true
                         },
             )
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp))
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
                         AutomationTask.ALL_DAYS_MASK to t("每天", "Daily"),
@@ -942,7 +973,7 @@ internal fun TaskControls(
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 8.dp),
+                                modifier = Modifier.padding(vertical = 10.dp),
                             ) {
                                 Text(
                                     text = label,
@@ -969,13 +1000,13 @@ internal fun TaskControls(
                                 onSave(task.copy(catchUpOnUnlock = next))
                             },
                         )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         text = t("解锁后自动补跑", "Catch-up After Unlock"),
@@ -1030,44 +1061,66 @@ internal fun TaskControls(
                 onValueChange = { onSave(task.copy(jitterDp = it)) },
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val recordBtn: @Composable (Modifier) -> Unit = { mod ->
             FilledTonalButton(
                 onClick = onRecord,
                 enabled = (state.accessibilityConnected || state.lsposedConnected) && !state.busy,
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
                 Text(
-                    if (task.steps.isNotEmpty()) t("标点 / 重录", "Pins / Record") else t("悬浮标点 / 录制", "Recorder"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    if (task.steps.isNotEmpty()) t("十字预录 / 重录", "Crosshair / Record") else t("十字预录 / 录制", "Crosshair / Record"),
                 )
             }
+        }
+        val runBtn: @Composable (Modifier) -> Unit = { mod ->
             Button(
                 onClick = { onRun(task) },
                 enabled = canRun,
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
-                Text(t("立即运行", "Run Now"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("立即运行", "Run Now"))
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val copyBtn: @Composable (Modifier) -> Unit = { mod ->
             FilledTonalButton(
                 onClick = onCopyJson,
                 enabled = !state.busy,
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
                 Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(t("复制 JSON", "Copy JSON"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("复制 JSON", "Copy JSON"))
             }
+        }
+        val exportBtn: @Composable (Modifier) -> Unit = { mod ->
             FilledTonalButton(
                 onClick = onExportJson,
                 enabled = !state.busy,
-                modifier = Modifier.weight(1f),
+                modifier = mod.heightIn(min = 48.dp),
             ) {
                 Icon(Icons.Rounded.FileUpload, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(t("导出文件", "Export JSON"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("导出文件", "Export JSON"))
+            }
+        }
+        if (largeFont) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                recordBtn(Modifier.fillMaxWidth())
+                runBtn(Modifier.fillMaxWidth())
+                copyBtn(Modifier.fillMaxWidth())
+                exportBtn(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                recordBtn(Modifier.weight(1f))
+                runBtn(Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                copyBtn(Modifier.weight(1f))
+                exportBtn(Modifier.weight(1f))
             }
         }
         TextButton(onClick = onDelete, enabled = !state.busy) {
@@ -1100,9 +1153,12 @@ internal fun StepRow(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("${index + 1}. ${step.label}", style = MaterialTheme.typography.titleSmall)
                     Text(
                         step.summary,
@@ -1172,13 +1228,13 @@ internal fun DialogToggleCard(
                             onCheckedChange(next)
                         },
                     )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = title,

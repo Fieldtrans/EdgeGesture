@@ -1,6 +1,7 @@
 package com.example.edgegesture
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -67,6 +69,12 @@ class EdgeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        runCatching {
+            serviceInfo =
+                serviceInfo?.apply {
+                    flags = flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                }
+        }
         AppLanguageManager.sync(this)
         loadRuntimeConfig()
         registerConfigReceiver()
@@ -96,6 +104,13 @@ class EdgeAccessibilityService : AccessibilityService() {
                 }
             }
         }
+    }
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event != null && AutomationRecorderOverlay.handleKeyEvent(event)) {
+            return true
+        }
+        return super.onKeyEvent(event)
     }
 
     override fun onInterrupt() {

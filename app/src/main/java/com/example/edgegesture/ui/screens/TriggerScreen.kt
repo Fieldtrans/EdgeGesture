@@ -53,7 +53,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.edgegesture.GestureConfig
@@ -84,7 +83,7 @@ fun TriggerPage(
     var selectedRangeEdge by remember { mutableStateOf("right") }
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         EdgeRangePreview(settings, hookStatus.enhancedActive)
 
@@ -94,7 +93,7 @@ fun TriggerPage(
                     .fillMaxWidth()
                     .weight(1f),
             contentPadding = PaddingValues(bottom = bottomSpacing),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             item(key = "side_trigger") {
                 SettingsSection(t("侧边触发", "Side Trigger"), Icons.Rounded.Tune) {
@@ -211,7 +210,7 @@ fun TriggerPage(
                             options = GestureConfig.edges.map { edge -> SegmentedOption(edge, edgeLabel(edge)) },
                             selectedValue = selectedRangeEdge,
                             onSelect = { selectedRangeEdge = it },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                         )
                         SettingsDivider()
                         val isLeft = selectedRangeEdge == "left"
@@ -1077,18 +1076,12 @@ private fun PreviewModeLabel(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                softWrap = false,
             )
         }
         Text(
             text = subtitle,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            softWrap = false,
         )
     }
 }
